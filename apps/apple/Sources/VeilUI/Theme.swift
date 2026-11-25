@@ -1,4 +1,5 @@
 import SwiftUI
+import VeilCore
 
 #if SWIFT_PACKAGE
 let veilResources = Bundle.module
