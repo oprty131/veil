@@ -1,4 +1,4 @@
-name: Native artifacts
+name: Apple artifacts
 
 on:
   workflow_dispatch:
@@ -9,79 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  android:
-    name: Android APK
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Install Android SDK packages
-        run: |
-          set -euo pipefail
-          SDK=/usr/local/lib/android/sdk
-          export ANDROID_HOME="$SDK"
-          export ANDROID_SDK_ROOT="$SDK"
-          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$PATH"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
-      - name: Install Rust targets
-        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
-      - name: Build Rust core
-        run: ./native/build-android.sh
-      - name: Build release APK
-        working-directory: apps/android
-        run: ./gradlew --no-daemon assembleRelease
-      - name: Sign APK
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          keytool -genkeypair -v -keystore dist/ci-release.jks -alias veil -keyalg RSA -keysize 2048 -validity 10000 -storepass veilci -keypass veilci -dname "CN=Veil"
-          BT="$ANDROID_HOME/build-tools/35.0.0"
-          "$BT/zipalign" -f 4 apps/android/app/build/outputs/apk/release/app-release-unsigned.apk dist/Veil-android-aligned.apk
-          "$BT/apksigner" sign --ks dist/ci-release.jks --ks-pass pass:veilci --key-pass pass:veilci --out dist/Veil-android.apk dist/Veil-android-aligned.apk
-          "$BT/apksigner" verify --print-certs dist/Veil-android.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Veil-Android
-          path: dist/Veil-android.apk
-          if-no-files-found: error
-
-  windows:
-    name: Windows installer files
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust target
-        run: rustup target add x86_64-pc-windows-msvc
-      - name: Build Rust core
-        run: cargo build --manifest-path native/veil-core/Cargo.toml --release --target x86_64-pc-windows-msvc
-      - name: Stage native DLL
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path apps/windows/Veil.Windows/native | Out-Null
-          Copy-Item native/veil-core/target/x86_64-pc-windows-msvc/release/veil_core.dll apps/windows/Veil.Windows/native/veil_core.dll
-      - name: Publish WPF app
-        shell: pwsh
-        run: dotnet publish apps/windows/Veil.Windows/Veil.Windows.csproj -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true -o dist/Veil
-      - name: Zip Windows app
-        shell: pwsh
-        run: Compress-Archive -Path dist/Veil/* -DestinationPath dist/Veil-Windows-x64.zip -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Veil-Windows
-          path: dist/Veil-Windows-x64.zip
-          if-no-files-found: error
-
   apple:
     name: iOS and macOS builds
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust targets
@@ -91,6 +21,8 @@ jobs:
       - name: Generate Xcode project
         working-directory: apps/apple
         run: xcodegen generate
+      - name: Resolve Swift packages
+        run: xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilIOS -resolvePackageDependencies
       - name: Archive iOS app
         run: |
           xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/VeilIOS.xcarchive" archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""

@@ -188,7 +188,7 @@ struct IncomingCallView: View {
                 VStack(spacing: 16) {
                     AvatarView(name: peer?.displayName ?? "Someone", url: peer?.avatarUrl, size: 84)
                     VStack(spacing: 4) {
-                        Text("Incoming \(call.mode == "video" ? "video" : "voice") call")
+                        Text(call.mode == "video" ? "Incoming video call" : "Incoming voice call")
                             .font(.system(.title3, design: .rounded, weight: .semibold))
                             .foregroundStyle(VeilTheme.text)
                         Text(peer?.displayName ?? "A private caller")
