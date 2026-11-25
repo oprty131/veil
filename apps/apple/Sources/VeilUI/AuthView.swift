@@ -137,7 +137,7 @@ struct AuthView: View {
             Image(systemName: "lock.shield")
             Text("Private by design · encrypted in transit")
         }
-        .font(.system(size: 10, design: .rounded, weight: .medium))
+        .font(.system(size: 10, weight: .medium, design: .rounded))
         .foregroundStyle(VeilTheme.muted.opacity(0.8))
     }
 
