@@ -68,25 +68,19 @@ targets:
   VeilCoreIOS:
     templates: [VeilCoreFramework]
     platform: iOS
-    dependencies:
-      - package: LiveKit
   VeilCoreMac:
     templates: [VeilCoreFramework]
     platform: macOS
-    dependencies:
-      - package: LiveKit
   VeilUIIOS:
     templates: [VeilUIFramework]
     platform: iOS
     dependencies:
       - target: VeilCoreIOS
-      - package: LiveKit
   VeilUIMac:
     templates: [VeilUIFramework]
     platform: macOS
     dependencies:
       - target: VeilCoreMac
-      - package: LiveKit
   VeilIOS:
     type: application
     platform: iOS
