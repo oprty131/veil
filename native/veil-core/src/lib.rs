@@ -254,6 +254,13 @@ impl Core {
                     let path = self.api.download(&attachment).await?;
                     Ok(json!({ "path": path }))
                 }
+                "profile.avatar" => {
+                    #[derive(Deserialize)]
+                    struct Args { path: String, filename: String, mime: String }
+                    let args: Args = parse(args)?;
+                    let user = self.api.upload_avatar(std::path::Path::new(&args.path), &args.filename, &args.mime).await?;
+                    Ok(serde_json::to_value(user)?)
+                }
                 "call.start" => {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase")]

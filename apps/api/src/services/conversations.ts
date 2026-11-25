@@ -2,6 +2,7 @@ import type { ConversationDto, CreateConversationInput, UserDto } from "@veil/pr
 import type { Cache } from "../cache.js";
 import { one, q, tx } from "../db/index.js";
 import { badRequest, forbidden, notFound } from "../errors.js";
+import { toPublicUser } from "../auth/service.js";
 import { loadAttachments, mapMessage, type MessageRow } from "./messages.js";
 
 type ConvRow = {
@@ -54,10 +55,7 @@ async function membersFor(conversationIds: string[]): Promise<Map<string, UserDt
   for (const row of rows) {
     const list = map.get(row.conversation_id) ?? [];
     list.push({
-      id: row.id,
-      username: row.username,
-      displayName: row.display_name,
-      avatarUrl: row.avatar_url,
+      ...toPublicUser(row),
       lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
     });
     map.set(row.conversation_id, list);
@@ -151,10 +149,7 @@ export async function searchUsers(userId: string, term: string, limit = 20): Pro
     [userId, cleaned + "%", limit],
   );
   return rows.map((r) => ({
-    id: r.id,
-    username: r.username,
-    displayName: r.display_name,
-    avatarUrl: r.avatar_url,
+    ...toPublicUser(r),
     lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
   }));
 }

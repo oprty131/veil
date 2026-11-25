@@ -68,6 +68,16 @@ export const config = {
 
   mediaDir,
   maxUploadBytes: int("MAX_UPLOAD_BYTES", 100 * 1024 * 1024),
+  avatarMaxBytes: int("AVATAR_MAX_BYTES", 8 * 1024 * 1024),
+
+  b2: {
+    endpoint: str("B2_ENDPOINT", "https://s3.us-west-004.backblazeb2.com").replace(/\/$/, ""),
+    region: str("B2_REGION", "us-west-004"),
+    keyId: str("B2_KEY_ID"),
+    applicationKey: str("B2_APPLICATION_KEY"),
+    bucket: str("B2_BUCKET"),
+    prefix: str("B2_PREFIX", "media"),
+  },
 
   archive: {
     afterDays: int("ARCHIVE_AFTER_DAYS", 30),
@@ -124,6 +134,16 @@ export function assertProductionSecrets(): void {
 
 export function livekitEnabled(): boolean {
   return Boolean(config.livekit.url && config.livekit.apiKey && config.livekit.apiSecret);
+}
+
+export function b2Enabled(): boolean {
+  return Boolean(
+    config.b2.endpoint &&
+      config.b2.region &&
+      config.b2.keyId &&
+      config.b2.applicationKey &&
+      config.b2.bucket,
+  );
 }
 
 export function telegramEnabled(): boolean {

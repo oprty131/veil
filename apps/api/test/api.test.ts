@@ -366,6 +366,37 @@ test("media: upload, download, membership enforcement", async () => {
   assert.equal(cached?.n, 1);
 });
 
+test("profile: uploaded avatar is public, cache-busted, and survives profile edits", async () => {
+  const alice = await api("/v1/auth/login", {
+    body: { username: prefix + "_alice", password: "password-123", device: device("iPhoneAvatar") },
+  });
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3g9QAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const form = new FormData();
+  form.set("file", new Blob([png], { type: "image/png" }), "avatar.png");
+  const updated = await api("/v1/users/me/avatar", { token: alice.accessToken, form });
+  assert.match(updated.avatarUrl, /\/v1\/avatars\/[0-9a-f-]+\?v=/);
+
+  const publicAvatar = await fetch(updated.avatarUrl);
+  assert.equal(publicAvatar.status, 200);
+  assert.equal(publicAvatar.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await publicAvatar.arrayBuffer()), png);
+
+  const patched = await api("/v1/users/me", {
+    method: "PATCH",
+    token: alice.accessToken,
+    body: { displayName: "Alice Avatar" },
+  });
+  assert.equal(patched.avatarUrl, updated.avatarUrl, "PATCH keeps the uploaded avatar");
+
+  const cleared = await api("/v1/users/me/avatar", { method: "DELETE", token: alice.accessToken });
+  assert.equal(cleared.ok, true);
+  const afterDelete = await api("/v1/users/me", { token: alice.accessToken });
+  assert.equal(afterDelete.avatarUrl, null);
+});
+
 test("realtime: websocket delivery, typing, read, presence", async () => {
   const alice = await api("/v1/auth/login", {
     body: { username: prefix + "_alice", password: "password-123", device: device("iPhone3") },

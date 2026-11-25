@@ -1,10 +1,15 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 import VeilCore
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmSignOut = false
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var avatarBusy = false
+    @State private var avatarError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +33,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     account
-                    server
+                    connection
                     archive
                     about
                 }
@@ -52,40 +57,97 @@ struct SettingsView: View {
     }
 
     private var account: some View {
-        HStack(spacing: 13) {
-            AvatarView(name: model.currentUser?.displayName ?? "You",
-                       url: model.currentUser?.avatarUrl, size: 50,
-                       online: model.realtimeConnected)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.currentUser?.displayName ?? "Signed in")
-                    .font(.system(.headline, design: .rounded, weight: .semibold))
-                    .foregroundStyle(VeilTheme.text)
-                Text("@\(model.currentUser?.username ?? "")")
-                    .font(.system(.caption, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 13) {
+                PhotosPicker(selection: $avatarItem, matching: .images, photoLibrary: .shared()) {
+                    ZStack(alignment: .bottomTrailing) {
+                        AvatarView(name: model.currentUser?.displayName ?? "You",
+                                   url: model.currentUser?.avatarUrl, size: 58,
+                                   online: model.realtimeConnected)
+                        if avatarBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 24, height: 24)
+                                .background(.ultraThinMaterial, in: Circle())
+                        } else {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(VeilTheme.violet, in: Circle())
+                                .overlay(Circle().stroke(VeilTheme.panel, lineWidth: 2))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(avatarBusy)
+                .accessibilityLabel("Change profile photo")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.currentUser?.displayName ?? "Signed in")
+                        .font(.system(.headline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(VeilTheme.text)
+                    Text("@\(model.currentUser?.username ?? "")")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                    Text("Tap your photo to choose a new one")
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted.opacity(0.75))
+                }
+                Spacer()
+                Button("Sign out") { confirmSignOut = true }
+                    .buttonStyle(.bordered)
+                    .tint(VeilTheme.danger)
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
             }
-            Spacer()
-            Button("Sign out") { confirmSignOut = true }
-                .buttonStyle(.bordered)
-                .tint(VeilTheme.danger)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+            if let avatarError {
+                Text(avatarError)
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(VeilTheme.danger)
+            }
         }
         .padding(14)
         .background(VeilTheme.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(VeilTheme.border))
+        .onChange(of: avatarItem) { _, item in
+            guard let item else { return }
+            Task { await uploadAvatar(item) }
+        }
     }
 
-    private var server: some View {
-        settingsCard(title: "SERVER", icon: "server.rack") {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(model.session?.baseURL ?? model.serverURL)
-                    .font(.system(.caption, design: .monospaced))
+    private var connection: some View {
+        settingsCard(title: "CONNECTION", icon: "lock.shield") {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(model.realtimeConnected ? VeilTheme.mint : VeilTheme.muted)
+                    .frame(width: 7, height: 7)
+                Text(model.realtimeConnected ? "Connected to Veil" : "Reconnecting to Veil")
+                    .font(.system(.caption, design: .rounded))
                     .foregroundStyle(VeilTheme.text)
-                    .textSelection(.enabled)
-                Text("Self-hosted API · PostgreSQL + Valkey")
-                    .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
+                Spacer()
+                Image(systemName: "checkmark.shield.fill")
+                    .foregroundStyle(VeilTheme.mint.opacity(0.85))
             }
+        }
+    }
+
+    private func uploadAvatar(_ item: PhotosPickerItem) async {
+        avatarBusy = true
+        avatarError = nil
+        defer {
+            avatarBusy = false
+            avatarItem = nil
+        }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                throw NSError(domain: "Veil", code: 1, userInfo: [NSLocalizedDescriptionKey: "That photo could not be read."])
+            }
+            let type = item.supportedContentTypes.first
+            let mime = type?.preferredMIMEType ?? "image/jpeg"
+            let ext = type?.preferredFilenameExtension ?? "jpg"
+            try await model.uploadAvatar(data: data, filename: "avatar.\(ext)", mime: mime)
+        } catch {
+            avatarError = error.localizedDescription
         }
     }
 

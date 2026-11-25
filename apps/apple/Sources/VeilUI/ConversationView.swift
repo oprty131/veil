@@ -24,6 +24,17 @@ struct ConversationView: View {
 
     private var header: some View {
         HStack(spacing: 11) {
+            #if os(iOS)
+            Button { model.closeConversation() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 30, height: 30)
+                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to conversations")
+            #endif
             AvatarView(name: title, url: peer?.avatarUrl, size: 38, online: model.realtimeConnected)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

@@ -1,18 +1,11 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import { createReadStream } from "node:fs";
 import type { Cache } from "../cache.js";
 import { one } from "../db/index.js";
 import { forbidden, notFound } from "../errors.js";
 import { makeAuthenticate } from "../http/auth.js";
-import {
-  attachmentForDownload,
-  attachmentPath,
-  cacheTelegramMedia,
-  mirrorAttachmentToTelegram,
-  storeUpload,
-} from "../services/media.js";
-import { downloadFile } from "../services/telegram.js";
+import { attachmentForDownload, mirrorAttachmentToTelegram, storeUpload } from "../services/media.js";
+import { deliverAttachment } from "../services/mediaDelivery.js";
 
 export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });
@@ -47,25 +40,6 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
       throw forbidden("You cannot access this file");
     }
 
-    reply.header("cache-control", "private, max-age=86400");
-    reply.header("content-disposition", "inline; filename=\"" + attachment.filename.replace(/"/g, "") + "\"");
-    reply.type(attachment.mime);
-
-    const local = await attachmentPath(attachment.storage_key);
-    if (local) return reply.send(createReadStream(local.path));
-
-    if (attachment.telegram_file_id) {
-      try {
-        const buffer = await downloadFile(attachment.telegram_file_id);
-        await cacheTelegramMedia(attachment.storage_key, buffer).catch((err) => {
-          req.log.warn({ err }, "telegram media cache write failed");
-        });
-        return reply.send(buffer);
-      } catch (err) {
-        req.log.error({ err }, "telegram media fetch failed");
-        throw notFound("File archive is temporarily unavailable");
-      }
-    }
-    throw notFound("File payload not found");
+    return deliverAttachment(reply, attachment, req.log);
   });
 }

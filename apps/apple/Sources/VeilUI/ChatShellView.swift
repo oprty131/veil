@@ -8,30 +8,49 @@ struct ChatShellView: View {
     @State private var showSettings = false
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(
-                onSearch: { showSearch = true },
-                onSettings: { showSettings = true }
-            )
-            .navigationSplitViewColumnWidth(min: 250, ideal: 302, max: 350)
-        } detail: {
-            if let conversation = model.selectedConversation {
-                ConversationView(conversation: conversation)
-                    .id(conversation.id)
-            } else {
-                VeilEmptyState(
-                    icon: "bubble.left.and.bubble.right",
-                    title: "Your conversations live here",
-                    message: "Pick a direct message, or start one with someone new."
+        Group {
+            #if os(iOS)
+            NavigationStack {
+                SidebarView(
+                    onSearch: { showSearch = true },
+                    onSettings: { showSettings = true }
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(VeilTheme.background.opacity(0.35))
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: Binding(
+                    get: { model.selectedConversation != nil },
+                    set: { shown in if !shown { model.closeConversation() } }
+                )) {
+                    if let conversation = model.selectedConversation {
+                        ConversationView(conversation: conversation)
+                            .id(conversation.id)
+                            .toolbar(.hidden, for: .navigationBar)
+                    }
+                }
             }
+            #else
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                SidebarView(
+                    onSearch: { showSearch = true },
+                    onSettings: { showSettings = true }
+                )
+                .navigationSplitViewColumnWidth(min: 250, ideal: 302, max: 350)
+            } detail: {
+                if let conversation = model.selectedConversation {
+                    ConversationView(conversation: conversation)
+                        .id(conversation.id)
+                } else {
+                    VeilEmptyState(
+                        icon: "bubble.left.and.bubble.right",
+                        title: "Your conversations live here",
+                        message: "Pick a direct message, or start one with someone new."
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(VeilTheme.background.opacity(0.35))
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
+            #endif
         }
-        .navigationSplitViewStyle(.balanced)
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         .sheet(isPresented: $showSearch) {
             SearchView()
                 .environmentObject(model)

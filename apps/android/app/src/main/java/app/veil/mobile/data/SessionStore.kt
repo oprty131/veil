@@ -45,7 +45,9 @@ class SessionStore(context: Context) {
     }
 
     var serverUrl: String
-        get() = prefs.getString("server_url", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER
+        get() = prefs.getString("server_url", null)
+            ?.takeIf { it.isNotBlank() && !it.contains("localhost") && !it.contains("10.0.2.2") }
+            ?: DEFAULT_SERVER
         set(value) = prefs.edit().putString("server_url", value).apply()
 
     fun device(): Device {
@@ -68,6 +70,6 @@ class SessionStore(context: Context) {
     fun clearSession() = saveSession(null)
 
     companion object {
-        const val DEFAULT_SERVER = "http://10.0.2.2:8080"
+        const val DEFAULT_SERVER = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech"
     }
 }

@@ -61,6 +61,15 @@ struct MediaAttachmentView: View {
                     .frame(maxWidth: 420, maxHeight: 300)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(VeilTheme.border))
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                    Text("This image could not be decoded")
+                }
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(VeilTheme.danger)
+                .padding(10)
+                .background(VeilTheme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
             }
             #endif
         } else if attachment.isVideo {

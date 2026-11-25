@@ -38,4 +38,4 @@ The Rust core owns HTTP, auth refresh, WebSocket realtime, uploads/downloads, an
 
 ## Default server
 
-`http://localhost:8080`. Change it on the sign-in screen before logging in.
+`https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech`. The sign-in screen does not ask people to configure a server.

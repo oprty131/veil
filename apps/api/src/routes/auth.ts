@@ -10,10 +10,12 @@ import {
   registerUser,
   revokeSession,
 } from "../auth/service.js";
-import { notFound, parse } from "../errors.js";
+import { badRequest, notFound, parse } from "../errors.js";
 import { clientIp, makeAuthenticate, rateLimit } from "../http/auth.js";
-import { q } from "../db/index.js";
+import { one, q } from "../db/index.js";
 import { searchUsers } from "../services/conversations.js";
+import { attachmentForDownload, storeUpload } from "../services/media.js";
+import { deliverAttachment } from "../services/mediaDelivery.js";
 
 const ProfileInput = z.object({
   displayName: z.string().min(1).max(60).optional(),
@@ -57,13 +59,51 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache })
 
   app.patch("/v1/users/me", { preHandler: authenticate }, async (req) => {
     const input = parse(ProfileInput, req.body);
-    const rows = await q<{ id: string }>("update users set display_name = coalesce($1, display_name), avatar_url = $2 where id = $3 returning id", [
-      input.displayName ?? null,
-      input.avatarUrl === undefined ? null : input.avatarUrl,
-      req.auth!.sub,
-    ]);
+    const rows = input.avatarUrl === undefined
+      ? await q<{ id: string }>(
+          "update users set display_name = coalesce($1, display_name), updated_at = now() where id = $2 returning id",
+          [input.displayName ?? null, req.auth!.sub],
+        )
+      : await q<{ id: string }>(
+          "update users set display_name = coalesce($1, display_name), avatar_url = $2, updated_at = now() where id = $3 returning id",
+          [input.displayName ?? null, input.avatarUrl, req.auth!.sub],
+        );
     if (!rows.length) throw notFound("User not found");
     return publicUserById(req.auth!.sub);
+  });
+
+  app.post("/v1/users/me/avatar", { preHandler: authenticate }, async (req) => {
+    const part = await req.file({ limits: { fileSize: config.avatarMaxBytes } });
+    if (!part) throw badRequest("No image uploaded (expected multipart field 'file')");
+    if (!part.mimetype.toLowerCase().startsWith("image/")) throw badRequest("Avatar must be an image");
+    const uploaded = await storeUpload(part, req.auth!.sub);
+    await q("update users set avatar_url = $1, updated_at = now() where id = $2", [
+      "/v1/media/" + uploaded.id,
+      req.auth!.sub,
+    ]);
+    const user = await publicUserById(req.auth!.sub);
+    if (!user) throw notFound("User not found");
+    return user;
+  });
+
+  app.delete("/v1/users/me/avatar", { preHandler: authenticate }, async (req) => {
+    await q("update users set avatar_url = null, updated_at = now() where id = $1", [req.auth!.sub]);
+    return { ok: true };
+  });
+
+  // Public so avatars render in AsyncImage/Coil without leaking the bearer token
+  // into image caches. Uploaded avatars are UUID attachment URLs and cannot be
+  // enumerated; external avatar URLs are redirected through unchanged.
+  app.get("/v1/avatars/:id", async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const row = await one<{ avatar_url: string | null }>("select avatar_url from users where id = $1", [id]);
+    if (!row?.avatar_url) throw notFound("Avatar not found");
+    const avatar = row.avatar_url;
+    if (avatar.startsWith("http://") || avatar.startsWith("https://")) return reply.redirect(avatar);
+    if (!avatar.startsWith("/v1/media/")) throw notFound("Avatar not found");
+    const attachment = await attachmentForDownload(avatar.slice("/v1/media/".length));
+    if (attachment.kind !== "image" || attachment.message_id !== null) throw notFound("Avatar not found");
+    return deliverAttachment(reply, attachment, req.log, "public, max-age=300");
   });
 
   app.get("/v1/users", { preHandler: authenticate }, async (req) => {

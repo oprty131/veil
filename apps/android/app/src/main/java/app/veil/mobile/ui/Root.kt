@@ -1,17 +1,29 @@
 package app.veil.mobile.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -19,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.data.Phase
 import app.veil.mobile.ui.theme.VeilBackdrop
+import app.veil.mobile.ui.theme.VeilDanger
+import app.veil.mobile.ui.theme.VeilMint
 import app.veil.mobile.ui.theme.VeilMuted
 import app.veil.mobile.ui.theme.VeilPanel
 import app.veil.mobile.ui.theme.VeilText
@@ -62,10 +76,43 @@ private fun Splash() {
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
         VeilLogo(74.dp)
-        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 18.dp))
-        CircularProgressIndicator(modifier = Modifier.padding(top = 16.dp), color = VeilViolet, strokeWidth = 2.dp)
-        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
-        Text("Opening Veil", color = VeilMuted, fontSize = 10.sp, letterSpacing = 1.sp)
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 22.dp))
+        LoadingDots()
+    }
+}
+
+@Composable
+private fun LoadingDots() {
+    val colors = listOf(VeilViolet, VeilMint, VeilDanger)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        colors.forEachIndexed { index, color ->
+            val transition = rememberInfiniteTransition(label = "veil-dot-$index")
+            val lift by transition.animateFloat(
+                initialValue = 3f,
+                targetValue = -3f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(720, delayMillis = index * 140, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "offset-$index",
+            )
+            val alpha by transition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(720, delayMillis = index * 140, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "alpha-$index",
+            )
+            Box(
+                modifier = Modifier
+                    .offset(y = lift.dp)
+                    .size(9.dp)
+                    .scale(0.65f + alpha * 0.35f)
+                    .background(color.copy(alpha = alpha), CircleShape),
+            )
+        }
     }
 }
 

@@ -12,7 +12,6 @@ struct AuthView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var displayName = ""
-    @State private var showServer = false
     @State private var localError: String?
     @FocusState private var focus: Field?
 
@@ -107,38 +106,12 @@ struct AuthView: View {
             .buttonStyle(VeilPrimaryButtonStyle())
             .disabled(model.phase == .loading)
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) { showServer.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "server.rack")
-                    Text("Self-hosted server")
-                    Image(systemName: showServer ? "chevron.up" : "chevron.down")
-                }
-                .font(.system(.caption, design: .rounded, weight: .medium))
-                .foregroundStyle(VeilTheme.muted)
+            HStack(spacing: 6) {
+                Image(systemName: "lock.shield")
+                Text("Private by design · encrypted in transit")
             }
-            .buttonStyle(.plain)
-
-            if showServer {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("SERVER URL")
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .tracking(1.1)
-                        .foregroundStyle(VeilTheme.muted)
-                    TextField("https://veil.example.com", text: $model.serverURL)
-                        .textFieldStyle(.plain)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(VeilTheme.text)
-                        .padding(11)
-                        .background(VeilTheme.elevated, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(VeilTheme.border))
-                    Text("Use http://localhost:8080 on the simulator, or http://<LAN-IP>:8080 on a device.")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted.opacity(0.8))
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+            .font(.system(size: 10, design: .rounded, weight: .medium))
+            .foregroundStyle(VeilTheme.muted.opacity(0.8))
         }
         .padding(22)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))

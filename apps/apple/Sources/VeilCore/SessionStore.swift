@@ -122,15 +122,17 @@ private enum UIDeviceName {
 #endif
 
 public enum VeilDefaults {
+    /// Veil ships pointed at its own hosted API; there is no server picker in
+    /// the client so a malformed or stale URL can never strand a signed-in user.
+    public static let hostedAPIURL = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech"
+
     public static var apiURL: String {
-        #if os(iOS)
-        if let value = Bundle.main.object(forInfoDictionaryKey: "VeilAPIURL") as? String, !value.isEmpty { return value }
-        return "http://localhost:8080"
-        #elseif os(macOS)
-        return "http://localhost:8080"
-        #else
-        return "http://localhost:8080"
-        #endif
+        if let value = Bundle.main.object(forInfoDictionaryKey: "VeilAPIURL") as? String,
+           !value.isEmpty,
+           !value.contains("localhost") {
+            return value
+        }
+        return hostedAPIURL
     }
 }
 

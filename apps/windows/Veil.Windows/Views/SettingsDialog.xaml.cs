@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Microsoft.Win32;
 using Veil.Windows.Core;
 
 namespace Veil.Windows.Views;
@@ -17,7 +18,6 @@ public partial class SettingsDialog : Window
         DisplayNameText.Text = model.CurrentUser?.DisplayName ?? "";
         UsernameText.Text = model.CurrentUser is null ? "" : "@" + model.CurrentUser.Username;
         InitialsText.Text = model.CurrentUser?.Initials ?? "?";
-        ServerText.Text = model.Session?.BaseUrl ?? model.ServerUrl;
         DeviceText.Text = model.Session?.DeviceId ?? "This Windows device";
         Loaded += async (_, _) =>
         {
@@ -32,6 +32,20 @@ public partial class SettingsDialog : Window
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private async void Avatar_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose a profile photo",
+            Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.gif",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            await _model.UploadAvatarAsync(dialog.FileName);
+        }
+    }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e)
     {

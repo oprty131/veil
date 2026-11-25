@@ -28,15 +28,34 @@ export function toPublicUser(row: {
   username: string;
   display_name: string;
   avatar_url: string | null;
-  last_seen_at: string | null;
+  last_seen_at: string | Date | null;
 }): PublicUser {
   return {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
-    avatarUrl: row.avatar_url,
-    lastSeenAt: row.last_seen_at,
+    avatarUrl: publicAvatarUrl(row.id, row.avatar_url),
+    lastSeenAt: row.last_seen_at instanceof Date ? row.last_seen_at.toISOString() : row.last_seen_at,
   };
+}
+
+/**
+ * Uploaded avatars are stored as an attachment URL. Native clients cannot send
+ * a bearer token in AsyncImage/Coil, so expose a stable public avatar endpoint
+ * and make every avatar URL absolute for the mobile and desktop shells.
+ */
+export function publicAvatarUrl(userId: string, raw: string | null): string | null {
+  if (!raw) return null;
+  const base = config.publicUrl.replace(/\/$/, "");
+  if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+  if (raw.startsWith("/v1/media/")) {
+    // Include the attachment id as a cache-buster so a new upload is visible
+    // immediately in AsyncImage/Coil/WPF image caches.
+    const version = raw.slice("/v1/media/".length);
+    return base + "/v1/avatars/" + userId + "?v=" + encodeURIComponent(version);
+  }
+  if (raw.startsWith("/")) return base + raw;
+  return raw;
 }
 
 function sha256(value: string): string {

@@ -47,21 +47,13 @@
                 <PasswordBox x:Name="PasswordBox" Style="{StaticResource FieldPassword}"
                              Margin="0,0,0,10" KeyDown="PasswordBox_KeyDown" />
 
-                <Button x:Name="ServerToggle" Content="Use a different server" Click="ServerToggle_Click"
-                        Background="Transparent" Foreground="{StaticResource MutedBrush}" FontSize="10.5"
-                        HorizontalAlignment="Left" Padding="0" Height="22" />
-                <StackPanel x:Name="ServerPanel" Visibility="Collapsed" Margin="0,5,0,2">
-                    <TextBox x:Name="ServerBox" Style="{StaticResource FieldBox}"
-                             ToolTip="For example http://localhost:8080" />
-                </StackPanel>
-
                 <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" FontSize="11"
                            TextWrapping="Wrap" Margin="2,10,0,0" Visibility="Collapsed" />
 
                 <Button x:Name="SubmitButton" Content="Enter Veil" Style="{StaticResource PrimaryButton}"
                         Click="Submit_Click" Margin="0,16,0,0" />
 
-                <TextBlock x:Name="HintText" Text="Your history stays on your own server."
+                <TextBlock x:Name="HintText" Text="Private by design · encrypted in transit."
                            Style="{StaticResource Muted}" FontSize="10" TextWrapping="Wrap"
                            TextAlignment="Center" Margin="0,14,0,0" />
             </StackPanel>

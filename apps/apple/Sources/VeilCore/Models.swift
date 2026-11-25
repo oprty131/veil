@@ -110,6 +110,14 @@ public struct Conversation: Codable, Identifiable, Hashable, Sendable {
                      lastReadSeq: lastReadSeq ?? self.lastReadSeq, latestSeq: latestSeq ?? self.latestSeq,
                      mutedUntil: mutedUntil, retentionDays: retentionDays, createdAt: createdAt)
     }
+
+    public func replacingMember(_ user: User) -> Conversation {
+        Conversation(id: id, kind: kind, title: title, avatarUrl: avatarUrl,
+                     members: members.map { $0.id == user.id ? user : $0 },
+                     lastMessage: lastMessage, unreadCount: unreadCount,
+                     lastReadSeq: lastReadSeq, latestSeq: latestSeq,
+                     mutedUntil: mutedUntil, retentionDays: retentionDays, createdAt: createdAt)
+    }
 }
 
 public struct AuthTokens: Codable, Sendable {

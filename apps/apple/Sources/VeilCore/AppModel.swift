@@ -24,7 +24,6 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var peerTyping: Set<String> = []
     @Published public private(set) var mediaPaths: [String: URL] = [:]
     @Published public var draft = ""
-    @Published public var serverURL = VeilDefaults.apiURL
     @Published public var errorMessage: String?
     @Published public var searchText = ""
     @Published public private(set) var searchUsers: [User] = []
@@ -78,9 +77,20 @@ public final class AppModel: ObservableObject {
             phase = .failed(coreFailure ?? "Veil could not start its native core.")
             return
         }
-        guard let saved = SessionStore.shared.loadSession() else {
+        guard var saved = SessionStore.shared.loadSession() else {
             phase = .signedOut
             return
+        }
+        // Migrate sessions created by the old self-hosted/localhost builds.
+        if saved.baseURL.contains("localhost") || saved.baseURL.contains("10.0.2.2") {
+            saved = ServerSession(
+                baseURL: VeilDefaults.hostedAPIURL,
+                accessToken: saved.accessToken,
+                refreshToken: saved.refreshToken,
+                deviceId: saved.deviceId,
+                user: saved.user
+            )
+            SessionStore.shared.saveSession(saved)
         }
         do {
             let args = ["session": try encode(saved)]
@@ -130,12 +140,21 @@ public final class AppModel: ObservableObject {
         SessionStore.shared.saveSession(result.session)
         conversations = sort(result.conversations)
         phase = .ready
+        #if os(iOS)
+        // The iPhone/iPad shell is a NavigationStack: selecting a conversation
+        // pushes it. Do not auto-open the first DM after sign-in; that also made
+        // the old split view look like it could not enter a conversation.
+        if let selectedId {
+            Task { await loadConversation(selectedId) }
+        }
+        #else
         if selectedId == nil, let first = conversations.first {
             selectedId = first.id
             Task { await loadConversation(first.id) }
         } else if let selectedId {
             Task { await loadConversation(selectedId) }
         }
+        #endif
     }
 
     public func refreshConversations() async {
@@ -340,6 +359,36 @@ public final class AppModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func closeConversation() {
+        selectedId = nil
+        draft = ""
+    }
+
+    public func uploadAvatar(data: Data, filename: String, mime: String) async throws {
+        guard let core else { throw NSError(domain: "Veil", code: 1, userInfo: [NSLocalizedDescriptionKey: coreFailure ?? "Native core is unavailable"]) }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("veil-avatar-" + UUID().uuidString + "-" + filename)
+        try data.write(to: tmp, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let user = try await core.sendDecodable(User.self, command: "profile.avatar", [
+            "path": tmp.path,
+            "filename": filename,
+            "mime": mime,
+        ])
+        if let current = session {
+            let updated = ServerSession(
+                baseURL: current.baseURL,
+                accessToken: current.accessToken,
+                refreshToken: current.refreshToken,
+                deviceId: current.deviceId,
+                user: user
+            )
+            session = updated
+            SessionStore.shared.saveSession(updated)
+        }
+        conversations = conversations.map { $0.replacingMember(user) }
     }
 
     public func mediaURL(for attachment: Attachment) async -> URL? {
@@ -657,10 +706,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func normalizedServerURL() -> String {
-        var value = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !value.hasPrefix("http://") && !value.hasPrefix("https://") { value = "https://" + value }
-        while value.hasSuffix("/") { value.removeLast() }
-        return value
+        VeilDefaults.hostedAPIURL
     }
 
     private func encode<T: Encodable>(_ value: T) throws -> [String: Any] {

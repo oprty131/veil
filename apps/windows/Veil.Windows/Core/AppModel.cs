@@ -180,6 +180,11 @@ public sealed class AppModel : ObservableObject, IDisposable
             Phase = AppPhase.SignedOut;
             return;
         }
+        if (saved.BaseUrl.Contains("localhost") || saved.BaseUrl.Contains("10.0.2.2"))
+        {
+            saved.BaseUrl = SessionStore.HostedServer;
+            _store.SaveSession(saved);
+        }
 
         try
         {
@@ -393,6 +398,34 @@ public sealed class AppModel : ObservableObject, IDisposable
             });
             if (SelectedConversation?.Id == conversation.Id) AddMessage(message, conversation);
             await MarkReadAsync(conversation);
+        }
+        catch (Exception error)
+        {
+            Error = error.Message;
+        }
+    }
+
+    public async Task UploadAvatarAsync(string path)
+    {
+        try
+        {
+            var user = await Core.SendAsync<User>("profile.avatar", new
+            {
+                path,
+                filename = Path.GetFileName(path),
+                mime = MimeFor(path),
+            });
+            if (_session is not null)
+            {
+                _session.User = user;
+                _store.SaveSession(_session);
+                OnPropertyChanged(nameof(CurrentUser));
+            }
+            foreach (var conversation in Conversations)
+            {
+                var member = conversation.Members.FirstOrDefault(item => item.Id == user.Id);
+                if (member is not null) member.AvatarUrl = user.AvatarUrl;
+            }
         }
         catch (Exception error)
         {

@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +62,6 @@ fun AuthScreen(model: AppModel) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
-    var showServer by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
     val loading = model.phase == Phase.Loading
 
@@ -200,39 +198,18 @@ fun AuthScreen(model: AppModel) {
                     }
                 }
 
-                TextButton(
-                    onClick = { showServer = !showServer },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text(
-                        if (showServer) "Hide server settings" else "Self-hosted server",
-                        color = VeilMuted,
-                        fontSize = 11.sp,
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = VeilMuted.copy(alpha = 0.8f),
+                        modifier = Modifier.size(12.dp),
                     )
-                }
-
-                AnimatedVisibility(visible = showServer) {
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        SectionLabel("Server URL")
-                        OutlinedTextField(
-                            value = model.serverUrl,
-                            onValueChange = { model.serverUrl = it },
-                            singleLine = true,
-                            shape = RoundedCornerShape(11.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                fontSize = 12.sp,
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                color = VeilText,
-                            ),
-                            colors = fieldColors(),
-                        )
-                        Text(
-                            "Use http://10.0.2.2:8080 in the emulator, or http://<LAN-IP>:8080 on a device.",
-                            color = VeilMuted.copy(alpha = 0.8f),
-                            fontSize = 10.sp,
-                        )
-                    }
+                    Text(
+                        "Private by design · encrypted in transit",
+                        color = VeilMuted.copy(alpha = 0.8f),
+                        fontSize = 10.sp,
+                    )
                 }
             }
             Spacer(Modifier.height(30.dp))

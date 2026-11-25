@@ -1,5 +1,8 @@
 package app.veil.mobile.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,12 +18,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -198,6 +203,9 @@ fun SearchSheet(model: AppModel, onDismiss: () -> Unit) {
 @Composable
 fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.uploadAvatar(uri)
+    }
     LaunchedEffect(Unit) { model.loadArchiveStatus() }
 
     ModalBottomSheet(
@@ -225,15 +233,44 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                     .padding(13.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(model.currentUser?.displayName ?: "You", model.currentUser?.avatarUrl, 42.dp)
+                Box(modifier = Modifier.size(48.dp)) {
+                    Avatar(model.currentUser?.displayName ?: "You", model.currentUser?.avatarUrl, 48.dp)
+                    if (model.avatarUploading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center).size(18.dp),
+                            color = VeilViolet,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(19.dp)
+                                .clip(CircleShape)
+                                .background(VeilViolet)
+                                .clickable {
+                                    avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.PhotoCamera,
+                                contentDescription = "Change profile photo",
+                                tint = Color(0xFF100A1C),
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.width(11.dp))
                 Column {
                     Text(model.currentUser?.displayName ?: "Signed in", color = VeilText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text("@${model.currentUser?.username.orEmpty()}", color = VeilMuted, fontSize = 10.sp)
+                    Text("Tap the camera to change your photo", color = VeilMuted.copy(alpha = 0.7f), fontSize = 9.sp)
                 }
             }
 
-            SettingLine(Icons.Outlined.Storage, "Server", model.serverUrl)
+            SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")
             SettingLine(
                 Icons.Outlined.Archive,
                 "Cold archive",

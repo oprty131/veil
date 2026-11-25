@@ -75,6 +75,6 @@
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<key>VeilAPIURL</key>
-	<string>http://localhost:8080</string>
+	<string>https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech</string>
 </dict>
 </plist>

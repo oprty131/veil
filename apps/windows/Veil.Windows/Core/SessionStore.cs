@@ -84,16 +84,22 @@ public sealed class SessionStore
 
     public void ClearSession() => SaveSession(null);
 
+    public const string HostedServer = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech";
+
     public string LoadServerUrl()
     {
         try
         {
             var value = File.Exists(_serverPath) ? File.ReadAllText(_serverPath, Encoding.UTF8).Trim() : "";
-            return string.IsNullOrWhiteSpace(value) ? "http://localhost:8080" : value;
+            if (string.IsNullOrWhiteSpace(value) || value.Contains("localhost") || value.Contains("10.0.2.2"))
+            {
+                return HostedServer;
+            }
+            return value;
         }
         catch
         {
-            return "http://localhost:8080";
+            return HostedServer;
         }
     }
 

@@ -4,9 +4,10 @@ import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { MultipartFile } from "@fastify/multipart";
-import { config, telegramEnabled } from "../config.js";
+import { b2Enabled, config, telegramEnabled } from "../config.js";
 import { one, q } from "../db/index.js";
 import { badRequest, notFound } from "../errors.js";
+import { b2Delete, b2Put } from "../storage/b2.js";
 import { sendDocument } from "./telegram.js";
 
 /** Telegram's Bot API refuses getFile above this size, so only mirror files it can return. */
@@ -84,18 +85,39 @@ export async function storeUpload(part: MultipartFile, uploaderId: string): Prom
   });
   const digest = hash.digest("hex");
 
-  const row = await one<{
-    id: string;
-    kind: "image" | "video" | "audio" | "file";
-    filename: string;
-    mime: string;
-    bytes: string;
-    sha256: string;
-  }>(
-    "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
-      "values ($1,$2,$3,$4,$5,'local',$6,$7) returning id, kind, filename, mime, bytes, sha256",
-    [uploaderId, kindFor(mime), filename, mime, bytes, key, digest],
-  );
+  let storage = "local";
+  if (b2Enabled()) {
+    try {
+      await b2Put(key, createReadStream(absolute), mime, bytes);
+      storage = "b2";
+      // B2 is now the source of truth. Keeping a second copy on the small
+      // application disk is exactly what this integration is meant to avoid.
+      await unlink(absolute).catch(() => undefined);
+    } catch (err) {
+      // A temporary B2 outage must not make chat unusable. Fall back to local
+      // storage and leave the object in place for a later re-upload pass.
+      console.warn("[media] B2 upload failed; keeping local copy", err);
+    }
+  }
+
+  let row;
+  try {
+    row = await one<{
+      id: string;
+      kind: "image" | "video" | "audio" | "file";
+      filename: string;
+      mime: string;
+      bytes: string;
+      sha256: string;
+    }>(
+      "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
+        "values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, kind, filename, mime, bytes, sha256",
+      [uploaderId, kindFor(mime), filename, mime, bytes, storage, key, digest],
+    );
+  } catch (err) {
+    if (storage === "b2") await b2Delete(key).catch(() => undefined);
+    throw err;
+  }
   if (!row) throw new Error("failed to record attachment");
   return {
     id: row.id,
@@ -111,25 +133,23 @@ export async function storeUpload(part: MultipartFile, uploaderId: string): Prom
   };
 }
 
-export async function attachmentForDownload(attachmentId: string): Promise<{
+export type DownloadAttachment = {
   id: string;
   message_id: string | null;
   uploader_id: string | null;
+  kind: "image" | "video" | "audio" | "file";
+  storage: string;
   storage_key: string;
+  bytes: string;
   mime: string;
   filename: string;
   telegram_file_id: string | null;
-}> {
-  const row = await one<{
-    id: string;
-    message_id: string | null;
-    uploader_id: string | null;
-    storage_key: string;
-    mime: string;
-    filename: string;
-    telegram_file_id: string | null;
-  }>(
-    "select id, message_id, uploader_id, storage_key, mime, filename, telegram_file_id from attachments where id = $1",
+};
+
+export async function attachmentForDownload(attachmentId: string): Promise<DownloadAttachment> {
+  const row = await one<DownloadAttachment>(
+    "select id, message_id, uploader_id, kind, storage, storage_key, bytes, mime, filename, telegram_file_id " +
+      "from attachments where id = $1",
     [attachmentId],
   );
   if (!row) throw notFound("Attachment not found");
@@ -159,17 +179,23 @@ export async function mirrorAttachmentToTelegram(attachmentId: string): Promise<
   const row = await one<{
     id: string;
     kind: string;
+    storage: string;
     storage_key: string;
     filename: string;
     mime: string;
     bytes: string;
     telegram_file_id: string | null;
-  }>("select id, kind, storage_key, filename, mime, bytes, telegram_file_id from attachments where id = $1", [
-    attachmentId,
-  ]);
+  }>(
+    "select id, kind, storage, storage_key, filename, mime, bytes, telegram_file_id from attachments where id = $1",
+    [attachmentId],
+  );
   if (!row || row.telegram_file_id) return false;
   if (!["image", "video", "audio"].includes(row.kind)) return false;
   if (Number(row.bytes) > MAX_TELEGRAM_BYTES) return false;
+  // Telegram mirroring is a legacy local-storage path. B2 is already the cold
+  // archive, and downloading it back just to upload it to Telegram would double
+  // the bandwidth for no benefit.
+  if (row.storage !== "local") return false;
   const local = await attachmentPath(row.storage_key);
   if (!local) return false;
 

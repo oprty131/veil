@@ -224,6 +224,34 @@ impl Api {
         self.set_session(None);
     }
 
+    pub async fn upload_avatar(&self, path: &Path, filename: &str, mime: &str) -> Result<User, CoreError> {
+        let meta = tokio::fs::metadata(path).await?;
+        let length = meta.len();
+        if length == 0 { return Err(CoreError::BadRequest("That image is empty".into())); }
+        if length > 8 * 1024 * 1024 { return Err(CoreError::BadRequest("Avatars are limited to 8 MB".into())); }
+        let token = self.require_session()?.access_token;
+        let file = tokio::fs::File::open(path).await?;
+        let stream = ReaderStream::new(file);
+        let part = multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), length)
+            .file_name(filename.to_string())
+            .mime_str(mime)
+            .map_err(|_| CoreError::BadRequest("Unsupported image type".into()))?;
+        let form = multipart::Form::new().part("file", part);
+        let request = self.client.post(self.url("/v1/users/me/avatar")?)
+            .bearer_auth(token)
+            .multipart(form);
+        let response = request.send().await.map_err(network_error)?;
+        if !response.status().is_success() {
+            return Err(parse_error(response).await);
+        }
+        let user: User = response.json::<User>().await.map_err(|e| CoreError::Decode(e.to_string()))?;
+        if let Some(mut session) = self.session() {
+            session.user = user.clone();
+            self.set_session(Some(session));
+        }
+        Ok(user)
+    }
+
     pub async fn upload(&self, path: &Path, filename: &str, mime: &str) -> Result<Attachment, CoreError> {
         let meta = tokio::fs::metadata(path).await?;
         let length = meta.len();

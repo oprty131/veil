@@ -66,6 +66,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var session by mutableStateOf<ServerSession?>(null)
         private set
+    var avatarUploading by mutableStateOf(false)
+        private set
     var conversations by mutableStateOf<List<Conversation>>(emptyList())
         private set
     var selectedId by mutableStateOf<String?>(null)
@@ -160,8 +162,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun bootstrap() {
-        val saved = store.loadSession()
+        var saved = store.loadSession()
         if (saved == null) { phase = Phase.SignedOut; return }
+        if (saved.baseURL.contains("localhost") || saved.baseURL.contains("10.0.2.2")) {
+            saved = saved.copy(baseURL = SessionStore.DEFAULT_SERVER)
+            store.saveSession(saved)
+        }
         runCatching {
             call<AuthResult>("auth.restore", mapOf("session" to JSONObject(serial.encodeToString(saved))))
         }.onSuccess { applyAuth(it) }.onFailure {
@@ -351,6 +357,43 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 error = messageOf(failure)
             } finally {
                 isUploading = false
+                temp?.delete()
+            }
+        }
+    }
+
+    fun uploadAvatar(uri: Uri) {
+        if (avatarUploading) return
+        viewModelScope.launch {
+            avatarUploading = true
+            var temp: File? = null
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val name = (displayName(uri) ?: "avatar.jpg").replace('/', '_').replace('\\', '_')
+                val mime = resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+                val upload = File(getApplication<Application>().cacheDir, UUID.randomUUID().toString() + "-" + name)
+                temp = upload
+                withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        upload.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("That photo could not be opened")
+                }
+                val user = call<User>(
+                    "profile.avatar",
+                    mapOf("path" to upload.absolutePath, "filename" to name, "mime" to mime),
+                )
+                session?.let { current ->
+                    val updated = current.copy(user = user)
+                    session = updated
+                    store.saveSession(updated)
+                }
+                conversations = conversations.map { conversation ->
+                    conversation.copy(members = conversation.members.map { if (it.id == user.id) user else it })
+                }
+            } catch (failure: Throwable) {
+                error = messageOf(failure)
+            } finally {
+                avatarUploading = false
                 temp?.delete()
             }
         }

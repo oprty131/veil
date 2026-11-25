@@ -28,12 +28,9 @@ public struct RootView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            VStack(spacing: 18) {
+            VStack(spacing: 24) {
                 VeilLogo(size: 64)
-                ProgressView().tint(VeilTheme.violet)
-                Text("Opening Veil")
-                    .font(.system(.footnote, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
+                VeilLoadingDots()
             }
         case .signedOut:
             AuthView()
@@ -70,5 +67,34 @@ public struct RootView: View {
             }
             .padding(40)
         }
+    }
+}
+
+/// Three softly glowing dots that breathe in sequence while the core boots.
+struct VeilLoadingDots: View {
+    @State private var animate = false
+
+    private let colors: [Color] = [VeilTheme.violet, VeilTheme.mint, VeilTheme.danger]
+
+    var body: some View {
+        HStack(spacing: 11) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(colors[index])
+                    .frame(width: 9, height: 9)
+                    .shadow(color: colors[index].opacity(0.55), radius: animate ? 8 : 2)
+                    .scaleEffect(animate ? 1.0 : 0.55)
+                    .offset(y: animate ? -4 : 4)
+                    .opacity(animate ? 1 : 0.45)
+                    .animation(
+                        .easeInOut(duration: 0.72)
+                        .repeatForever(autoreverses: true)
+                        .delay(Double(index) * 0.15),
+                        value: animate
+                    )
+            }
+        }
+        .onAppear { animate = true }
+        .accessibilityLabel("Opening Veil")
     }
 }

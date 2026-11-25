@@ -14,7 +14,6 @@ public partial class AuthView : UserControl
     {
         InitializeComponent();
         DataContext = model;
-        ServerBox.Text = model.ServerUrl;
         Loaded += (_, _) => UsernameBox.Focus();
     }
 
@@ -33,19 +32,13 @@ public partial class AuthView : UserControl
             : "Welcome back. Your space is exactly as you left it.";
         HintText.Text = signUp
             ? "No phone number. No feed. No audience."
-            : "Your history stays on your own server.";
+            : "Private by design · encrypted in transit.";
         SignInTab.Background = signUp ? Brushes.Transparent : (Brush)FindResource("ElevatedBrush");
         SignUpTab.Background = signUp ? (Brush)FindResource("ElevatedBrush") : Brushes.Transparent;
         SignInTab.Foreground = signUp ? (Brush)FindResource("MutedBrush") : (Brush)FindResource("TextBrush");
         SignUpTab.Foreground = signUp ? (Brush)FindResource("TextBrush") : (Brush)FindResource("MutedBrush");
         ErrorText.Visibility = Visibility.Collapsed;
         (signUp ? (Control)DisplayNameBox : UsernameBox).Focus();
-    }
-
-    private void ServerToggle_Click(object sender, RoutedEventArgs e)
-    {
-        ServerPanel.Visibility = ServerPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        if (ServerPanel.Visibility == Visibility.Visible) ServerBox.Focus();
     }
 
     private void PasswordBox_KeyDown(object sender, KeyEventArgs e)
@@ -75,7 +68,6 @@ public partial class AuthView : UserControl
         SubmitButton.Content = _signUp ? "Creating your space…" : "Signing in…";
         try
         {
-            Model.ServerUrl = string.IsNullOrWhiteSpace(ServerBox.Text) ? Model.ServerUrl : ServerBox.Text.Trim();
             if (_signUp) await Model.RegisterAsync(username, password, displayName);
             else await Model.LoginAsync(username, password);
         }
