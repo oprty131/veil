@@ -35,6 +35,8 @@ Creating a call rings every other member over the WebSocket (`call.ring`). Statu
 
 LiveKit handles SFU routing, group calls, reconnection and screen sharing. It needs UDP reachability; in production run it behind a public IP with `7880/tcp` (signaling) and `7881/tcp`, `7882/udp` (media).
 
+The Instabox sandbox only proxies HTTP/WebSocket traffic, so it cannot expose LiveKit media ports. A self-hosted LiveKit process inside Instabox will ring, but audio/video cannot connect. Use LiveKit Cloud or a host with a public IP (and TURN for restrictive networks) for working calls.
+
 ### Local LiveKit for development
 
 ```bash
