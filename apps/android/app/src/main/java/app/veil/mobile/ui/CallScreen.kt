@@ -1,11 +1,14 @@
 package app.veil.mobile.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,6 +74,26 @@ fun CallOverlay(model: AppModel) {
     val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) model.toggleScreenShare(result.data)
     }
+    var pendingAccept by remember { mutableStateOf<app.veil.mobile.core.Call?>(null) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val target = pendingAccept
+        pendingAccept = null
+        if (target != null && grants.values.all { it }) model.acceptCall()
+    }
+    fun acceptWithPermissions(incoming: app.veil.mobile.core.Call) {
+        val needed = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (incoming.mode == "video" && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+        }
+        if (needed.isEmpty()) model.acceptCall() else {
+            pendingAccept = incoming
+            permissions.launch(needed.toTypedArray())
+        }
+    }
     val call = model.activeCall
     if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "disconnected", "failed", "ending")) {
         Box(Modifier.fillMaxSize().background(Color(0xFF07060B))) {
@@ -80,7 +103,7 @@ fun CallOverlay(model: AppModel) {
             })
         }
     }
-    model.incomingCall?.let { incoming -> IncomingCallDialog(model, incoming) }
+    model.incomingCall?.let { incoming -> IncomingCallDialog(model, incoming) { acceptWithPermissions(incoming) } }
 }
 
 @Composable
@@ -233,7 +256,7 @@ fun CallVideo(track: VideoTrack?, room: Room?, revision: Int, modifier: Modifier
 }
 
 @Composable
-private fun IncomingCallDialog(model: AppModel, call: app.veil.mobile.core.Call) {
+private fun IncomingCallDialog(model: AppModel, call: app.veil.mobile.core.Call, onAccept: () -> Unit) {
     val peer = model.conversations.firstOrNull { it.id == call.conversationId }?.peer(model.me)
     AlertDialog(
         onDismissRequest = { model.declineCall() },
@@ -247,7 +270,7 @@ private fun IncomingCallDialog(model: AppModel, call: app.veil.mobile.core.Call)
         },
         text = { Text("End-to-end encrypted in transit. Nothing is recorded.", color = VeilMuted, fontSize = 11.sp, textAlign = TextAlign.Center) },
         confirmButton = {
-            TextButton(onClick = { model.acceptCall() }) {
+            TextButton(onClick = onAccept) {
                 Icon(Icons.Outlined.Call, contentDescription = null, tint = VeilMint, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Accept", color = VeilMint, fontWeight = FontWeight.SemiBold)
