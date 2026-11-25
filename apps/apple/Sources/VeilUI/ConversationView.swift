@@ -45,6 +45,26 @@ struct ConversationView: View {
                 .font(.system(size: 10, design: .rounded))
             }
             Spacer()
+            Button { Task { await model.startCall(mode: "audio") } } label: {
+                Image(systemName: "phone")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeilTheme.mint)
+                    .frame(width: 30, height: 30)
+                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.callStatus != "idle")
+            .help("Voice call")
+            Button { Task { await model.startCall(mode: "video") } } label: {
+                Image(systemName: "video")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 30, height: 30)
+                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.callStatus != "idle")
+            .help("Video call")
             HStack(spacing: 8) {
                 Circle()
                     .fill(model.realtimeConnected ? VeilTheme.mint : VeilTheme.muted)

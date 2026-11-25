@@ -6,6 +6,10 @@ options:
     macOS: "14.0"
   createIntermediateGroups: true
   groupSortPosition: top
+packages:
+  LiveKit:
+    url: https://github.com/livekit/client-sdk-swift
+    exactVersion: 2.10.0
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -39,6 +43,8 @@ targetTemplates:
           - "CoreFoundation"
           - "-framework"
           - "SystemConfiguration"
+    dependencies:
+      - package: LiveKit
     preBuildScripts:
       - name: Build Veil Rust Core
         basedOnDependencyAnalysis: false
@@ -56,25 +62,31 @@ targetTemplates:
         PRODUCT_MODULE_NAME: VeilUI
         SKIP_INSTALL: YES
         DEFINES_MODULE: YES
+    dependencies:
+      - package: LiveKit
 targets:
   VeilCoreIOS:
     templates: [VeilCoreFramework]
     platform: iOS
-    dependencies: []
+    dependencies:
+      - package: LiveKit
   VeilCoreMac:
     templates: [VeilCoreFramework]
     platform: macOS
-    dependencies: []
+    dependencies:
+      - package: LiveKit
   VeilUIIOS:
     templates: [VeilUIFramework]
     platform: iOS
     dependencies:
       - target: VeilCoreIOS
+      - package: LiveKit
   VeilUIMac:
     templates: [VeilUIFramework]
     platform: macOS
     dependencies:
       - target: VeilCoreMac
+      - package: LiveKit
   VeilIOS:
     type: application
     platform: iOS

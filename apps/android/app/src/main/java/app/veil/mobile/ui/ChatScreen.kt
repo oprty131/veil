@@ -1,6 +1,11 @@
 package app.veil.mobile.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -262,6 +270,24 @@ private fun ConversationRow(conversation: Conversation, model: AppModel, onClick
 
 @Composable
 private fun ConversationScreen(model: AppModel, conversation: Conversation) {
+    val context = LocalContext.current
+    var pendingMode by remember { mutableStateOf<String?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val mode = pendingMode
+        pendingMode = null
+        if (mode != null && grants.values.all { it }) model.startCall(mode)
+        else if (mode != null) model.error = "Microphone and camera access are needed for native calls."
+    }
+    fun requestCall(mode: String) {
+        val needed = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (mode == "video") add(Manifest.permission.CAMERA)
+        }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (needed.isEmpty()) model.startCall(mode) else {
+            pendingMode = mode
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
     val messages = model.messages[conversation.id].orEmpty()
     val listState = rememberLazyListState()
     val hasMore = model.hasMore[conversation.id] == true
@@ -297,6 +323,12 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     color = if (model.typingIds.contains(conversation.id)) VeilViolet else VeilMuted,
                     fontSize = 10.sp,
                 )
+            }
+            IconButton(onClick = { requestCall("audio") }) {
+                Icon(Icons.Outlined.Call, contentDescription = "Voice call", tint = VeilMint)
+            }
+            IconButton(onClick = { requestCall("video") }) {
+                Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)
             }
             Row(
                 modifier = Modifier

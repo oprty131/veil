@@ -2,6 +2,7 @@ package app.veil.mobile.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 @Serializable
 data class User(
@@ -84,6 +85,39 @@ data class Conversation(
         lastReadSeq = lastReadSeq,
     )
 }
+
+@Serializable
+data class CallParticipant(
+    val userId: String,
+    val state: String,
+)
+
+@Serializable
+data class Call(
+    val id: String,
+    val conversationId: String,
+    val initiatorId: String,
+    val mode: String,
+    val provider: String,
+    val status: String,
+    val participants: List<CallParticipant> = emptyList(),
+    val roomName: String? = null,
+    val startedAt: String? = null,
+    val endedAt: String? = null,
+    val createdAt: String,
+)
+
+@Serializable
+data class CallToken(
+    val token: String,
+    val url: String,
+    val roomName: String,
+    val iceServers: List<JsonElement> = emptyList(),
+    val provider: String = "livekit",
+)
+
+@Serializable
+data class CallFrame(val call: Call)
 
 @Serializable
 data class ServerSession(

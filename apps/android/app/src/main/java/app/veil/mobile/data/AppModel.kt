@@ -1,0 +1,780 @@
+package app.veil.mobile.data
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import app.veil.mobile.core.ArchiveStatus
+import app.veil.mobile.core.Attachment
+import app.veil.mobile.core.AuthResult
+import app.veil.mobile.core.Call
+import app.veil.mobile.core.CallFrame
+import app.veil.mobile.core.CallToken
+import app.veil.mobile.core.Conversation
+import app.veil.mobile.core.MediaPath
+import app.veil.mobile.core.Message
+import app.veil.mobile.core.MessageFrame
+import app.veil.mobile.core.MessagePage
+import app.veil.mobile.core.OpenResult
+import app.veil.mobile.core.SearchHit
+import app.veil.mobile.core.ServerSession
+import app.veil.mobile.core.User
+import app.veil.mobile.core.VeilCore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.VideoTrack
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+sealed class Phase {
+    data object Loading : Phase()
+    data object SignedOut : Phase()
+    data object Ready : Phase()
+    data class Failed(val message: String) : Phase()
+}
+
+class AppModel(application: Application) : AndroidViewModel(application) {
+    private val store = SessionStore(application)
+    private val serial = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+    private var core: VeilCore? = null
+    private val typingJobs = mutableMapOf<String, Job>()
+    private val mediaCache = mutableMapOf<String, String>()
+    private var lastTypingSent: Long = 0L
+    private var searchJob: Job? = null
+    private var callManager: CallManager? = null
+
+    var phase by mutableStateOf<Phase>(Phase.Loading)
+        private set
+    var session by mutableStateOf<ServerSession?>(null)
+        private set
+    var conversations by mutableStateOf<List<Conversation>>(emptyList())
+        private set
+    var selectedId by mutableStateOf<String?>(null)
+        private set
+    var messages by mutableStateOf<Map<String, List<Message>>>(emptyMap())
+        private set
+    var hasMore by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        private set
+    var loadingConversation by mutableStateOf<String?>(null)
+        private set
+    var isSending by mutableStateOf(false)
+        private set
+    var isUploading by mutableStateOf(false)
+        private set
+    var realtimeConnected by mutableStateOf(false)
+        private set
+    var typingIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var searchUsers by mutableStateOf<List<User>>(emptyList())
+        private set
+    var searchHits by mutableStateOf<List<SearchHit>>(emptyList())
+        private set
+    var isSearching by mutableStateOf(false)
+        private set
+    var archiveStatus by mutableStateOf<ArchiveStatus?>(null)
+        private set
+    var draft by mutableStateOf("")
+    var serverUrl by mutableStateOf(store.serverUrl)
+    var error by mutableStateOf<String?>(null)
+
+    var activeCall by mutableStateOf<Call?>(null)
+        private set
+    var incomingCall by mutableStateOf<Call?>(null)
+        private set
+    var callStatus by mutableStateOf("idle")
+        private set
+    var callError by mutableStateOf<String?>(null)
+        private set
+    var micEnabled by mutableStateOf(true)
+        private set
+    var cameraEnabled by mutableStateOf(false)
+        private set
+    var screenSharing by mutableStateOf(false)
+        private set
+    var callRevision by mutableStateOf(0)
+        private set
+    val callRoom: Room? get() = callManager?.room
+
+    val currentUser: User? get() = session?.user
+    val me: String? get() = session?.user?.id
+    val selectedConversation: Conversation? get() = conversations.firstOrNull { it.id == selectedId }
+    val selectedMessages: List<Message> get() = selectedId?.let { messages[it] } ?: emptyList()
+
+    init {
+        try {
+            val dir = File(application.filesDir, "veil").apply { mkdirs() }
+            core = VeilCore.create(dir.absolutePath) { event ->
+                viewModelScope.launch { handleEvent(event) }
+            }
+            callManager = CallManager(
+                application,
+                viewModelScope,
+                onStatus = { status, message ->
+                    if (activeCall != null) {
+                        callStatus = status
+                        if (message != null) callError = message
+                        callRevision++
+                        if (status == "disconnected") {
+                            viewModelScope.launch {
+                                delay(1600)
+                                if (callStatus == "disconnected") clearCallState()
+                            }
+                        }
+                    }
+                },
+                onTracksChanged = { callRevision++ },
+            )
+        } catch (failure: Throwable) {
+            phase = Phase.Failed(failure.message ?: "The native core could not start")
+        }
+        if (core != null) viewModelScope.launch { bootstrap() }
+    }
+
+    private fun requireCore(): VeilCore = core ?: throw IllegalStateException("Veil core is not running")
+
+    private suspend inline fun <reified T> call(command: String, args: Map<String, Any?> = emptyMap()): T {
+        return withContext(Dispatchers.IO) { requireCore().send<T>(command, args) }
+    }
+
+    private suspend inline fun <reified T> callJson(command: String, args: JSONObject): T {
+        return withContext(Dispatchers.IO) { requireCore().sendJson<T>(command, args) }
+    }
+
+    private suspend fun bootstrap() {
+        val saved = store.loadSession()
+        if (saved == null) { phase = Phase.SignedOut; return }
+        runCatching {
+            call<AuthResult>("auth.restore", mapOf("session" to JSONObject(serial.encodeToString(saved))))
+        }.onSuccess { applyAuth(it) }.onFailure {
+            store.clearSession()
+            session = null
+            phase = Phase.SignedOut
+        }
+    }
+
+    fun login(username: String, password: String) {
+        authenticate("auth.login") {
+            mapOf("baseUrl" to normalizedServer(), "username" to username, "password" to password)
+        }
+    }
+
+    fun register(username: String, password: String, displayName: String) {
+        authenticate("auth.register") {
+            mapOf(
+                "baseUrl" to normalizedServer(),
+                "username" to username,
+                "password" to password,
+                "displayName" to displayName,
+            )
+        }
+    }
+
+    private fun authenticate(command: String, args: () -> Map<String, Any?>) {
+        if (phase == Phase.Loading) return
+        phase = Phase.Loading
+        viewModelScope.launch {
+            runCatching {
+                val payload = args().toMutableMap()
+                payload["device"] = JSONObject(serial.encodeToString(store.device()))
+                store.serverUrl = normalizedServer()
+                call<AuthResult>(command, payload)
+            }.onSuccess { applyAuth(it) }.onFailure {
+                phase = Phase.SignedOut
+                error = messageOf(it)
+            }
+        }
+    }
+
+    private fun applyAuth(result: AuthResult) {
+        session = result.session
+        store.saveSession(result.session)
+        serverUrl = result.session.baseURL
+        conversations = sort(result.conversations)
+        phase = Phase.Ready
+        if (selectedId == null) {
+            conversations.firstOrNull()?.let {
+                selectedId = it.id
+                viewModelScope.launch { loadConversation(it.id) }
+            }
+        } else {
+            selectedId?.let { id -> viewModelScope.launch { loadConversation(id) } }
+        }
+    }
+
+    fun refreshConversations() {
+        if (session == null) return
+        viewModelScope.launch {
+            runCatching { call<List<Conversation>>("chat.list") }.onSuccess {
+                conversations = sort(it)
+                if (selectedId != null && conversations.none { c -> c.id == selectedId }) selectedId = null
+            }
+        }
+    }
+
+    fun select(conversation: Conversation) {
+        selectedId = conversation.id
+        draft = ""
+        if (messages[conversation.id] == null) {
+            viewModelScope.launch { loadConversation(conversation.id) }
+        } else {
+            viewModelScope.launch { markRead(conversation.id) }
+        }
+    }
+
+    fun clearSelection() { selectedId = null }
+
+    fun loadConversation(id: String) {
+        if (loadingConversation == id) return
+        viewModelScope.launch {
+            loadingConversation = id
+            try {
+                val result = call<OpenResult>("chat.open", mapOf("conversationId" to id, "limit" to 60))
+                val merged = ((messages[id] ?: emptyList()) + result.messages)
+                    .associateBy { it.id }
+                    .values
+                    .sortedBy { it.seq.toLongOrNull() ?: 0L }
+                messages = messages + (id to merged)
+                hasMore = hasMore + (id to result.hasMore)
+                result.conversation?.let(::replaceConversation)
+                markRead(id)
+            } catch (failure: Throwable) {
+                error = messageOf(failure)
+            } finally {
+                loadingConversation = null
+            }
+        }
+    }
+
+    fun loadOlder(id: String) {
+        if (hasMore[id] != true || loadingConversation == id) return
+        val before = messages[id]?.firstOrNull()?.seq ?: return
+        viewModelScope.launch {
+            loadingConversation = id
+            try {
+                val page = call<MessagePage>("chat.older", mapOf("conversationId" to id, "before" to before, "limit" to 60))
+                val merged = ((messages[id] ?: emptyList()) + page.messages).associateBy { it.id }.values
+                messages = messages + (id to merged.sortedBy { it.seq.toLongOrNull() ?: 0L })
+                hasMore = hasMore + (id to page.hasMore)
+            } catch (failure: Throwable) {
+                error = messageOf(failure)
+            } finally {
+                loadingConversation = null
+            }
+        }
+    }
+
+    fun sendDraft() {
+        val id = selectedId ?: return
+        val text = draft.trim()
+        if (text.isEmpty() || isSending) return
+        draft = ""
+        viewModelScope.launch { sendText(text, id) }
+    }
+
+    private suspend fun sendText(text: String, conversationId: String) {
+        isSending = true
+        try {
+            val message = call<Message>(
+                "message.send",
+                mapOf(
+                    "clientId" to UUID.randomUUID().toString(),
+                    "conversationId" to conversationId,
+                    "type" to "text",
+                    "body" to mapOf("text" to text),
+                ),
+            )
+            insert(message)
+            markRead(conversationId)
+        } catch (failure: Throwable) {
+            draft = text
+            error = messageOf(failure)
+        } finally {
+            isSending = false
+        }
+    }
+
+    fun sendAttachment(uri: Uri, kind: String) {
+        val conversationId = selectedId ?: return
+        if (isUploading) return
+        viewModelScope.launch {
+            isUploading = true
+            var temp: File? = null
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val name = (displayName(uri) ?: "attachment").replace('/', '_').replace('\\', '_')
+                val mime = resolver.getType(uri) ?: when (kind) {
+                    "image" -> "image/jpeg"
+                    "video" -> "video/mp4"
+                    else -> "application/octet-stream"
+                }
+                val upload = File(getApplication<Application>().cacheDir, UUID.randomUUID().toString() + "-" + name)
+                temp = upload
+                withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        upload.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("That file could not be opened")
+                }
+                val message = call<Message>(
+                    "message.upload",
+                    mapOf(
+                        "conversationId" to conversationId,
+                        "path" to upload.absolutePath,
+                        "filename" to name,
+                        "mime" to mime,
+                        "kind" to kind,
+                        "caption" to "",
+                        "clientId" to UUID.randomUUID().toString(),
+                    ),
+                )
+                insert(message)
+                markRead(conversationId)
+            } catch (failure: Throwable) {
+                error = messageOf(failure)
+            } finally {
+                isUploading = false
+                temp?.delete()
+            }
+        }
+    }
+
+    suspend fun mediaPath(attachment: Attachment): String? {
+        mediaCache[attachment.id]?.let { path -> if (File(path).exists()) return path }
+        return runCatching {
+            val path = callJson<MediaPath>("media.download", JSONObject(serial.encodeToString(attachment))).path
+            mediaCache[attachment.id] = path
+            path
+        }.getOrNull()
+    }
+
+    fun notifyTyping() {
+        val id = selectedId ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastTypingSent < 2200) return
+        lastTypingSent = now
+        viewModelScope.launch {
+            runCatching { call<JsonElement>("chat.typing", mapOf("conversationId" to id)) }
+        }
+    }
+
+    fun search(term: String) {
+        val query = term.trim()
+        if (query.length < 2) {
+            searchUsers = emptyList()
+            searchHits = emptyList()
+            isSearching = false
+            return
+        }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            val job = coroutineContext[Job]
+            isSearching = true
+            try {
+                coroutineScope {
+                    val people = async { runCatching { call<List<User>>("users.search", mapOf("query" to query)) }.getOrDefault(emptyList()) }
+                    val hits = async { runCatching { call<List<SearchHit>>("search.messages", mapOf("query" to query)) }.getOrDefault(emptyList()) }
+                    val userResults = people.await()
+                    val hitResults = hits.await()
+                    if (!isActive) return@coroutineScope
+                    searchUsers = userResults.filter { it.id != me }
+                    searchHits = hitResults.filter { hit -> conversations.any { it.id == hit.conversationId } }
+                }
+            } finally {
+                if (searchJob == job) isSearching = false
+            }
+        }
+    }
+
+    fun startDirect(user: User) {
+        viewModelScope.launch {
+            runCatching { call<Conversation>("chat.createDirect", mapOf("userId" to user.id)) }.onSuccess { conversation ->
+                if (conversations.none { it.id == conversation.id }) conversations = listOf(conversation) + conversations
+                selectedId = conversation.id
+                loadConversation(conversation.id)
+            }.onFailure { error = messageOf(it) }
+        }
+    }
+
+    fun openConversation(id: String) {
+        conversations.firstOrNull { it.id == id }?.let { select(it); return }
+        viewModelScope.launch {
+            runCatching { call<List<Conversation>>("chat.list") }.onSuccess { list ->
+                conversations = sort(list)
+                conversations.firstOrNull { it.id == id }?.let { select(it) }
+            }
+        }
+    }
+
+    fun deleteMessage(message: Message) {
+        if (message.senderId != me) return
+        viewModelScope.launch {
+            runCatching { call<Message>("message.delete", mapOf("id" to message.id)) }.onSuccess(::replaceMessage).onFailure {
+                error = messageOf(it)
+            }
+        }
+    }
+
+    fun loadArchiveStatus() {
+        if (session == null) return
+        viewModelScope.launch {
+            archiveStatus = runCatching { call<ArchiveStatus>("archive.status") }.getOrNull()
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            runCatching { call<JsonElement>("auth.logout") }
+            store.clearSession()
+            clearLocalSession()
+            phase = Phase.SignedOut
+        }
+    }
+
+    fun startCall(mode: String) {
+        val conversation = selectedConversation ?: return
+        if (activeCall != null || callStatus != "idle") return
+        callError = null
+        callStatus = "starting"
+        viewModelScope.launch {
+            runCatching {
+                val call = call<Call>(
+                    "call.start",
+                    mapOf("conversationId" to conversation.id, "mode" to mode),
+                )
+                activeCall = call
+                callRevision++
+                if (call.provider != "livekit") {
+                    runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+                    throw IllegalStateException("This server has no LiveKit media server configured, so native calls cannot connect.")
+                }
+                val token = call<CallToken>("call.token", mapOf("id" to call.id))
+                micEnabled = true
+                cameraEnabled = call.mode == "video"
+                screenSharing = false
+                callStatus = "connecting"
+                callManager?.connect(token.url, token.token, call.mode == "video")
+            }.onFailure { failure ->
+                callError = messageOf(failure)
+                callStatus = "failed"
+                activeCall?.let { current ->
+                    viewModelScope.launch { runCatching { call<Call>("call.end", mapOf("id" to current.id)) } }
+                }
+                callManager?.disconnect()
+            }
+        }
+    }
+
+    fun acceptCall() {
+        val call = incomingCall ?: return
+        callError = null
+        callStatus = "connecting"
+        viewModelScope.launch {
+            runCatching {
+                val accepted = call<Call>("call.accept", mapOf("id" to call.id))
+                incomingCall = null
+                activeCall = accepted
+                callRevision++
+                val token = call<CallToken>("call.token", mapOf("id" to accepted.id))
+                micEnabled = true
+                cameraEnabled = accepted.mode == "video"
+                screenSharing = false
+                callManager?.connect(token.url, token.token, accepted.mode == "video")
+            }.onFailure { failure ->
+                callError = messageOf(failure)
+                callStatus = "failed"
+                incomingCall = null
+            }
+        }
+    }
+
+    fun declineCall() {
+        val call = incomingCall ?: return
+        incomingCall = null
+        viewModelScope.launch {
+            runCatching { call<Call>("call.reject", mapOf("id" to call.id)) }
+        }
+    }
+
+    fun endCall() {
+        val call = activeCall ?: incomingCall ?: return
+        callStatus = "ending"
+        viewModelScope.launch {
+            runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+            clearCallState()
+        }
+    }
+
+    fun toggleMicrophone() {
+        val next = !micEnabled
+        micEnabled = next
+        viewModelScope.launch { runCatching { callManager?.setMicrophone(next) }.onFailure { callError = messageOf(it) } }
+    }
+
+    fun toggleCamera() {
+        val next = !cameraEnabled
+        cameraEnabled = next
+        viewModelScope.launch { runCatching { callManager?.setCamera(next) }.onFailure { callError = messageOf(it) } }
+    }
+
+    fun switchCamera() {
+        runCatching { callManager?.switchCamera() }
+    }
+
+    fun toggleScreenShare(permissionData: Intent? = null) {
+        val next = !screenSharing
+        if (next && permissionData == null) {
+            callError = "Screen capture permission was not granted."
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val changed = callManager?.setScreenShare(next, permissionData) ?: false
+                if (!changed) throw IllegalStateException("Screen sharing could not start on this device.")
+                screenSharing = next
+                callRevision++
+            }.onFailure { callError = messageOf(it) }
+        }
+    }
+
+    fun clearError() { error = null }
+
+    fun clearCallError() { callError = null }
+
+    fun videoTracks(): List<Pair<String, VideoTrack>> {
+        val room = callManager?.room ?: return emptyList()
+        val result = mutableListOf<Pair<String, VideoTrack>>()
+        room.remoteParticipants.values.forEach { participant ->
+            participant.videoTrackPublications.forEach { (publication, track) ->
+                val video = track as? VideoTrack ?: return@forEach
+                val name = participant.name ?: participant.identity?.value ?: "Guest"
+                result += name to video
+            }
+        }
+        return result
+    }
+
+    fun localCameraTrack(): VideoTrack? {
+        val room = callManager?.room ?: return null
+        val publication = room.localParticipant.getTrackPublication(io.livekit.android.room.track.Track.Source.CAMERA)
+        return publication?.track as? VideoTrack
+    }
+
+    private fun clearCallState() {
+        callManager?.disconnect()
+        activeCall = null
+        incomingCall = null
+        callStatus = "idle"
+        callError = null
+        micEnabled = true
+        cameraEnabled = false
+        screenSharing = false
+        callRevision++
+    }
+
+    private fun clearLocalSession() {
+        session = null
+        conversations = emptyList()
+        messages = emptyMap()
+        hasMore = emptyMap()
+        selectedId = null
+        draft = ""
+        searchUsers = emptyList()
+        searchHits = emptyList()
+        archiveStatus = null
+        typingJobs.values.forEach { it.cancel() }
+        typingJobs.clear()
+        typingIds = emptySet()
+        searchJob?.cancel()
+        searchJob = null
+        isSearching = false
+        isSending = false
+        isUploading = false
+        mediaCache.clear()
+        lastTypingSent = 0L
+        realtimeConnected = false
+        clearCallState()
+    }
+
+    private suspend fun markRead(id: String) {
+        val conversation = conversations.firstOrNull { it.id == id } ?: return
+        if (conversation.latestSeq == "0" || conversation.lastReadSeq == conversation.latestSeq) {
+            if (conversation.unreadCount != 0) replaceConversation(conversation.with(unreadCount = 0))
+            return
+        }
+        runCatching {
+            call<JsonElement>("chat.read", mapOf("conversationId" to id, "upToSeq" to conversation.latestSeq))
+            replaceConversation(conversation.with(unreadCount = 0, lastReadSeq = conversation.latestSeq))
+        }
+    }
+
+    private suspend fun handleEvent(text: String) {
+        val objectValue = runCatching { JSONObject(text) }.getOrNull() ?: return
+        val name = objectValue.optString("event")
+        val data = objectValue.optJSONObject("data") ?: JSONObject()
+        when (name) {
+            "message.new", "message.ack" -> decode<MessageFrame>(data)?.message?.let(::insert)
+            "message.updated" -> decode<MessageFrame>(data)?.message?.let(::replaceMessage)
+            "typing" -> {
+                val id = data.optString("conversationId")
+                val userId = data.optString("userId")
+                if (id.isNotBlank() && userId != me) {
+                    if (data.optString("state") == "start") {
+                        typingIds = typingIds + id
+                        typingJobs[id]?.cancel()
+                        typingJobs[id] = viewModelScope.launch {
+                            delay(3500)
+                            typingIds = typingIds - id
+                            typingJobs.remove(id)
+                        }
+                    } else {
+                        typingIds = typingIds - id
+                        typingJobs.remove(id)?.cancel()
+                    }
+                }
+            }
+            "session.updated" -> decode<ServerSession>(data)?.let { updated ->
+                session = updated
+                store.saveSession(updated)
+            }
+            "call.ring" -> decode<CallFrame>(data)?.call?.let { call ->
+                if (call.initiatorId != me && call.status == "ringing" && activeCall == null) {
+                    incomingCall = call
+                    callStatus = "ringing"
+                    callRevision++
+                }
+            }
+            "call.state" -> decode<CallFrame>(data)?.call?.let { call ->
+                if (activeCall?.id == call.id) {
+                    activeCall = call
+                    if (call.status == "ended" || call.status == "declined" || call.status == "missed") {
+                        clearCallState()
+                    } else {
+                        callRevision++
+                    }
+                } else if (incomingCall?.id == call.id) {
+                    if (call.status == "ringing") {
+                        incomingCall = call
+                        callRevision++
+                    } else {
+                        incomingCall = null
+                        callStatus = "idle"
+                        callRevision++
+                    }
+                }
+            }
+            "session.expired" -> {
+                store.clearSession()
+                clearLocalSession()
+                phase = Phase.SignedOut
+                error = "Your session expired. Sign in again."
+            }
+            "realtime.connected" -> {
+                realtimeConnected = true
+                refreshConversations()
+            }
+            "realtime.disconnected" -> realtimeConnected = false
+            "realtime.error" -> {
+                realtimeConnected = false
+                if (data.optString("message").isNotBlank()) error = data.optString("message")
+            }
+        }
+    }
+
+    private inline fun <reified T> decode(data: JSONObject): T? =
+        runCatching { serial.decodeFromString<T>(data.toString()) }.getOrNull()
+
+    private fun insert(message: Message) {
+        val id = message.conversationId
+        val current = messages[id] ?: emptyList()
+        val merged = (current.filterNot { it.id == message.id || (message.clientId != null && it.clientId == message.clientId) } + message)
+            .sortedBy { it.seq.toLongOrNull() ?: 0L }
+        messages = messages + (id to merged)
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) {
+            refreshConversations()
+            return
+        }
+        val conversation = conversations[index]
+        val mine = message.senderId == me
+        val unread = if (selectedId == id || mine) 0 else conversation.unreadCount + 1
+        val latest = maxOf(conversation.latestSeq.toLongOrNull() ?: 0L, message.seq.toLongOrNull() ?: 0L).toString()
+        conversations = conversations.toMutableList().also {
+            it[index] = conversation.with(lastMessage = message, unreadCount = unread, latestSeq = latest)
+        }
+        if (selectedId == id) viewModelScope.launch { markRead(id) }
+    }
+
+    private fun replaceMessage(message: Message) {
+        val list = messages[message.conversationId] ?: return
+        val index = list.indexOfFirst { it.id == message.id }
+        if (index < 0) return
+        messages = messages + (message.conversationId to list.toMutableList().also { it[index] = message })
+        val ci = conversations.indexOfFirst { it.id == message.conversationId }
+        if (ci >= 0 && conversations[ci].lastMessage?.id == message.id) {
+            conversations = conversations.toMutableList().also { it[ci] = it[ci].with(lastMessage = message) }
+        }
+    }
+
+    private fun replaceConversation(conversation: Conversation) {
+        val index = conversations.indexOfFirst { it.id == conversation.id }
+        conversations = if (index >= 0) {
+            conversations.toMutableList().also { it[index] = conversation }
+        } else {
+            listOf(conversation) + conversations
+        }
+    }
+
+    private fun sort(list: List<Conversation>): List<Conversation> =
+        list.sortedByDescending { it.lastMessage?.createdAt ?: it.createdAt }
+
+    private fun normalizedServer(): String {
+        var value = serverUrl.trim()
+        if (!value.startsWith("http://") && !value.startsWith("https://")) value = "https://$value"
+        return value.trimEnd('/')
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return runCatching {
+            getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index) else null
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun messageOf(failure: Throwable): String = failure.message ?: "Something went wrong"
+
+    override fun onCleared() {
+        core?.close()
+        core = null
+        super.onCleared()
+    }
+
+    class Factory(private val application: Application) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            if (modelClass.isAssignableFrom(AppModel::class.java)) return AppModel(application) as T
+            throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
+        }
+    }
+}

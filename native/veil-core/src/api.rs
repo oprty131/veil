@@ -195,6 +195,30 @@ impl Api {
         self.request(Method::DELETE, &format!("/v1/messages/{id}"), None).await
     }
 
+    pub async fn start_call(&self, conversation_id: &str, mode: &str) -> Result<Call, CoreError> {
+        self.request(
+            Method::POST,
+            "/v1/calls",
+            Some(json!({ "conversationId": conversation_id, "mode": mode })),
+        ).await
+    }
+
+    pub async fn get_call(&self, id: &str) -> Result<Call, CoreError> {
+        self.request(Method::GET, &format!("/v1/calls/{id}"), None).await
+    }
+
+    pub async fn call_action(&self, id: &str, action: &str) -> Result<Call, CoreError> {
+        self.request(Method::POST, &format!("/v1/calls/{id}/{action}"), Some(json!({}))).await
+    }
+
+    pub async fn call_token(&self, id: &str) -> Result<CallToken, CoreError> {
+        self.request(Method::POST, &format!("/v1/calls/{id}/token"), Some(json!({}))).await
+    }
+
+    pub async fn call_ice(&self) -> Result<IceConfig, CoreError> {
+        self.request(Method::GET, "/v1/calls/ice", None).await
+    }
+
     pub async fn logout(&self) {
         let _: Result<Value, _> = self.request(Method::POST, "/v1/auth/logout", Some(json!({}))).await;
         self.set_session(None);

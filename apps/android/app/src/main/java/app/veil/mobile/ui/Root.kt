@@ -35,6 +35,8 @@ fun VeilRoot(model: AppModel) {
         }
     }
 
+    if (model.phase == Phase.Ready) CallOverlay(model)
+
     model.error?.let { message ->
         AlertDialog(
             onDismissRequest = { model.clearError() },

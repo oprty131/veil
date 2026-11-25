@@ -254,6 +254,33 @@ impl Core {
                     let path = self.api.download(&attachment).await?;
                     Ok(json!({ "path": path }))
                 }
+                "call.start" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { conversation_id: String, #[serde(default = "default_call_mode")] mode: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.start_call(&args.conversation_id, &args.mode).await?)?)
+                }
+                "call.get" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.get_call(&args.id).await?)?)
+                }
+                "call.accept" | "call.reject" | "call.end" | "call.leave" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String }
+                    let args: Args = parse(args)?;
+                    let action = cmd.trim_start_matches("call.");
+                    Ok(serde_json::to_value(self.api.call_action(&args.id, action).await?)?)
+                }
+                "call.token" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.call_token(&args.id).await?)?)
+                }
+                "call.ice" => Ok(serde_json::to_value(self.api.call_ice().await?)?),
                 "archive.status" => {
                     Ok(serde_json::to_value(self.api.archive_status().await?)?)
                 }
@@ -273,6 +300,7 @@ impl Core {
 }
 
 fn default_limit() -> i64 { 50 }
+fn default_call_mode() -> String { "audio".into() }
 
 fn parse<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {
     serde_json::from_value(value).map_err(|e| CoreError::BadRequest(e.to_string()))

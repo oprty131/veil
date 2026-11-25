@@ -31,6 +31,15 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var searchHits: [SearchHit] = []
     @Published public private(set) var isSearching = false
     @Published public private(set) var archiveStatus: ArchiveStatus?
+    @Published public private(set) var activeCall: CallSummary?
+    @Published public private(set) var incomingCall: CallSummary?
+    @Published public private(set) var callStatus = "idle"
+    @Published public private(set) var callError: String?
+    @Published public var micEnabled = true
+    @Published public var cameraEnabled = false
+    @Published public var screenSharing = false
+    @Published public private(set) var callRevision = 0
+    public private(set) lazy var callController = CallController()
 
     private var coreFailure: String?
     private lazy var core: VeilCoreClient? = {
@@ -352,6 +361,7 @@ public final class AppModel: ObservableObject {
 
     public func signOut() async {
         if let core { _ = try? await core.send("auth.logout") }
+        resetCallState()
         SessionStore.shared.saveSession(nil)
         session = nil
         conversations = []
@@ -369,6 +379,165 @@ public final class AppModel: ObservableObject {
     }
 
     public func clearError() { errorMessage = nil }
+
+    // MARK: - Native calls
+
+    public func startCall(mode: String) async {
+        guard let core, let conversation = selectedConversation else { return }
+        callError = nil
+        callStatus = "starting"
+        do {
+            let call = try await core.sendDecodable(CallSummary.self, command: "call.start", [
+                "conversationId": conversation.id,
+                "mode": mode,
+            ])
+            activeCall = call
+            incomingCall = nil
+            micEnabled = true
+            cameraEnabled = mode == "video"
+            screenSharing = false
+            await connect(call, core: core)
+        } catch {
+            failCall(error.localizedDescription)
+        }
+    }
+
+    public func acceptCall() async {
+        guard let core, let call = incomingCall else { return }
+        callError = nil
+        callStatus = "connecting"
+        do {
+            let accepted = try await core.sendDecodable(CallSummary.self, command: "call.accept", ["id": call.id])
+            incomingCall = nil
+            activeCall = accepted
+            micEnabled = true
+            cameraEnabled = accepted.mode == "video"
+            screenSharing = false
+            await connect(accepted, core: core)
+        } catch {
+            failCall(error.localizedDescription)
+        }
+    }
+
+    public func declineCall() async {
+        guard let call = incomingCall else { return }
+        incomingCall = nil
+        activeCall = nil
+        callStatus = "idle"
+        if let core { _ = try? await core.send("call.reject", ["id": call.id]) }
+    }
+
+    public func endCall() async {
+        let call = activeCall
+        activeCall = nil
+        incomingCall = nil
+        callStatus = "idle"
+        callError = nil
+        micEnabled = true
+        cameraEnabled = false
+        screenSharing = false
+        await callController.disconnect()
+        if let core, let call { _ = try? await core.send("call.end", ["id": call.id]) }
+    }
+
+    private func connect(_ call: CallSummary, core: VeilCoreClient) async {
+        do {
+            let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": call.id])
+            guard token.provider == "livekit" else {
+                throw NSError(domain: "app.veil", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "This server is not configured for native LiveKit calls.",
+                ])
+            }
+            await callController.connect(model: self, url: token.url, token: token.token, mode: call.mode)
+        } catch {
+            failCall(error.localizedDescription)
+            if let coreCall = activeCall { _ = try? await core.send("call.end", ["id": coreCall.id]) }
+        }
+    }
+
+    public func toggleMicrophone() {
+        guard activeCall != nil else { return }
+        let next = !micEnabled
+        micEnabled = next
+        Task {
+            do { try await callController.setMicrophone(next) }
+            catch { failCall(error.localizedDescription) }
+        }
+    }
+
+    public func toggleCamera() {
+        guard let call = activeCall, call.mode == "video" else { return }
+        let next = !cameraEnabled
+        cameraEnabled = next
+        Task {
+            do { try await callController.setCamera(next) }
+            catch { failCall(error.localizedDescription) }
+        }
+    }
+
+    public func toggleScreenShare() {
+        guard let call = activeCall, call.mode == "video" else { return }
+        let next = !screenSharing
+        screenSharing = next
+        Task {
+            do { try await callController.setScreenShare(next) }
+            catch {
+                screenSharing = !next
+                failCall(error.localizedDescription)
+            }
+        }
+    }
+
+    public func switchCamera() {
+        Task { await callController.switchCamera() }
+    }
+
+    public func updateCallStatus(_ status: String) {
+        guard callStatus != "idle" || status == "connected" else { return }
+        callStatus = status
+    }
+
+    public func failCall(_ message: String) {
+        callError = message
+        callStatus = "failed"
+        Task { await callController.disconnect() }
+    }
+
+    public func bumpCallRevision() { callRevision += 1 }
+
+    public func resetCallState() {
+        activeCall = nil
+        incomingCall = nil
+        callStatus = "idle"
+        callError = nil
+        micEnabled = true
+        cameraEnabled = false
+        screenSharing = false
+        Task { await callController.disconnect() }
+    }
+
+    private func applyCallState(_ call: CallSummary) {
+        switch call.status {
+        case "ringing":
+            if call.initiatorId != me, activeCall == nil {
+                incomingCall = call
+            }
+        case "active":
+            if activeCall?.id != call.id {
+                activeCall = call
+                incomingCall = nil
+            } else {
+                activeCall = call
+            }
+            if callStatus == "idle" || callStatus == "starting" { callStatus = "connecting" }
+        case "ended", "declined", "missed", "cancelled":
+            if activeCall?.id == call.id { activeCall = nil }
+            if incomingCall?.id == call.id { incomingCall = nil }
+            if activeCall == nil && incomingCall == nil { callStatus = "idle" }
+        default:
+            break
+        }
+    }
 
     private func consume(_ text: String) {
         guard let event = VeilEvent.parse(text) else { return }
@@ -393,6 +562,10 @@ public final class AppModel: ObservableObject {
         case .sessionUpdated(let updated):
             session = updated
             SessionStore.shared.saveSession(updated)
+        case .callRing(let call):
+            applyCallState(call)
+        case .callState(let call):
+            applyCallState(call)
         case .sessionExpired:
             SessionStore.shared.saveSession(nil)
             session = nil
@@ -407,6 +580,7 @@ public final class AppModel: ObservableObject {
             archiveStatus = nil
             peerTyping = []
             realtimeConnected = false
+            resetCallState()
             phase = .signedOut
             errorMessage = "Your session expired. Sign in again."
         case .realtimeConnected:

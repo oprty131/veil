@@ -38,7 +38,19 @@ public struct RootView: View {
         case .signedOut:
             AuthView()
         case .ready:
-            ChatShellView()
+            ZStack {
+                ChatShellView()
+                if model.callStatus != "idle" || model.activeCall != nil {
+                    CallView()
+                        .environmentObject(model)
+                        .zIndex(2)
+                }
+                if model.incomingCall != nil {
+                    IncomingCallView()
+                        .environmentObject(model)
+                        .zIndex(3)
+                }
+            }
         case .failed(let message):
             VStack(spacing: 16) {
                 VeilLogo(size: 58)

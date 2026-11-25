@@ -3,7 +3,8 @@ dist/
 .tooling/
 .env
 *.log
-data/
+/data/
+apps/api/data/
 .tmp/
 coverage/
 .DS_Store

@@ -90,6 +90,47 @@ pub struct Conversation {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CallParticipant {
+    pub user_id: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Call {
+    pub id: String,
+    pub conversation_id: String,
+    pub initiator_id: String,
+    pub mode: String,
+    pub provider: String,
+    pub status: String,
+    pub participants: Vec<CallParticipant>,
+    pub room_name: Option<String>,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallToken {
+    pub token: String,
+    pub url: String,
+    pub room_name: String,
+    #[serde(default)]
+    pub ice_servers: Vec<serde_json::Value>,
+    pub provider: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IceConfig {
+    pub ice_servers: Vec<serde_json::Value>,
+    pub livekit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Session {
     pub base_url: String,
     pub access_token: String,

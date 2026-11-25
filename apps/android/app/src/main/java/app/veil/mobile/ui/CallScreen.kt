@@ -1,0 +1,260 @@
+package app.veil.mobile.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.veil.mobile.data.AppModel
+import app.veil.mobile.ui.theme.VeilBackdrop
+import app.veil.mobile.ui.theme.VeilBorder
+import app.veil.mobile.ui.theme.VeilMint
+import app.veil.mobile.ui.theme.VeilMuted
+import app.veil.mobile.ui.theme.VeilPanel
+import app.veil.mobile.ui.theme.VeilText
+import app.veil.mobile.ui.theme.VeilViolet
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.VideoTrack
+
+@Composable
+fun CallOverlay(model: AppModel) {
+    val context = LocalContext.current
+    val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) model.toggleScreenShare(result.data)
+    }
+    val call = model.activeCall
+    if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "disconnected", "failed", "ending")) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF07060B))) {
+            CallStage(model = model, onProjection = {
+                val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projection.launch(manager.createScreenCaptureIntent())
+            })
+        }
+    }
+    model.incomingCall?.let { incoming -> IncomingCallDialog(model, incoming) }
+}
+
+@Composable
+private fun CallStage(model: AppModel, onProjection: () -> Unit) {
+    val tracks = model.videoTracks()
+    val revision = model.callRevision
+    val call = model.activeCall
+    val peer = model.selectedConversation?.peer(model.me)
+    val title = peer?.displayName ?: "Veil call"
+    val connected = model.callStatus == "connected"
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VeilLogo(30.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when (model.callStatus) {
+                        "starting" -> "Starting secure call…"
+                        "connecting" -> "Connecting…"
+                        "reconnecting" -> "Reconnecting…"
+                        "disconnected" -> "Call ended"
+                        "failed" -> "Call could not connect"
+                        "ending" -> "Ending…"
+                        "connected" -> if (call?.mode == "video") "Video call · LiveKit" else "Voice call · LiveKit"
+                        else -> "Secure call"
+                    },
+                    color = if (connected) VeilMint else VeilMuted,
+                    fontSize = 10.sp,
+                )
+            }
+            Row(
+                modifier = Modifier.clip(CircleShape).background(VeilPanel).padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (connected) VeilMint else VeilMuted))
+                Spacer(Modifier.width(5.dp))
+                Text(if (connected) "LIVE" else "WAIT", color = VeilMuted, fontSize = 8.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (tracks.isEmpty()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Avatar(title, peer?.avatarUrl, 92.dp)
+                    Spacer(Modifier.height(18.dp))
+                    Text(if (connected) "Connected" else "Joining the room", color = VeilText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (call?.mode == "video") "Camera is off or waiting for video" else "Voice is encrypted in transit",
+                        color = VeilMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
+                    )
+                    if (model.callError != null) {
+                        Text(model.callError!!, color = Color(0xFFFF9AA6), fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 34.dp, vertical = 10.dp))
+                    }
+                }
+            } else {
+                val first = tracks.first()
+                Box(Modifier.fillMaxSize()) {
+                    CallVideo(first.second, model.callRoom, revision, Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
+                    ) {
+                        Text(first.first, color = VeilText, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 9.dp, vertical = 5.dp))
+                    }
+                }
+            }
+
+            if (model.cameraEnabled) {
+                val local = model.localCameraTrack()
+                if (local != null) {
+                    Box(
+                        modifier = Modifier.align(Alignment.TopEnd)
+                            .padding(top = 12.dp, end = 12.dp)
+                            .size(width = 108.dp, height = 156.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(VeilPanel),
+                    ) {
+                        CallVideo(local, model.callRoom, revision, Modifier.fillMaxSize(), mirror = true)
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CallControl(if (model.micEnabled) Icons.Filled.Mic else Icons.Filled.MicOff, if (model.micEnabled) "Mute" else "Unmute", active = model.micEnabled) { model.toggleMicrophone() }
+            CallControl(if (model.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (model.cameraEnabled) "Camera" else "Camera off", active = model.cameraEnabled) { model.toggleCamera() }
+            if (model.cameraEnabled) CallControl(Icons.Filled.Cameraswitch, "Flip", active = true) { model.switchCamera() }
+            if (call?.mode == "video") {
+                CallControl(
+                    if (model.screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
+                    "Share",
+                    active = model.screenSharing,
+                ) {
+                    if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier.size(54.dp).clip(CircleShape).background(Color(0xFFFF5E6C))
+                    .padding(0.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(onClick = { model.endCall() }) {
+                    Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallControl(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(52.dp)) {
+        Box(
+            modifier = Modifier.size(46.dp).clip(CircleShape)
+                .background(if (active) VeilPanel else Color(0xFF2A2233))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, contentDescription = label, tint = if (active) VeilText else VeilMuted, modifier = Modifier.size(21.dp)) }
+        Text(label, color = VeilMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 5.dp))
+    }
+}
+
+@Composable
+fun CallVideo(track: VideoTrack?, room: Room?, revision: Int, modifier: Modifier = Modifier, mirror: Boolean = false) {
+    val context = LocalContext.current
+    val renderer = remember { TextureViewRenderer(context).apply { setMirror(mirror) } }
+    var initialized by remember { mutableStateOf(false) }
+    AndroidView(
+        factory = { renderer },
+        modifier = modifier,
+        update = { view ->
+            if (!initialized && room != null) {
+                runCatching { room.initVideoRenderer(view) }
+                initialized = true
+            }
+        },
+    )
+    DisposableEffect(track, revision) {
+        if (track != null) runCatching { track.addRenderer(renderer) }
+        onDispose { if (track != null) runCatching { track.removeRenderer(renderer) } }
+    }
+}
+
+@Composable
+private fun IncomingCallDialog(model: AppModel, call: app.veil.mobile.core.Call) {
+    val peer = model.conversations.firstOrNull { it.id == call.conversationId }?.peer(model.me)
+    AlertDialog(
+        onDismissRequest = { model.declineCall() },
+        containerColor = VeilPanel,
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Avatar(peer?.displayName ?: "Someone", peer?.avatarUrl, 66.dp)
+                Text("Incoming ${if (call.mode == "video") "video" else "voice"} call", color = VeilText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp))
+                Text(peer?.displayName ?: "A private caller", color = VeilMuted, fontSize = 12.sp)
+            }
+        },
+        text = { Text("End-to-end encrypted in transit. Nothing is recorded.", color = VeilMuted, fontSize = 11.sp, textAlign = TextAlign.Center) },
+        confirmButton = {
+            TextButton(onClick = { model.acceptCall() }) {
+                Icon(Icons.Outlined.Call, contentDescription = null, tint = VeilMint, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Accept", color = VeilMint, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { model.declineCall() }) { Text("Decline", color = Color(0xFFFF9AA6)) }
+        },
+    )
+}

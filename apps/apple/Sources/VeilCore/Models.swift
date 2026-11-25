@@ -205,6 +205,13 @@ public struct APIErrorBody: Codable, Sendable {
     public let error: Detail
 }
 
+public struct CallToken: Codable, Sendable {
+    public let token: String
+    public let url: String
+    public let roomName: String
+    public let provider: String
+}
+
 public struct CallSummary: Codable, Identifiable, Hashable, Sendable {
     public struct Participant: Codable, Hashable, Sendable {
         public let userId: String
