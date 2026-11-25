@@ -1,0 +1,499 @@
+import Foundation
+import Combine
+import UniformTypeIdentifiers
+
+public enum AppPhase: Equatable {
+    case loading
+    case signedOut
+    case ready
+    case failed(String)
+}
+
+@MainActor
+public final class AppModel: ObservableObject {
+    @Published public private(set) var phase: AppPhase = .loading
+    @Published public private(set) var session: ServerSession?
+    @Published public private(set) var conversations: [Conversation] = []
+    @Published public private(set) var selectedId: String?
+    @Published public private(set) var messages: [String: [Message]] = [:]
+    @Published public private(set) var hasMore: [String: Bool] = [:]
+    @Published public private(set) var loadingConversation: String?
+    @Published public private(set) var isSending = false
+    @Published public private(set) var isUploading = false
+    @Published public private(set) var realtimeConnected = false
+    @Published public private(set) var peerTyping: Set<String> = []
+    @Published public private(set) var mediaPaths: [String: URL] = [:]
+    @Published public var draft = ""
+    @Published public var serverURL = VeilDefaults.apiURL
+    @Published public var errorMessage: String?
+    @Published public var searchText = ""
+    @Published public private(set) var searchUsers: [User] = []
+    @Published public private(set) var searchHits: [SearchHit] = []
+    @Published public private(set) var isSearching = false
+    @Published public private(set) var archiveStatus: ArchiveStatus?
+
+    private var coreFailure: String?
+    private lazy var core: VeilCoreClient? = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Veil", isDirectory: true)
+        do {
+            return try VeilCoreClient(appDirectory: support) { [weak self] text in
+                Task { @MainActor [weak self] in self?.consume(text) }
+            }
+        } catch {
+            coreFailure = error.localizedDescription
+            return nil
+        }
+    }()
+    private var lastTypingSent: [String: Date] = [:]
+    private var typingReset: [String: Task<Void, Never>] = [:]
+
+    public var currentUser: User? { session?.user }
+    public var me: String? { session?.user.id }
+    public var selectedConversation: Conversation? {
+        guard let selectedId else { return nil }
+        return conversations.first { $0.id == selectedId }
+    }
+    public var selectedPeer: User? { selectedConversation?.peer(me: me) }
+    public var selectedMessages: [Message] {
+        guard let selectedId else { return [] }
+        return messages[selectedId] ?? []
+    }
+
+    public init() {
+        Task { await bootstrap() }
+    }
+
+    public func bootstrap() async {
+        guard let core else {
+            phase = .failed(coreFailure ?? "Veil could not start its native core.")
+            return
+        }
+        guard let saved = SessionStore.shared.loadSession() else {
+            phase = .signedOut
+            return
+        }
+        do {
+            let args = ["session": try encode(saved)]
+            let result = try await core.sendDecodable(AuthResult.self, command: "auth.restore", args)
+            applyAuth(result)
+        } catch {
+            SessionStore.shared.saveSession(nil)
+            session = nil
+            phase = .signedOut
+        }
+    }
+
+    public func login(username: String, password: String) async {
+        await authenticate(command: "auth.login", args: [
+            "baseUrl": normalizedServerURL(),
+            "username": username,
+            "password": password,
+        ])
+    }
+
+    public func register(username: String, password: String, displayName: String) async {
+        await authenticate(command: "auth.register", args: [
+            "baseUrl": normalizedServerURL(),
+            "username": username,
+            "password": password,
+            "displayName": displayName,
+        ])
+    }
+
+    private func authenticate(command: String, args: [String: Any]) async {
+        guard let core else { return }
+        if case .failed = phase { return }
+        phase = .loading
+        do {
+            var clean = args
+            clean["device"] = try encode(SessionStore.shared.device())
+            let result = try await core.sendDecodable(AuthResult.self, command: command, clean)
+            applyAuth(result)
+        } catch {
+            phase = .signedOut
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func applyAuth(_ result: AuthResult) {
+        session = result.session
+        SessionStore.shared.saveSession(result.session)
+        conversations = sort(result.conversations)
+        phase = .ready
+        if selectedId == nil, let first = conversations.first {
+            selectedId = first.id
+            Task { await loadConversation(first.id) }
+        } else if let selectedId {
+            Task { await loadConversation(selectedId) }
+        }
+    }
+
+    public func refreshConversations() async {
+        guard let core, session != nil else { return }
+        do {
+            let list = try await core.sendDecodable([Conversation].self, command: "chat.list")
+            conversations = sort(list)
+            if let selectedId, !conversations.contains(where: { $0.id == selectedId }) {
+                self.selectedId = nil
+                messages[selectedId] = nil
+            }
+        } catch {
+            if case .failed = phase { return }
+        }
+    }
+
+    public func select(_ conversation: Conversation) async {
+        if selectedId != conversation.id {
+            selectedId = conversation.id
+            draft = ""
+        }
+        if messages[conversation.id] == nil {
+            await loadConversation(conversation.id)
+        } else {
+            await markRead(conversation.id)
+        }
+    }
+
+    public func loadConversation(_ id: String) async {
+        guard let core, loadingConversation != id else { return }
+        loadingConversation = id
+        defer { loadingConversation = nil }
+        do {
+            let result = try await core.sendDecodable(OpenResult.self, command: "chat.open", [
+                "conversationId": id,
+                "limit": 60,
+            ])
+            messages[id] = merge(messages[id] ?? [], result.messages).sorted(by: messageOrder)
+            hasMore[id] = result.hasMore
+            if let conversation = result.conversation { replace(conversation) }
+            await markRead(id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func loadOlder(_ id: String) async {
+        guard let core, hasMore[id] == true, loadingConversation != id,
+              let before = messages[id]?.first?.seq else { return }
+        loadingConversation = id
+        defer { loadingConversation = nil }
+        do {
+            let page = try await core.sendDecodable(MessagePage.self, command: "chat.older", [
+                "conversationId": id,
+                "before": before,
+                "limit": 60,
+            ])
+            let merged = merge(messages[id] ?? [], page.messages)
+            messages[id] = merged.sorted(by: messageOrder)
+            hasMore[id] = page.hasMore
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func sendDraft() async {
+        guard let id = selectedId else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending else { return }
+        draft = ""
+        await sendText(text, conversationId: id)
+    }
+
+    public func sendText(_ text: String, conversationId: String) async {
+        guard let core else { return }
+        isSending = true
+        defer { isSending = false }
+        do {
+            let message = try await core.sendDecodable(Message.self, command: "message.send", [
+                "clientId": UUID().uuidString.lowercased(),
+                "conversationId": conversationId,
+                "type": "text",
+                "body": ["text": text],
+            ])
+            insert(message)
+            await markRead(conversationId)
+        } catch {
+            draft = text
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func sendAttachment(_ url: URL, kind: String, caption: String? = nil) async {
+        guard let core, let id = selectedId else { return }
+        isUploading = true
+        defer { isUploading = false }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let name = url.lastPathComponent.isEmpty ? "attachment" : url.lastPathComponent
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString + "-" + name)
+            try FileManager.default.copyItem(at: url, to: temp)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let ext = url.pathExtension
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? (kind == "video" ? "video/mp4" : "application/octet-stream")
+            let message = try await core.sendDecodable(Message.self, command: "message.upload", [
+                "conversationId": id,
+                "path": temp.path,
+                "filename": name,
+                "mime": mime,
+                "kind": kind,
+                "caption": caption ?? "",
+                "clientId": UUID().uuidString.lowercased(),
+            ])
+            insert(message)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func markRead(_ id: String) async {
+        guard let core, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let conversation = conversations[index]
+        guard conversation.latestSeq != "0", conversation.lastReadSeq != conversation.latestSeq else {
+            if conversation.unreadCount != 0 { conversations[index] = conversation.with(unreadCount: 0) }
+            return
+        }
+        do {
+            _ = try await core.send("chat.read", ["conversationId": id, "upToSeq": conversation.latestSeq])
+            conversations[index] = conversation.with(unreadCount: 0, lastReadSeq: conversation.latestSeq)
+        } catch {
+        }
+    }
+
+    public func notifyTyping() {
+        guard let core, let id = selectedId else { return }
+        let now = Date()
+        if let last = lastTypingSent[id], now.timeIntervalSince(last) < 2 { return }
+        lastTypingSent[id] = now
+        Task { _ = try? await core.send("chat.typing", ["conversationId": id]) }
+    }
+
+    public func search(_ term: String) async {
+        searchText = term
+        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2, let core else {
+            searchUsers = []
+            searchHits = []
+            isSearching = false
+            return
+        }
+        isSearching = true
+        defer { isSearching = false }
+        async let users = core.sendDecodable([User].self, command: "users.search", ["query": query])
+        async let hits = core.sendDecodable([SearchHit].self, command: "search.messages", ["query": query])
+        do {
+            let (userList, hitList) = try await (users, hits)
+            searchUsers = userList.filter { $0.id != me }
+            searchHits = hitList.filter { hit in conversations.contains { $0.id == hit.conversationId } }
+        } catch {
+            searchUsers = []
+            searchHits = []
+        }
+    }
+
+    public func openConversation(id: String) async {
+        if let conversation = conversations.first(where: { $0.id == id }) {
+            await select(conversation)
+            return
+        }
+        await refreshConversations()
+        if let conversation = conversations.first(where: { $0.id == id }) {
+            await select(conversation)
+        }
+    }
+
+    public func deleteMessage(_ message: Message) async {
+        guard let core, message.senderId == me else { return }
+        do {
+            let updated = try await core.sendDecodable(Message.self, command: "message.delete", ["id": message.id])
+            replaceMessage(updated)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func loadArchiveStatus() async {
+        guard let core, session != nil else { return }
+        archiveStatus = try? await core.sendDecodable(ArchiveStatus.self, command: "archive.status")
+    }
+
+    public func startDirect(with user: User) async {
+        guard let core else { return }
+        do {
+            let conversation = try await core.sendDecodable(Conversation.self, command: "chat.createDirect", ["userId": user.id])
+            if !conversations.contains(where: { $0.id == conversation.id }) {
+                conversations.insert(conversation, at: 0)
+            }
+            selectedId = conversation.id
+            await loadConversation(conversation.id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func mediaURL(for attachment: Attachment) async -> URL? {
+        if let cached = mediaPaths[attachment.id], FileManager.default.fileExists(atPath: cached.path) {
+            return cached
+        }
+        guard let core else { return nil }
+        do {
+            let args = try encode(attachment)
+            let path = try await core.sendDecodable(MediaPath.self, command: "media.download", args)
+            let url = URL(fileURLWithPath: path.path)
+            mediaPaths[attachment.id] = url
+            return url
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func signOut() async {
+        if let core { _ = try? await core.send("auth.logout") }
+        SessionStore.shared.saveSession(nil)
+        session = nil
+        conversations = []
+        messages = [:]
+        hasMore = [:]
+        selectedId = nil
+        draft = ""
+        searchText = ""
+        searchUsers = []
+        searchHits = []
+        archiveStatus = nil
+        peerTyping = []
+        realtimeConnected = false
+        phase = .signedOut
+    }
+
+    public func clearError() { errorMessage = nil }
+
+    private func consume(_ text: String) {
+        guard let event = VeilEvent.parse(text) else { return }
+        switch event {
+        case .messageNew(let message):
+            insert(message)
+        case .messageUpdated(let message):
+            replaceMessage(message)
+        case .typing(let conversationId, let userId, let state):
+            guard userId != me else { return }
+            if state == "start" {
+                peerTyping.insert(conversationId)
+                typingReset[conversationId]?.cancel()
+                typingReset[conversationId] = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run { self?.peerTyping.remove(conversationId) }
+                }
+            } else {
+                peerTyping.remove(conversationId)
+            }
+        case .sessionUpdated(let updated):
+            session = updated
+            SessionStore.shared.saveSession(updated)
+        case .sessionExpired:
+            SessionStore.shared.saveSession(nil)
+            session = nil
+            conversations = []
+            messages = [:]
+            hasMore = [:]
+            selectedId = nil
+            draft = ""
+            searchText = ""
+            searchUsers = []
+            searchHits = []
+            archiveStatus = nil
+            peerTyping = []
+            realtimeConnected = false
+            phase = .signedOut
+            errorMessage = "Your session expired. Sign in again."
+        case .realtimeConnected:
+            realtimeConnected = true
+            Task { await refreshConversations() }
+        case .realtimeDisconnected:
+            realtimeConnected = false
+        case .realtimeError(let message):
+            realtimeConnected = false
+            if phase == .ready { errorMessage = message }
+        default:
+            break
+        }
+    }
+
+    private func insert(_ message: Message) {
+        let id = message.conversationId
+        var list = messages[id] ?? []
+        list.removeAll { $0.id == message.id || ($0.clientId != nil && $0.clientId == message.clientId) }
+        list.append(message)
+        messages[id] = list.sorted(by: messageOrder)
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else {
+            Task { await refreshConversations() }
+            return
+        }
+        let conversation = conversations[index]
+        let mine = message.senderId == me
+        let unread = selectedId == id || mine ? 0 : conversation.unreadCount + 1
+        let latest = maxSeq(conversation.latestSeq, message.seq)
+        conversations[index] = conversation.with(lastMessage: message, unreadCount: unread, latestSeq: latest)
+        if selectedId == id { Task { await markRead(id) } }
+    }
+
+    private func replaceMessage(_ message: Message) {
+        guard var list = messages[message.conversationId],
+              let index = list.firstIndex(where: { $0.id == message.id }) else { return }
+        list[index] = message
+        messages[message.conversationId] = list
+        if let ci = conversations.firstIndex(where: { $0.id == message.conversationId }),
+           conversations[ci].lastMessage?.id == message.id {
+            conversations[ci] = conversations[ci].with(lastMessage: message)
+        }
+    }
+
+    private func replace(_ conversation: Conversation) {
+        if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
+            conversations[index] = conversation
+        } else {
+            conversations.insert(conversation, at: 0)
+        }
+    }
+
+    private func sort(_ list: [Conversation]) -> [Conversation] {
+        list.sorted {
+            let a = $0.lastMessage?.createdAt ?? $0.createdAt
+            let b = $1.lastMessage?.createdAt ?? $1.createdAt
+            return a > b
+        }
+    }
+
+    private func messageOrder(_ a: Message, _ b: Message) -> Bool {
+        (Int(a.seq) ?? 0) < (Int(b.seq) ?? 0)
+    }
+
+    private func merge(_ existing: [Message], _ incoming: [Message]) -> [Message] {
+        var byId: [String: Message] = [:]
+        for message in existing { byId[message.id] = message }
+        for message in incoming { byId[message.id] = message }
+        return Array(byId.values)
+    }
+
+    private func maxSeq(_ a: String, _ b: String) -> String {
+        (Int(a) ?? 0) >= (Int(b) ?? 0) ? a : b
+    }
+
+    private func normalizedServerURL() -> String {
+        var value = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.hasPrefix("http://") && !value.hasPrefix("https://") { value = "https://" + value }
+        while value.hasSuffix("/") { value.removeLast() }
+        return value
+    }
+
+    private func encode<T: Encodable>(_ value: T) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(value)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreFailure(code: "encode", message: "Could not encode request")
+        }
+        return object
+    }
+}

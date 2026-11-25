@@ -1,0 +1,133 @@
+name: Veil
+options:
+  bundleIdPrefix: app.veil
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_ENABLE_MODULES: YES
+targetTemplates:
+  VeilCoreFramework:
+    type: framework
+    sources:
+      - path: Sources/VeilCore
+    settings:
+      base:
+        PRODUCT_NAME: VeilCore
+        PRODUCT_MODULE_NAME: VeilCore
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Resources/Veil-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Sources/CVeilCore/include"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Libraries/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lveil_core"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "CoreFoundation"
+          - "-framework"
+          - "SystemConfiguration"
+    preBuildScripts:
+      - name: Build Veil Rust Core
+        basedOnDependencyAnalysis: false
+        script: |
+          "$SRCROOT/../../native/build-apple.sh"
+  VeilUIFramework:
+    type: framework
+    sources:
+      - path: Sources/VeilUI
+      - path: Sources/VeilUI/Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: VeilUI
+        PRODUCT_MODULE_NAME: VeilUI
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
+targets:
+  VeilCoreIOS:
+    templates: [VeilCoreFramework]
+    platform: iOS
+    dependencies: []
+  VeilCoreMac:
+    templates: [VeilCoreFramework]
+    platform: macOS
+    dependencies: []
+  VeilUIIOS:
+    templates: [VeilUIFramework]
+    platform: iOS
+    dependencies:
+      - target: VeilCoreIOS
+  VeilUIMac:
+    templates: [VeilUIFramework]
+    platform: macOS
+    dependencies:
+      - target: VeilCoreMac
+  VeilIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources/VeilAppIOS
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+    dependencies:
+      - target: VeilUIIOS
+        embed: true
+      - target: VeilCoreIOS
+        embed: true
+    info:
+      path: Resources/Info-iOS.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.ios
+        PRODUCT_NAME: Veil
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIconIOS
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: Resources/Veil-iOS.entitlements
+        SUPPORTS_MACCATALYST: NO
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+    scheme:
+      testTargets: []
+  VeilMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources/VeilAppMac
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+    dependencies:
+      - target: VeilUIMac
+        embed: true
+      - target: VeilCoreMac
+        embed: true
+    info:
+      path: Resources/Info-macOS.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.mac
+        PRODUCT_NAME: Veil
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIconMac
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: Resources/Veil-macOS.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+    scheme:
+      testTargets: []

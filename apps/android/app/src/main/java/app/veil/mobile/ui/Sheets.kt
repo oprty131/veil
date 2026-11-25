@@ -1,0 +1,308 @@
+package app.veil.mobile.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.veil.mobile.data.AppModel
+import app.veil.mobile.ui.theme.VeilBorder
+import app.veil.mobile.ui.theme.VeilDanger
+import app.veil.mobile.ui.theme.VeilElevated
+import app.veil.mobile.ui.theme.VeilMint
+import app.veil.mobile.ui.theme.VeilMuted
+import app.veil.mobile.ui.theme.VeilPanel
+import app.veil.mobile.ui.theme.VeilText
+import app.veil.mobile.ui.theme.VeilViolet
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchSheet(model: AppModel, onDismiss: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    LaunchedEffect(query) {
+        delay(220)
+        model.search(query)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = VeilPanel,
+        contentColor = VeilText,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .padding(horizontal = 16.dp)
+                .padding(top = 16.dp, bottom = 18.dp),
+        ) {
+            Text("Find anyone", color = VeilText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Search people and the words you remember.", color = VeilMuted, fontSize = 11.sp)
+            Spacer(Modifier.height(14.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Name or message", color = VeilMuted, fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = VeilMuted, modifier = Modifier.size(17.dp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = VeilElevated.copy(alpha = 0.8f),
+                    unfocusedContainerColor = VeilElevated.copy(alpha = 0.8f),
+                    focusedBorderColor = VeilViolet.copy(alpha = 0.45f),
+                    unfocusedBorderColor = VeilBorder,
+                    focusedTextColor = VeilText,
+                    unfocusedTextColor = VeilText,
+                    cursorColor = VeilViolet,
+                ),
+            )
+            Spacer(Modifier.height(11.dp))
+
+            if (model.isSearching && query.length >= 2) {
+                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = VeilMuted)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Searching…", color = VeilMuted, fontSize = 11.sp)
+                }
+            }
+
+            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (model.searchUsers.isNotEmpty()) {
+                    item {
+                        Column {
+                            SectionLabel("People")
+                            Spacer(Modifier.height(3.dp))
+                        }
+                    }
+                    items(model.searchUsers, key = { it.id }) { user ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    model.startDirect(user)
+                                    onDismiss()
+                                }
+                                .padding(9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(user.displayName, user.avatarUrl, 35.dp)
+                            Spacer(Modifier.width(9.dp))
+                            Column {
+                                Text(user.displayName, color = VeilText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("@${user.username}", color = VeilMuted, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+                if (model.searchHits.isNotEmpty()) {
+                    item {
+                        Column {
+                            SectionLabel("Messages")
+                            Spacer(Modifier.height(3.dp))
+                        }
+                    }
+                    items(model.searchHits, key = { it.id }) { hit ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    model.openConversation(hit.conversationId)
+                                    onDismiss()
+                                }
+                                .padding(9.dp),
+                        ) {
+                            Row {
+                                Text(
+                                    hit.senderName ?: hit.title ?: "Message",
+                                    color = VeilViolet,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(VeilFormat.shortStamp(hit.createdAt), color = VeilMuted.copy(alpha = 0.7f), fontSize = 8.sp)
+                            }
+                            Text(
+                                hit.text,
+                                color = VeilText.copy(alpha = 0.9f),
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (query.length >= 2 && !model.isSearching && model.searchUsers.isEmpty() && model.searchHits.isEmpty()) {
+                    item {
+                        Text(
+                            "No matches yet.",
+                            color = VeilMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 26.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    LaunchedEffect(Unit) { model.loadArchiveStatus() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = VeilPanel,
+        contentColor = VeilText,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.90f)
+                .padding(horizontal = 18.dp)
+                .padding(top = 18.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Settings", color = VeilText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VeilElevated.copy(alpha = 0.7f))
+                    .padding(13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(model.currentUser?.displayName ?: "You", model.currentUser?.avatarUrl, 42.dp)
+                Spacer(Modifier.width(11.dp))
+                Column {
+                    Text(model.currentUser?.displayName ?: "Signed in", color = VeilText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("@${model.currentUser?.username.orEmpty()}", color = VeilMuted, fontSize = 10.sp)
+                }
+            }
+
+            SettingLine(Icons.Outlined.Storage, "Server", model.serverUrl)
+            SettingLine(
+                Icons.Outlined.Archive,
+                "Cold archive",
+                model.archiveStatus?.let {
+                    "${it.segments} segment(s) · ${it.archivedAttachments} attachments"
+                } ?: "Checking…",
+            )
+
+            if (model.archiveStatus != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.18f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        if (model.archiveStatus!!.telegramConfigured) "Telegram archive connected" else "Telegram archive not configured",
+                        color = if (model.archiveStatus!!.telegramConfigured) VeilMint else VeilMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "Messages older than ${model.archiveStatus!!.archiveAfterDays} days move to cold storage.",
+                        color = VeilMuted,
+                        fontSize = 10.sp,
+                    )
+                    Text(VeilFormat.bytes(androidx.compose.ui.platform.LocalContext.current, model.archiveStatus!!.segmentBytes), color = VeilMuted, fontSize = 9.sp)
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+            HorizontalDivider(color = VeilBorder)
+            TextButton(
+                onClick = {
+                    model.signOut()
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Outlined.Logout, contentDescription = null, tint = VeilDanger, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("Sign out", color = VeilDanger, fontSize = 12.sp)
+            }
+            Text(
+                "Veil · native client · shared Rust core",
+                color = VeilMuted.copy(alpha = 0.55f),
+                fontSize = 8.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingLine(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .background(VeilElevated.copy(alpha = 0.5f))
+            .padding(11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = VeilMuted, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(value, color = VeilMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

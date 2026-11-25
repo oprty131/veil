@@ -1,0 +1,245 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import { WsClientFrame, type MessageDto } from "@veil/protocol";
+import type { Cache } from "../cache.js";
+import { one } from "../db/index.js";
+import { verifyAccessToken } from "../auth/tokens.js";
+import { badRequest, tooMany } from "../errors.js";
+import { acceptCall, endCall, getCall, rejectCall, startCall } from "../services/calls.js";
+import { cachedMemberIds, memberIds } from "../services/conversations.js";
+import { markDelivered, markRead, sendMessage } from "../services/messages.js";
+import { sendPush } from "../services/push.js";
+import { Hub, type Client } from "./hub.js";
+
+type Deps = { cache: Cache; hub: Hub };
+
+const CLOSE_UNAUTHORIZED = 4401;
+
+function previewOf(message: MessageDto): string {
+  if (message.type === "text") return message.body.text ?? "New message";
+  if (message.type === "image") return "Photo";
+  if (message.type === "video") return "Video";
+  if (message.type === "audio") return "Voice message";
+  if (message.type === "file") return message.body.caption ?? "File";
+  if (message.type === "call") return "Call";
+  return "New message";
+}
+
+export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
+  const { cache, hub } = deps;
+
+  app.get("/v1/ws", { websocket: true }, (socket, req) => {
+    void (async () => {
+      const url = new URL(req.url, "http://localhost");
+      const header = req.headers.authorization;
+      const token = url.searchParams.get("token") ?? (header?.startsWith("Bearer ") ? header.slice(7) : null);
+      if (!token) {
+        socket.close(CLOSE_UNAUTHORIZED, "missing token");
+        return;
+      }
+      let claims;
+      try {
+        claims = await verifyAccessToken(token);
+      } catch {
+        socket.close(CLOSE_UNAUTHORIZED, "invalid token");
+        return;
+      }
+      if (await cache.get<boolean>("revoked-session:" + claims.sid).catch(() => null)) {
+        socket.close(CLOSE_UNAUTHORIZED, "revoked session");
+        return;
+      }
+      const session = await one<{ id: string; display_name: string }>(
+        "select s.id, u.display_name from sessions s join users u on u.id = s.user_id " +
+          "where s.id = $1 and s.revoked_at is null and s.expires_at > now()",
+        [claims.sid],
+      );
+      if (!session) {
+        socket.close(CLOSE_UNAUTHORIZED, "session expired");
+        return;
+      }
+
+      const client: Client = {
+        id: randomUUID(),
+        userId: claims.sub,
+        sessionId: claims.sid,
+        socket: {
+          get readyState() {
+            return socket.readyState;
+          },
+          send: (data: string) => socket.send(data),
+          close: (code?: number, reason?: string) => socket.close(code, reason),
+        },
+        connectedAt: Date.now(),
+      };
+      hub.add(client);
+      await hub.onConnect(client).catch((err: unknown) => console.error("[ws] presence error", err));
+      hub.sendTo(client, {
+        t: "ready",
+        userId: claims.sub,
+        sessionId: claims.sid,
+        serverTime: new Date().toISOString(),
+      });
+
+      const userId = claims.sub;
+      const displayNameSnapshot = session.display_name;
+
+      socket.on("message", (raw: Buffer | string) => {
+        void handleMessage(raw.toString());
+      });
+      socket.on("error", () => {
+        /* close handler runs next */
+      });
+      socket.on("close", () => {
+        void hub.onDisconnect(client);
+      });
+
+      async function handleMessage(raw: string): Promise<void> {
+        if (raw.length > 256 * 1024) {
+          hub.sendTo(client, { t: "error", code: "too_large", message: "Frame too large" });
+          return;
+        }
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(raw);
+        } catch {
+          hub.sendTo(client, { t: "error", code: "bad_json", message: "Invalid JSON" });
+          return;
+        }
+        const parsed = WsClientFrame.safeParse(parsedJson);
+        if (!parsed.success) {
+          hub.sendTo(client, { t: "error", code: "bad_frame", message: "Unknown frame" });
+          return;
+        }
+        const frame = parsed.data;
+        try {
+          await route(frame);
+        } catch (err) {
+          const e = err as { code?: string; message?: string };
+          const known = typeof e.code === "string" && e.code !== "Error";
+          const code = known ? (e.code ?? "internal") : "internal";
+          hub.sendTo(client, {
+            t: "error",
+            code,
+            message: known ? (e.message ?? "Request failed") : "Request failed",
+          });
+          if (!known) console.error("[ws] handler error", err);
+        }
+      }
+
+      async function route(frame: WsClientFrame): Promise<void> {
+        switch (frame.t) {
+          case "ping":
+            hub.sendTo(client, { t: "pong" });
+            return;
+
+          case "message.send": {
+            const count = await cache.incr("ws-msg:" + userId, 10).catch(() => 0);
+            if (count > 80) throw tooMany("Message rate limit exceeded");
+            if (frame.type === "text" && !frame.body.text?.trim()) throw badRequest("Message text is empty");
+            const { message, created } = await sendMessage({
+              userId,
+              conversationId: frame.conversationId,
+              clientId: frame.clientId,
+              type: frame.type,
+              body: frame.body as Record<string, unknown>,
+              replyTo: frame.replyTo ?? null,
+            });
+            if (!created) {
+              hub.sendTo(client, { t: "message.ack", clientId: frame.clientId, message });
+              return;
+            }
+            hub.sendTo(client, { t: "message.ack", clientId: frame.clientId, message });
+            const ids = await memberIds(frame.conversationId);
+            const others = ids.filter((id) => id !== userId);
+            await hub.deliver(others, { t: "message.new", message });
+            for (const peer of hub.socketsFor(userId)) {
+              if (peer.id !== client.id) hub.sendTo(peer, { t: "message.new", message });
+            }
+            const offline = others.filter((id) => !hub.online(id));
+            const preview = previewOf(message);
+            void sendPush(offline, {
+              title: displayNameSnapshot,
+              body: preview,
+              data: { conversationId: message.conversationId, messageId: message.id },
+            });
+            return;
+          }
+
+          case "typing": {
+            const memberIdsList = await cachedMemberIds(cache, frame.conversationId);
+            if (!memberIdsList.includes(userId)) throw badRequest("Not a member");
+            await hub.deliver(
+              memberIdsList.filter((id) => id !== userId),
+              { t: "typing", conversationId: frame.conversationId, userId, state: frame.state },
+            );
+            return;
+          }
+
+          case "read": {
+            await markRead(userId, frame.conversationId, frame.upToSeq);
+            await hub.broadcastToConversation(
+              frame.conversationId,
+              { t: "read", conversationId: frame.conversationId, userId, upToSeq: frame.upToSeq },
+              userId,
+            );
+            return;
+          }
+
+          case "delivered":
+            await markDelivered(userId, frame.conversationId, frame.upToSeq);
+            return;
+
+          case "call.invite": {
+            const call = await startCall(userId, frame.conversationId, frame.mode);
+            const ids = await memberIds(frame.conversationId);
+            await hub.deliver(ids.filter((id) => id !== userId), { t: "call.ring", call });
+            hub.sendTo(client, { t: "call.ring", call });
+            return;
+          }
+
+          case "call.accept": {
+            const call = await acceptCall(frame.callId, userId);
+            const ids = await memberIds(call.conversationId);
+            await hub.deliver(ids, { t: "call.state", call });
+            return;
+          }
+
+          case "call.reject": {
+            const call = await rejectCall(frame.callId, userId);
+            const ids = await memberIds(call.conversationId);
+            await hub.deliver(ids, { t: "call.state", call });
+            return;
+          }
+
+          case "call.end": {
+            const call = await endCall(frame.callId, userId);
+            const ids = await memberIds(call.conversationId);
+            await hub.deliver(ids, { t: "call.state", call });
+            return;
+          }
+
+          case "call.signal": {
+            const call = await getCall(frame.callId, userId);
+            const participants = call.participants.map((p) => p.userId);
+            if (!participants.includes(frame.to)) throw badRequest("Target is not in this call");
+            if (JSON.stringify(frame.data).length > 128 * 1024) throw badRequest("Signal payload too large");
+            await hub.deliver([frame.to], {
+              t: "call.signal",
+              callId: frame.callId,
+              from: userId,
+              data: frame.data,
+            });
+            return;
+          }
+        }
+      }
+    })().catch((err) => {
+      console.error("[ws] connection failed", err);
+      try {
+        socket.close(1011, "internal error");
+      } catch {
+        /* already closed */
+      }
+    });
+  });
+}

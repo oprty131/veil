@@ -1,0 +1,384 @@
+package app.veil.mobile.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.veil.mobile.core.Conversation
+import app.veil.mobile.core.User
+import app.veil.mobile.data.AppModel
+import app.veil.mobile.data.Phase
+import app.veil.mobile.ui.theme.VeilBackdrop
+import app.veil.mobile.ui.theme.VeilBorder
+import app.veil.mobile.ui.theme.VeilElevated
+import app.veil.mobile.ui.theme.VeilMint
+import app.veil.mobile.ui.theme.VeilMuted
+import app.veil.mobile.ui.theme.VeilPanel
+import app.veil.mobile.ui.theme.VeilText
+import app.veil.mobile.ui.theme.VeilViolet
+import kotlinx.coroutines.delay
+
+@Composable
+fun ChatScreen(model: AppModel) {
+    var showSearch by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    val selected = model.selectedConversation
+
+    BackHandler(enabled = selected != null) { model.clearSelection() }
+
+    Box(Modifier.fillMaxSize().background(VeilBackdrop)) {
+        if (selected == null) {
+            ConversationListScreen(
+                model = model,
+                onSearch = { showSearch = true },
+                onSettings = { showSettings = true },
+            )
+        } else {
+            ConversationScreen(model = model, conversation = selected)
+        }
+    }
+
+    if (showSearch) {
+        SearchSheet(model = model, onDismiss = { showSearch = false })
+    }
+    if (showSettings) {
+        SettingsSheet(model = model, onDismiss = { showSettings = false })
+    }
+}
+
+@Composable
+private fun ConversationListScreen(model: AppModel, onSearch: () -> Unit, onSettings: () -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    val shown = if (filter.isBlank()) model.conversations else model.conversations.filter {
+        it.displayTitle(model.me).contains(filter, ignoreCase = true) ||
+            (it.peer(model.me)?.username?.contains(filter, ignoreCase = true) == true)
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VeilLogo(34.dp)
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text("VEIL", color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
+                Text("PRIVATE MESSAGES", color = VeilMuted, fontSize = 8.sp, letterSpacing = 1.2.sp)
+            }
+            IconButton(onClick = onSearch) {
+                Icon(Icons.Outlined.Search, contentDescription = "Search", tint = VeilMuted)
+            }
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = VeilMuted)
+            }
+        }
+
+        OutlinedTextField(
+            value = filter,
+            onValueChange = { filter = it },
+            placeholder = { Text("Search conversations", fontSize = 12.sp, color = VeilMuted) },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = VeilMuted, modifier = Modifier.size(17.dp)) },
+            singleLine = true,
+            shape = RoundedCornerShape(11.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.Black.copy(alpha = 0.18f),
+                unfocusedContainerColor = Color.Black.copy(alpha = 0.18f),
+                focusedBorderColor = VeilViolet.copy(alpha = 0.45f),
+                unfocusedBorderColor = VeilBorder,
+                focusedTextColor = VeilText,
+                unfocusedTextColor = VeilText,
+            ),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionLabel("Direct messages")
+            Spacer(Modifier.weight(1f))
+            Text("${model.conversations.size}", color = VeilMuted.copy(alpha = 0.7f), fontSize = 9.sp)
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(shown, key = { it.id }) { conversation ->
+                ConversationRow(conversation, model) { model.select(conversation) }
+            }
+            if (shown.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("No conversations yet", color = VeilMuted, fontSize = 13.sp)
+                        Text(
+                            "Tap search to start a direct message.",
+                            color = VeilMuted.copy(alpha = 0.7f),
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(VeilPanel.copy(alpha = 0.85f))
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(
+                name = model.currentUser?.displayName ?: "You",
+                url = model.currentUser?.avatarUrl,
+                size = 34.dp,
+                online = model.realtimeConnected,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(model.currentUser?.displayName ?: "Signed in", color = VeilText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (model.realtimeConnected) "Connected" else "Reconnecting",
+                    color = if (model.realtimeConnected) VeilMint else VeilMuted,
+                    fontSize = 9.sp,
+                )
+            }
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = VeilMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationRow(conversation: Conversation, model: AppModel, onClick: () -> Unit) {
+    val title = conversation.displayTitle(model.me)
+    val peer = conversation.peer(model.me)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(title, peer?.avatarUrl, 40.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    color = VeilText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                conversation.lastMessage?.let {
+                    Text(VeilFormat.shortStamp(it.createdAt), color = VeilMuted.copy(alpha = 0.75f), fontSize = 9.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    (if (conversation.lastMessage?.senderId == model.me) "You: " else "") + VeilFormat.preview(conversation.lastMessage),
+                    color = if (conversation.unreadCount > 0) VeilText.copy(alpha = 0.82f) else VeilMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (conversation.unreadCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(VeilViolet),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (conversation.unreadCount > 99) "99+" else conversation.unreadCount.toString(),
+                            color = Color(0xFF100A1C),
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationScreen(model: AppModel, conversation: Conversation) {
+    val messages = model.messages[conversation.id].orEmpty()
+    val listState = rememberLazyListState()
+    val hasMore = model.hasMore[conversation.id] == true
+    val peer = conversation.peer(model.me)
+    val title = conversation.displayTitle(model.me)
+
+    LaunchedEffect(conversation.id, messages.lastOrNull()?.id) {
+        if (messages.isNotEmpty()) {
+            delay(30)
+            val target = messages.size - 1 + if (hasMore) 1 else 0
+            listState.animateScrollToItem(target.coerceAtLeast(0))
+        }
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(VeilPanel.copy(alpha = 0.82f))
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { model.clearSelection() }) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = VeilMuted)
+            }
+            Avatar(title, peer?.avatarUrl, 36.dp, online = model.realtimeConnected)
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (model.typingIds.contains(conversation.id)) "typing…"
+                    else peer?.username?.let { "@$it" } ?: "Direct message",
+                    color = if (model.typingIds.contains(conversation.id)) VeilViolet else VeilMuted,
+                    fontSize = 10.sp,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(VeilElevated.copy(alpha = 0.7f))
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (model.realtimeConnected) VeilMint else VeilMuted))
+                Spacer(Modifier.width(5.dp))
+                Text(if (model.realtimeConnected) "LIVE" else "OFFLINE", color = VeilMuted, fontSize = 8.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            if (hasMore) {
+                item(key = "older") {
+                    TextButton(
+                        onClick = { model.loadOlder(conversation.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (model.loadingConversation == conversation.id) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = VeilMuted)
+                        } else {
+                            Text("Load earlier messages", color = VeilMuted, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+
+            itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                if (index == 0 || !VeilFormat.sameDay(messages[index - 1].createdAt, message.createdAt)) {
+                    DayDivider(VeilFormat.dayLabel(message.createdAt))
+                }
+                MessageBubble(message, conversation, model)
+            }
+
+            if (model.typingIds.contains(conversation.id)) {
+                item(key = "typing") { TypingIndicator(peer) }
+            }
+            item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
+        }
+
+        Composer(model)
+    }
+}
+
+@Composable
+private fun DayDivider(label: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).height(1.dp).background(VeilBorder))
+        Text(
+            label.uppercase(),
+            color = VeilMuted.copy(alpha = 0.8f),
+            fontSize = 8.sp,
+            letterSpacing = 1.1.sp,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(VeilBorder))
+    }
+}
+
+@Composable
+private fun TypingIndicator(peer: User?) {
+    Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(peer?.displayName ?: "Someone", peer?.avatarUrl, 30.dp)
+        Spacer(Modifier.width(9.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(VeilElevated)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text("• • •", color = VeilMuted, fontSize = 10.sp, letterSpacing = 1.sp)
+        }
+    }
+}

@@ -1,0 +1,144 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+// Load .env without a dependency. Node >= 20.12 provides process.loadEnvFile.
+// Look in the current directory and up to two parents (works for monorepo workspaces).
+function findEnvFile(): string | null {
+  let dir = process.cwd();
+  for (let depth = 0; depth < 3; depth += 1) {
+    const candidate = path.join(dir, ".env");
+    if (existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+const envPath = findEnvFile();
+if (envPath && typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(envPath);
+  } catch {
+    /* ignore malformed env file; explicit env wins */
+  }
+}
+
+function str(name: string, fallback = ""): string {
+  return process.env[name]?.trim() || fallback;
+}
+
+function int(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function bool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  return ["1", "true", "yes", "on"].includes(raw.toLowerCase());
+}
+
+function required(name: string): string {
+  const v = str(name);
+  if (!v) throw new Error("Missing required env var " + name);
+  return v;
+}
+
+const mediaDir = path.resolve(str("MEDIA_DIR", "./data/media"));
+
+export const config = {
+  env: str("NODE_ENV", "development"),
+  port: int("PORT", 8080),
+  host: str("HOST", "0.0.0.0"),
+  publicUrl: str("PUBLIC_URL", "http://localhost:8080"),
+
+  databaseUrl: required("DATABASE_URL"),
+  pgSslRootCert: str("PGSSLROOTCERT", "./certs/veil-ca.pem"),
+
+  jwtSecret: str("JWT_SECRET"),
+  accessTokenTtlSec: int("ACCESS_TOKEN_TTL_SEC", 900),
+  refreshTokenTtlSec: int("REFRESH_TOKEN_TTL_SEC", 60 * 60 * 24 * 60),
+
+  valkeyUrl: str("VALKEY_URL"),
+  valkeyTlsCa: str("VALKEY_TLS_CA"),
+  valkeyPrefix: str("VALKEY_KEY_PREFIX", "veil"),
+
+  mediaDir,
+  maxUploadBytes: int("MAX_UPLOAD_BYTES", 100 * 1024 * 1024),
+
+  archive: {
+    afterDays: int("ARCHIVE_AFTER_DAYS", 30),
+    batchMessages: int("ARCHIVE_BATCH_MESSAGES", 200),
+    batchBytes: int("ARCHIVE_BATCH_BYTES", 8_000_000),
+    cronMs: int("ARCHIVE_CRON_MS", 60_000),
+    archiveMedia: bool("ARCHIVE_MEDIA", true),
+  },
+
+  telegram: {
+    botToken: str("TELEGRAM_BOT_TOKEN"),
+    chatId: str("TELEGRAM_ARCHIVE_CHAT_ID"),
+    apiBase: str("TELEGRAM_API_BASE", "https://api.telegram.org").replace(/\/$/, ""),
+    // Mirror image/video/audio uploads into the channel as soon as they arrive.
+    mediaOffload: bool("TELEGRAM_MEDIA_OFFLOAD", true),
+    // Delete the local copy after a successful mirror. Telegram's Bot API caps downloads at 20 MB.
+    mediaStore: bool("TELEGRAM_MEDIA_STORE", false),
+  },
+
+  livekit: {
+    url: str("LIVEKIT_URL"),
+    apiKey: str("LIVEKIT_API_KEY"),
+    apiSecret: str("LIVEKIT_API_SECRET"),
+  },
+
+  ice: {
+    stunUrls: str("STUN_URLS", "stun:stun.l.google.com:19302").split(",").map((s) => s.trim()).filter(Boolean),
+    turnUrl: str("TURN_URL"),
+    turnUsername: str("TURN_USERNAME"),
+    turnCredential: str("TURN_CREDENTIAL"),
+  },
+
+  expoPushEnabled: bool("EXPO_PUSH_ENABLED", false),
+} as const;
+
+export function loadPgCa(): string | undefined {
+  const p = path.resolve(process.cwd(), config.pgSslRootCert);
+  if (!existsSync(p)) return undefined;
+  return readFileSync(p, "utf8");
+}
+
+export function loadValkeyCa(): string | undefined {
+  if (!config.valkeyTlsCa) return undefined;
+  const p = path.resolve(process.cwd(), config.valkeyTlsCa);
+  if (!existsSync(p)) return undefined;
+  return readFileSync(p, "utf8");
+}
+
+export function assertProductionSecrets(): void {
+  if (!config.jwtSecret || config.jwtSecret.length < 32) {
+    throw new Error("JWT_SECRET must be at least 32 characters");
+  }
+}
+
+export function livekitEnabled(): boolean {
+  return Boolean(config.livekit.url && config.livekit.apiKey && config.livekit.apiSecret);
+}
+
+export function telegramEnabled(): boolean {
+  return Boolean(config.telegram.botToken && config.telegram.chatId);
+}
+
+export function iceServers(): Array<Record<string, unknown>> {
+  const servers: Array<Record<string, unknown>> = [];
+  if (config.ice.stunUrls.length) servers.push({ urls: config.ice.stunUrls });
+  if (config.ice.turnUrl) {
+    servers.push({
+      urls: config.ice.turnUrl,
+      username: config.ice.turnUsername,
+      credential: config.ice.turnCredential,
+    });
+  }
+  return servers;
+}

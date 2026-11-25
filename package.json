@@ -1,0 +1,27 @@
+{
+  "name": "veil",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/api"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "npm --workspace @veil/api run dev",
+    "dev:api": "npm --workspace @veil/api run dev",
+    "migrate": "npm --workspace @veil/api run migrate",
+    "seed": "npm --workspace @veil/api run seed",
+    "test": "npm --workspace @veil/api run test",
+    "typecheck": "npm --workspace @veil/api run typecheck",
+    "smoke": "node apps/api/scripts/smoke.mjs",
+    "archive:once": "npm --workspace @veil/api run archive:once",
+    "native:check": "cargo check --manifest-path native/veil-core/Cargo.toml",
+    "native:test": "cargo test --manifest-path native/veil-core/Cargo.toml --test smoke -- --nocapture",
+    "native:android": "./native/build-android.sh",
+    "native:apple": "./native/build-apple.sh"
+  }
+}

@@ -1,0 +1,73 @@
+<UserControl x:Class="Veil.Windows.Views.AuthView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Background="Transparent">
+        <Ellipse Width="620" Height="620" HorizontalAlignment="Left" VerticalAlignment="Top"
+                 Margin="-220,-240,0,0" Fill="{StaticResource GlowBrush}" IsHitTestVisible="False" />
+        <Ellipse Width="520" Height="520" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                 Margin="0,0,-240,-280" Fill="{StaticResource GlowBrush}" IsHitTestVisible="False" />
+
+        <Border Width="430" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Background="#E60F1018" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                CornerRadius="24" Padding="30,28,30,24">
+            <StackPanel>
+                <Border Width="64" Height="64" CornerRadius="18" HorizontalAlignment="Left">
+                    <Border.Background>
+                        <ImageBrush ImageSource="/Assets/veil-mark.png" Stretch="UniformToFill" />
+                    </Border.Background>
+                </Border>
+
+                <TextBlock Text="Welcome to Veil" Style="{StaticResource Title}" Margin="0,16,0,6" />
+                <TextBlock x:Name="SubtitleText" Text="Quiet conversations, kept just between you."
+                           Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,20" />
+
+                <Grid Margin="0,0,0,18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SignInTab" Grid.Column="0" Content="Sign in" Click="SignInTab_Click"
+                            Background="#1AFFFFFF" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold"
+                            Height="36" HorizontalContentAlignment="Center" Margin="0,0,4,0" />
+                    <Button x:Name="SignUpTab" Grid.Column="1" Content="Create account" Click="SignUpTab_Click"
+                            Background="Transparent" Foreground="{StaticResource MutedBrush}"
+                            Height="36" HorizontalContentAlignment="Center" Margin="4,0,0,0" />
+                </Grid>
+
+                <StackPanel x:Name="DisplayNamePanel" Visibility="Collapsed" Margin="0,0,0,12">
+                    <TextBlock Text="DISPLAY NAME" Style="{StaticResource Label}" Margin="2,0,0,6" />
+                    <TextBox x:Name="DisplayNameBox" Style="{StaticResource FieldBox}" MaxLength="40" />
+                </StackPanel>
+
+                <TextBlock Text="USERNAME" Style="{StaticResource Label}" Margin="2,0,0,6" />
+                <TextBox x:Name="UsernameBox" Style="{StaticResource FieldBox}" MaxLength="32"
+                         Margin="0,0,0,12" />
+
+                <TextBlock Text="PASSWORD" Style="{StaticResource Label}" Margin="2,0,0,6" />
+                <PasswordBox x:Name="PasswordBox" Style="{StaticResource FieldPassword}"
+                             Margin="0,0,0,10" KeyDown="PasswordBox_KeyDown" />
+
+                <Button x:Name="ServerToggle" Content="Use a different server" Click="ServerToggle_Click"
+                        Background="Transparent" Foreground="{StaticResource MutedBrush}" FontSize="10.5"
+                        HorizontalAlignment="Left" Padding="0" Height="22" />
+                <StackPanel x:Name="ServerPanel" Visibility="Collapsed" Margin="0,5,0,2">
+                    <TextBox x:Name="ServerBox" Style="{StaticResource FieldBox}"
+                             ToolTip="For example http://localhost:8080" />
+                </StackPanel>
+
+                <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" FontSize="11"
+                           TextWrapping="Wrap" Margin="2,10,0,0" Visibility="Collapsed" />
+
+                <Button x:Name="SubmitButton" Content="Enter Veil" Style="{StaticResource PrimaryButton}"
+                        Click="Submit_Click" Margin="0,16,0,0" />
+
+                <TextBlock x:Name="HintText" Text="Your history stays on your own server."
+                           Style="{StaticResource Muted}" FontSize="10" TextWrapping="Wrap"
+                           TextAlignment="Center" Margin="0,14,0,0" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="VEIL · PRIVATE BY DEFAULT" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                   Margin="0,0,0,18" FontSize="9" Foreground="#66708499" />
+    </Grid>
+</UserControl>

@@ -1,0 +1,197 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, mkdirSync } from "node:fs";
+import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import type { MultipartFile } from "@fastify/multipart";
+import { config, telegramEnabled } from "../config.js";
+import { one, q } from "../db/index.js";
+import { badRequest, notFound } from "../errors.js";
+import { sendDocument } from "./telegram.js";
+
+/** Telegram's Bot API refuses getFile above this size, so only mirror files it can return. */
+const MAX_TELEGRAM_BYTES = 20 * 1024 * 1024;
+
+const ALLOWED_KIND: Record<string, "image" | "video" | "audio" | "file"> = {
+  "image/": "image",
+  "video/": "video",
+  "audio/": "audio",
+};
+
+function kindFor(mime: string): "image" | "video" | "audio" | "file" {
+  for (const [prefix, kind] of Object.entries(ALLOWED_KIND)) if (mime.startsWith(prefix)) return kind;
+  return "file";
+}
+
+export function storagePath(key: string): string {
+  const resolved = path.resolve(config.mediaDir, key);
+  if (!resolved.startsWith(path.resolve(config.mediaDir) + path.sep)) throw badRequest("Invalid storage key");
+  return resolved;
+}
+
+function safeName(name: string): string {
+  return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-120) || "file";
+}
+
+export type UploadedAttachment = {
+  id: string;
+  kind: "image" | "video" | "audio" | "file";
+  filename: string;
+  mime: string;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  url: string;
+  sha256: string;
+};
+
+export async function storeUpload(part: MultipartFile, uploaderId: string): Promise<UploadedAttachment> {
+  const mime = (part.mimetype || "application/octet-stream").toLowerCase();
+  if (mime.startsWith("video/") || mime.startsWith("image/")) {
+    if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mime)) throw badRequest("Unsupported mime type");
+  }
+  const now = new Date();
+  const dir = path.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, "0"));
+  const filename = safeName(part.filename || "upload.bin");
+  const ext = path.extname(filename).slice(0, 12);
+  const key = path.posix.join(dir, randomUUID() + ext);
+  const absolute = storagePath(key);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+
+  try {
+    await pipeline(part.file, createWriteStream(absolute));
+  } catch (err) {
+    await unlink(absolute).catch(() => undefined);
+    throw err;
+  }
+  const written = await stat(absolute);
+  if (written.size > config.maxUploadBytes) {
+    await unlink(absolute).catch(() => undefined);
+    throw badRequest("Upload exceeds " + config.maxUploadBytes + " bytes");
+  }
+  if (written.size === 0) {
+    await unlink(absolute).catch(() => undefined);
+    throw badRequest("Empty upload");
+  }
+  const bytes = written.size;
+  const hash = createHash("sha256");
+  await new Promise<void>((resolve, reject) => {
+    const reader = createReadStream(absolute);
+    reader.on("data", (chunk) => hash.update(chunk));
+    reader.on("end", () => resolve());
+    reader.on("error", reject);
+  });
+  const digest = hash.digest("hex");
+
+  const row = await one<{
+    id: string;
+    kind: "image" | "video" | "audio" | "file";
+    filename: string;
+    mime: string;
+    bytes: string;
+    sha256: string;
+  }>(
+    "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
+      "values ($1,$2,$3,$4,$5,'local',$6,$7) returning id, kind, filename, mime, bytes, sha256",
+    [uploaderId, kindFor(mime), filename, mime, bytes, key, digest],
+  );
+  if (!row) throw new Error("failed to record attachment");
+  return {
+    id: row.id,
+    kind: row.kind,
+    filename: row.filename,
+    mime: row.mime,
+    bytes: Number(row.bytes),
+    width: null,
+    height: null,
+    durationMs: null,
+    url: "/v1/media/" + row.id,
+    sha256: row.sha256,
+  };
+}
+
+export async function attachmentForDownload(attachmentId: string): Promise<{
+  id: string;
+  message_id: string | null;
+  uploader_id: string | null;
+  storage_key: string;
+  mime: string;
+  filename: string;
+  telegram_file_id: string | null;
+}> {
+  const row = await one<{
+    id: string;
+    message_id: string | null;
+    uploader_id: string | null;
+    storage_key: string;
+    mime: string;
+    filename: string;
+    telegram_file_id: string | null;
+  }>(
+    "select id, message_id, uploader_id, storage_key, mime, filename, telegram_file_id from attachments where id = $1",
+    [attachmentId],
+  );
+  if (!row) throw notFound("Attachment not found");
+  return row;
+}
+
+export function localFileExists(key: string): boolean {
+  return existsSync(storagePath(key));
+}
+
+export async function attachmentPath(key: string): Promise<{ path: string; size: number } | null> {
+  try {
+    const p = storagePath(key);
+    const s = await stat(p);
+    return { path: p, size: s.size };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Copy an uploaded image/video/audio into the Telegram archive channel.
+ * The local file stays in place unless TELEGRAM_MEDIA_STORE is enabled.
+ */
+export async function mirrorAttachmentToTelegram(attachmentId: string): Promise<boolean> {
+  if (!telegramEnabled() || !config.telegram.mediaOffload) return false;
+  const row = await one<{
+    id: string;
+    kind: string;
+    storage_key: string;
+    filename: string;
+    mime: string;
+    bytes: string;
+    telegram_file_id: string | null;
+  }>("select id, kind, storage_key, filename, mime, bytes, telegram_file_id from attachments where id = $1", [
+    attachmentId,
+  ]);
+  if (!row || row.telegram_file_id) return false;
+  if (!["image", "video", "audio"].includes(row.kind)) return false;
+  if (Number(row.bytes) > MAX_TELEGRAM_BYTES) return false;
+  const local = await attachmentPath(row.storage_key);
+  if (!local) return false;
+
+  const bytes = await readFile(local.path);
+  const sent = await sendDocument({
+    filename: row.filename,
+    bytes,
+    mime: row.mime,
+    caption: "Veil media · " + row.id,
+  });
+  await q("update attachments set telegram_file_id = $1 where id = $2", [sent.fileId, row.id]);
+  if (config.telegram.mediaStore) await unlink(local.path).catch(() => undefined);
+  return true;
+}
+
+/** Cache a Telegram download so repeated views do not hit the Bot API. */
+export async function cacheTelegramMedia(storageKey: string, bytes: Buffer): Promise<void> {
+  const absolute = storagePath(storageKey);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+  const tmp = absolute + ".part";
+  await writeFile(tmp, bytes);
+  await rename(tmp, absolute);
+}
+
+export { createReadStream };

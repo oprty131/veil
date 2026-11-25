@@ -1,0 +1,92 @@
+package app.veil.mobile.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.veil.mobile.R
+import app.veil.mobile.ui.theme.VeilBorder
+import app.veil.mobile.ui.theme.VeilMint
+import app.veil.mobile.ui.theme.VeilPanel
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
+
+@Composable
+fun VeilLogo(size: Dp) {
+    androidx.compose.foundation.Image(
+        painter = painterResource(R.drawable.veil_mark),
+        contentDescription = "Veil",
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.27f)),
+        contentScale = ContentScale.Crop,
+    )
+}
+
+@Composable
+fun Avatar(name: String, url: String?, size: Dp, online: Boolean = false) {
+    Box(modifier = Modifier.size(size)) {
+        val initials = VeilFormat.initials(name)
+        val hue = VeilFormat.hue(name)
+        SubcomposeAsyncImage(
+            model = url,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.78f), Color.hsv(hue, 0.65f, 0.46f)))),
+            loading = { Initials(initials, size) },
+            error = { Initials(initials, size) },
+            success = { SubcomposeAsyncImageContent() },
+        )
+        if (online) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(size * 0.27f)
+                    .clip(CircleShape)
+                    .background(VeilMint),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Initials(value: String, size: Dp) {
+    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
+        Text(
+            text = value,
+            color = Color.White.copy(alpha = 0.94f),
+            fontSize = (size.value * 0.33f).sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+fun SectionLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        color = app.veil.mobile.ui.theme.VeilMuted,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.2.sp,
+    )
+}

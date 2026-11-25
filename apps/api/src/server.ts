@@ -1,0 +1,75 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import multipart from "@fastify/multipart";
+import websocket from "@fastify/websocket";
+import { createCache, type Cache } from "./cache.js";
+import { config, livekitEnabled, telegramEnabled } from "./config.js";
+import { errorHandler } from "./errors.js";
+import { Hub } from "./realtime/hub.js";
+import { registerWebsocket } from "./realtime/ws.js";
+import { registerAuthRoutes } from "./routes/auth.js";
+import { registerCallRoutes } from "./routes/calls.js";
+import { registerConversationRoutes } from "./routes/conversations.js";
+import { registerMediaRoutes } from "./routes/media.js";
+import { registerMessageRoutes } from "./routes/messages.js";
+import { registerMiscRoutes } from "./routes/misc.js";
+import { registerServerRoutes } from "./routes/servers.js";
+import { registerWebRoutes } from "./routes/web.js";
+import { setArchiveCache } from "./services/archive.js";
+import { setPresenceCache } from "./services/presence.js";
+
+export type Server = {
+  app: FastifyInstance;
+  cache: Cache;
+  hub: Hub;
+};
+
+export async function buildServer(): Promise<Server> {
+  const cache = await createCache();
+  const hub = new Hub(cache);
+  setArchiveCache(cache);
+  setPresenceCache(cache);
+
+  const app = Fastify({
+    logger: {
+      level: config.env === "test" ? "warn" : "info",
+      transport: config.env === "development" ? { target: "pino-pretty", options: { colorize: true, translateTime: "HH:MM:ss" } } : undefined,
+    },
+    bodyLimit: 2 * 1024 * 1024,
+    trustProxy: true,
+  });
+
+  await app.register(cors, { origin: true, credentials: true });
+  await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
+  await app.register(multipart, {
+    limits: { fileSize: config.maxUploadBytes, files: 1, fields: 10, parts: 12 },
+  });
+
+  app.setErrorHandler(errorHandler);
+  app.addHook("onRequest", async (req) => {
+    if (config.env !== "test" && req.url !== "/healthz") {
+      req.log.info({ method: req.method, url: req.url.split("?")[0] }, "request");
+    }
+  });
+
+  registerMiscRoutes(app, { cache });
+  registerWebRoutes(app);
+  registerAuthRoutes(app, { cache });
+  registerConversationRoutes(app, { cache, hub });
+  registerServerRoutes(app, { cache });
+  registerMessageRoutes(app, { cache, hub });
+  registerMediaRoutes(app, { cache });
+  registerCallRoutes(app, { cache, hub });
+  registerWebsocket(app, { cache, hub });
+
+  app.addHook("onClose", async () => {
+    hub.close();
+    await cache.close();
+  });
+
+  console.log(
+    "[api] livekit=" + (livekitEnabled() ? "on" : "off") + " telegram=" + (telegramEnabled() ? "on" : "off"),
+  );
+
+  return { app, cache, hub };
+}

@@ -1,0 +1,370 @@
+mod api;
+mod error;
+mod models;
+mod realtime;
+
+#[cfg(target_os = "android")]
+mod android;
+
+pub use api::{Api, EventSink};
+pub use error::{CoreError, ErrorPayload};
+pub use models::*;
+
+use realtime::RealtimeHandle;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_void};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use tokio::runtime::Runtime;
+
+#[derive(Debug, Deserialize)]
+struct Request {
+    #[serde(default)]
+    id: Option<String>,
+    cmd: String,
+    #[serde(default)]
+    args: Value,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct Response {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<ErrorPayload>,
+}
+
+impl Response {
+    fn ok(id: Option<String>, data: Value) -> Self {
+        Self { id, ok: true, data: Some(data), error: None }
+    }
+    fn fail(id: Option<String>, error: ErrorPayload) -> Self {
+        Self { id, ok: false, data: None, error: Some(error) }
+    }
+}
+
+/// Serializes event delivery against core shutdown.
+///
+/// A platform may free its callback context (a `GCHandle`, JNI global ref, or
+/// Swift box) as soon as `veil_core_destroy` returns. Closing the gate waits
+/// for any in-flight callback and makes every later callback a no-op.
+pub(crate) struct EventGate {
+    active: RwLock<bool>,
+}
+
+impl EventGate {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self { active: RwLock::new(true) })
+    }
+
+    pub(crate) fn call<F: FnOnce()>(&self, callback: F) {
+        let active = self.active.read().unwrap_or_else(|poison| poison.into_inner());
+        if *active {
+            callback();
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        let mut active = self.active.write().unwrap_or_else(|poison| poison.into_inner());
+        *active = false;
+    }
+}
+
+pub struct Core {
+    runtime: Option<Runtime>,
+    api: Api,
+    realtime: Mutex<Option<RealtimeHandle>>,
+}
+
+impl Core {
+    pub fn new(app_dir: PathBuf, sink: EventSink) -> Result<Arc<Self>, CoreError> {
+        std::fs::create_dir_all(app_dir.join("media"))?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        let api = Api::new(app_dir.join("media"), sink);
+        Ok(Arc::new(Self { runtime: Some(runtime), api, realtime: Mutex::new(None) }))
+    }
+
+    fn emit(&self, event: &str, data: Value) {
+        self.api.emit(event, data);
+    }
+
+    fn stop_realtime(&self) {
+        if let Some(handle) = self.realtime.lock().unwrap().take() {
+            handle.stop();
+        }
+    }
+
+    fn start_realtime(self: &Arc<Self>) {
+        self.stop_realtime();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let core = Arc::clone(self);
+        let flag = Arc::clone(&stop);
+        let task = self.runtime.as_ref().unwrap().spawn(async move { realtime::run(core, flag).await });
+        *self.realtime.lock().unwrap() = Some(RealtimeHandle { stop, task });
+    }
+
+    fn dispatch(self: &Arc<Self>, request: Request) -> impl std::future::Future<Output = Result<Value, CoreError>> + '_ {
+        let cmd = request.cmd;
+        let args = request.args;
+        async move {
+            match cmd.as_str() {
+                "auth.login" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { base_url: String, username: String, password: String, device: Device }
+                    let args: Args = parse(args)?;
+                    let session = self.api.login(&args.base_url, &args.username, &args.password, args.device).await?;
+                    let conversations = self.api.conversations().await?;
+                    self.start_realtime();
+                    self.emit("session.updated", serde_json::to_value(&session).unwrap_or(Value::Null));
+                    Ok(serde_json::to_value(AuthResult { session, conversations })?)
+                }
+                "auth.register" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { base_url: String, username: String, password: String, display_name: String, device: Device }
+                    let args: Args = parse(args)?;
+                    let session = self.api.register(&args.base_url, &args.username, &args.password, &args.display_name, args.device).await?;
+                    let conversations = self.api.conversations().await?;
+                    self.start_realtime();
+                    self.emit("session.updated", serde_json::to_value(&session).unwrap_or(Value::Null));
+                    Ok(serde_json::to_value(AuthResult { session, conversations })?)
+                }
+                "auth.restore" => {
+                    #[derive(Deserialize)]
+                    struct Args { session: Session }
+                    let args: Args = parse(args)?;
+                    let session = self.api.restore(args.session).await?;
+                    let conversations = self.api.conversations().await?;
+                    self.start_realtime();
+                    self.emit("session.updated", serde_json::to_value(&session).unwrap_or(Value::Null));
+                    Ok(serde_json::to_value(AuthResult { session, conversations })?)
+                }
+                "auth.logout" => {
+                    self.stop_realtime();
+                    self.api.logout().await;
+                    Ok(json!({ "ok": true }))
+                }
+                "chat.list" => {
+                    let conversations = self.api.conversations().await?;
+                    Ok(serde_json::to_value(conversations)?)
+                }
+                "chat.open" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { conversation_id: String, #[serde(default)] before: Option<String>, #[serde(default = "default_limit")] limit: i64 }
+                    let args: Args = parse(args)?;
+                    let page = self.api.messages(&args.conversation_id, args.before.as_deref(), args.limit).await?;
+                    Ok(serde_json::to_value(OpenResult {
+                        conversation: self.api.conversation(&args.conversation_id).await.ok(),
+                        messages: page.messages,
+                        has_more: page.has_more,
+                    })?)
+                }
+                "chat.older" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { conversation_id: String, before: String, #[serde(default = "default_limit")] limit: i64 }
+                    let args: Args = parse(args)?;
+                    let page = self.api.messages(&args.conversation_id, Some(&args.before), args.limit).await?;
+                    Ok(serde_json::to_value(page)?)
+                }
+                "message.send" => {
+                    let payload: SendPayload = parse(args)?;
+                    let message = self.api.send(payload).await?;
+                    Ok(serde_json::to_value(message)?)
+                }
+                "message.upload" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args {
+                        conversation_id: String,
+                        path: String,
+                        filename: String,
+                        mime: String,
+                        kind: String,
+                        #[serde(default)] caption: Option<String>,
+                        client_id: String,
+                    }
+                    let args: Args = parse(args)?;
+                    let attachment = self.api.upload(std::path::Path::new(&args.path), &args.filename, &args.mime).await?;
+                    let payload = SendPayload {
+                        client_id: args.client_id,
+                        conversation_id: args.conversation_id,
+                        kind: args.kind,
+                        body: MessageBody { caption: args.caption, attachment_ids: Some(vec![attachment.id]), ..Default::default() },
+                        reply_to: None,
+                    };
+                    let message = self.api.send(payload).await?;
+                    Ok(serde_json::to_value(message)?)
+                }
+                "chat.read" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { conversation_id: String, up_to_seq: String }
+                    let args: Args = parse(args)?;
+                    self.api.mark_read(&args.conversation_id, &args.up_to_seq).await?;
+                    Ok(json!({ "ok": true }))
+                }
+                "chat.typing" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { conversation_id: String }
+                    let args: Args = parse(args)?;
+                    self.api.typing(&args.conversation_id).await?;
+                    Ok(json!({ "ok": true }))
+                }
+                "search.messages" => {
+                    #[derive(Deserialize)]
+                    struct Args { query: String }
+                    let args: Args = parse(args)?;
+                    Ok(self.api.search_messages(&args.query).await?)
+                }
+                "users.search" => {
+                    #[derive(Deserialize)]
+                    struct Args { query: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.users(&args.query).await?)?)
+                }
+                "chat.createDirect" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { user_id: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.create_direct(&args.user_id).await?)?)
+                }
+                "message.delete" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.delete_message(&args.id).await?)?)
+                }
+                "media.download" => {
+                    let attachment: Attachment = parse(args)?;
+                    let path = self.api.download(&attachment).await?;
+                    Ok(json!({ "path": path }))
+                }
+                "archive.status" => {
+                    Ok(serde_json::to_value(self.api.archive_status().await?)?)
+                }
+                "realtime.connect" => {
+                    self.start_realtime();
+                    Ok(json!({ "ok": true }))
+                }
+                "realtime.disconnect" => {
+                    self.stop_realtime();
+                    Ok(json!({ "ok": true }))
+                }
+                "app.ping" => Ok(json!({ "ok": true, "core": env!("CARGO_PKG_VERSION") })),
+                other => Err(CoreError::BadRequest(format!("Unknown command: {other}"))),
+            }
+        }
+    }
+}
+
+fn default_limit() -> i64 { 50 }
+
+fn parse<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {
+    serde_json::from_value(value).map_err(|e| CoreError::BadRequest(e.to_string()))
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+pub fn command(core: &Arc<Core>, raw: &str) -> String {
+    let request: Request = match serde_json::from_str(raw) {
+        Ok(value) => value,
+        Err(error) => return serde_json::to_string(&Response::fail(None, ErrorPayload { code: "bad_request".into(), message: error.to_string() })).unwrap_or_else(|_| "{}".into()),
+    };
+    let id = request.id.clone();
+    let result = core.runtime.as_ref().unwrap().block_on(core.dispatch(request));
+    let response = match result {
+        Ok(data) => Response::ok(id, data),
+        Err(error) => Response::fail(id, error.payload()),
+    };
+    serde_json::to_string(&response).unwrap_or_else(|_| "{}".into())
+}
+
+pub type CEvent = extern "C" fn(*mut c_void, *const c_char);
+
+struct CHandle {
+    core: Arc<Core>,
+    gate: Arc<EventGate>,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn veil_core_create(app_dir: *const c_char, callback: Option<CEvent>, context: *mut c_void) -> *mut c_void {
+    if app_dir.is_null() { return std::ptr::null_mut(); }
+    let dir = match CStr::from_ptr(app_dir).to_str() {
+        Ok(value) => PathBuf::from(value),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let ctx = context as usize;
+    let gate = EventGate::new();
+    let callback_gate = Arc::clone(&gate);
+    let sink: EventSink = Arc::new(move |event: &str, data: Value| {
+        callback_gate.call(|| {
+            if let Some(callback) = callback {
+                let payload = json!({ "event": event, "data": data }).to_string();
+                if let Ok(text) = CString::new(payload) {
+                    callback(ctx as *mut c_void, text.as_ptr());
+                }
+            }
+        });
+    });
+    match Core::new(dir, sink) {
+        // Keep one owning Arc inside a boxed handle. Commands borrow it instead of
+        // reconstructing an Arc from the raw pointer, which would corrupt the
+        // refcount when two platform threads call in at the same time.
+        Ok(core) => Box::into_raw(Box::new(CHandle { core, gate })) as *mut c_void,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn veil_core_command(core: *mut c_void, raw: *const c_char) -> *mut c_char {
+    if core.is_null() || raw.is_null() { return std::ptr::null_mut(); }
+    let raw = match CStr::from_ptr(raw).to_str() {
+        Ok(value) => value,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let handle = &*(core as *const CHandle);
+    let output = command(&handle.core, raw);
+    match CString::new(output) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn veil_core_free_string(value: *mut c_char) {
+    if !value.is_null() {
+        drop(CString::from_raw(value));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn veil_core_destroy(core: *mut c_void) {
+    if core.is_null() { return; }
+    let handle = Box::from_raw(core as *mut CHandle);
+    handle.core.stop_realtime();
+    // Block until the callback currently holding the gate returns, then suppress
+    // every later event before the platform frees its context.
+    handle.gate.close();
+    drop(handle);
+}
