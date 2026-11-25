@@ -57,13 +57,15 @@ struct SettingsView: View {
     }
 
     private var account: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let user = model.currentUser
+        let connected = model.realtimeConnected
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 13) {
                 PhotosPicker(selection: $avatarItem, matching: .images, photoLibrary: .shared()) {
                     ZStack(alignment: .bottomTrailing) {
-                        AvatarView(name: model.currentUser?.displayName ?? "You",
-                                   url: model.currentUser?.avatarUrl, size: 58,
-                                   online: model.realtimeConnected)
+                        AvatarView(name: user?.displayName ?? "You",
+                                   url: user?.avatarUrl, size: 58,
+                                   online: connected)
                         if avatarBusy {
                             ProgressView()
                                 .controlSize(.small)
@@ -84,10 +86,10 @@ struct SettingsView: View {
                 .accessibilityLabel("Change profile photo")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.currentUser?.displayName ?? "Signed in")
+                    Text(user?.displayName ?? "Signed in")
                         .font(.system(.headline, design: .rounded, weight: .semibold))
                         .foregroundStyle(VeilTheme.text)
-                    Text("@\(model.currentUser?.username ?? "")")
+                    Text("@\(user?.username ?? "")")
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(VeilTheme.muted)
                     Text("Tap your photo to choose a new one")
