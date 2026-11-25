@@ -23,6 +23,10 @@ jobs:
         run: xcodegen generate
       - name: Resolve Swift packages
         run: xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilIOS -resolvePackageDependencies
+      - name: Debug bridging header settings
+        run: |
+          grep -n 'SWIFT_OBJC_BRIDGING_HEADER' apps/apple/Veil.xcodeproj/project.pbxproj || true
+          xcodebuild -project apps/apple/Veil.xcodeproj -target VeilUIIOS -showBuildSettings 2>/dev/null | grep -E 'SWIFT_OBJC_BRIDGING_HEADER|HEADER_SEARCH_PATHS' || true
       - name: Archive iOS app
         run: |
           xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/VeilIOS.xcarchive" archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
