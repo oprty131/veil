@@ -27,7 +27,6 @@ targetTemplates:
         PRODUCT_MODULE_NAME: VeilCore
         SKIP_INSTALL: YES
         DEFINES_MODULE: YES
-        SWIFT_OBJC_BRIDGING_HEADER: Resources/Veil-Bridging-Header.h
         HEADER_SEARCH_PATHS:
           - "$(inherited)"
           - "$(SRCROOT)/Sources/CVeilCore/include"
@@ -69,9 +68,15 @@ targets:
   VeilCoreIOS:
     templates: [VeilCoreFramework]
     platform: iOS
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: Resources/Veil-Bridging-Header.h
   VeilCoreMac:
     templates: [VeilCoreFramework]
     platform: macOS
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: Resources/Veil-Bridging-Header.h
   VeilUIIOS:
     templates: [VeilUIFramework]
     platform: iOS
