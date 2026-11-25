@@ -97,7 +97,6 @@ targets:
       - target: VeilCoreIOS
         embed: true
       - package: LiveKit
-        embed: true
     settings:
       base:
         INFOPLIST_FILE: Resources/Info-iOS.plist
@@ -128,7 +127,6 @@ targets:
       - target: VeilCoreMac
         embed: true
       - package: LiveKit
-        embed: true
     settings:
       base:
         INFOPLIST_FILE: Resources/Info-macOS.plist
