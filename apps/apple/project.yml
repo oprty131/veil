@@ -62,6 +62,7 @@ targetTemplates:
         PRODUCT_MODULE_NAME: VeilUI
         SKIP_INSTALL: YES
         DEFINES_MODULE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: ""
     dependencies:
       - package: LiveKit
 targets:
