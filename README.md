@@ -12,7 +12,7 @@ Messages stay in PostgreSQL for a configurable hot window, then older history is
 - **Native UI on each platform** with a dark violet Veil identity and a focused, Discord-like conversation rail.
 - **Telegram cold storage** for old messages and media, with optional immediate mirroring of new attachments.
 - **A browser client** at `/` for quick access and administration. It still includes the server/channel workspace; the native clients intentionally hide non-DM conversations.
-- **Call signaling API** for LiveKit and mesh WebRTC calls. Native call surfaces are not wired yet; see Known limitations.
+- **Voice, video, and screen-share calls** on Android, iOS, and macOS through LiveKit, with native call stages and incoming-call UI. Windows call UI is still pending; see Known limitations.
 
 ## Architecture
 
@@ -168,7 +168,7 @@ When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` are set, the archive wo
 
 ## Calls
 
-The server has a complete LiveKit/mesh signaling API, documented in [docs/CALLS.md](docs/CALLS.md). The native apps currently ship messaging, media, search, and archive status; call buttons and native LiveKit/WebRTC stages are not wired yet. This is the main remaining feature gap. Do not describe the current build as having in-app voice or video.
+The server has a complete LiveKit/mesh signaling API, documented in [docs/CALLS.md](docs/CALLS.md). Android, iOS, and macOS have native call buttons, incoming-call UI, microphone/camera controls, and LiveKit media stages. Calls require `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` on the server; without them the API advertises `mesh` and native clients show a clear configuration error instead of pretending to connect. Windows still ships messaging only.
 
 ## Tests
 
@@ -190,8 +190,8 @@ The API suite covers auth, messaging, idempotency, media, realtime, calls, archi
 
 ## Known limitations
 
-- Native voice/video/screen-share UI is not implemented yet. Backend call signaling remains available.
-- iOS screen sharing additionally requires a Broadcast Upload Extension; Android screen sharing requires a foreground service. Neither is part of the current native build.
+- Windows has no native call stage yet. Android, iOS, and macOS calls require a configured LiveKit server.
+- iOS screen sharing additionally requires a Broadcast Upload Extension, which is not included; macOS and Android screen sharing are wired. Android screen sharing also needs the system MediaProjection consent each session.
 - Telegram downloads are capped at 20 MB; larger media stays local.
 - There is no message editing UI, though the API supports edits.
 - The browser client retains the server/channel workspace; the native apps are DM-only by design.

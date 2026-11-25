@@ -1,12 +1,12 @@
 # Calls
 
-> **Status:** the signaling API and token service are implemented and tested. The current native clients do not yet include call buttons, LiveKit/WebRTC stages, microphone/camera capture, or screen-share UI. This document describes the server contract for the next client milestone.
+> **Status:** the signaling API and token service are implemented and tested. Android, iOS, and macOS include native call buttons, incoming-call UI, LiveKit media stages, microphone/camera capture, and screen sharing (iOS needs a Broadcast Upload Extension). Windows still ships messaging only. Native clients require LiveKit; they intentionally reject the `mesh` provider.
 
 Veil supports two call providers:
 
 | Provider | When | Group calls | Screen share |
 | --- | --- | --- | --- |
-| `livekit` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` set | yes | Android (LiveKit service), iOS with extension |
+| `livekit` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` set | yes | Android, macOS, iOS with extension |
 | `mesh` | LiveKit not configured | no (1:1) | no |
 
 The server chooses the provider when the call is created and exposes it in `CallDto.provider`. A native client should render a LiveKit or mesh stage based on that value.
@@ -31,7 +31,7 @@ Creating a call rings every other member over the WebSocket (`call.ring`). Statu
 1. `POST /v1/calls` with LiveKit configured creates a room and returns provider `livekit`.
 2. The callee accepts; the caller receives `call.state` with status `active`.
 3. Both clients call `POST /v1/calls/:id/token`, which returns `{ token, url, roomName, iceServers, provider }`. Tokens are scoped to the call room and the authenticated user.
-4. The app connects with `livekit-client`, publishes microphone (and camera for video), and renders subscribed video tracks through `@livekit/react-native`.
+4. The native app connects with the LiveKit Swift SDK on Apple or the LiveKit Android SDK on Android, publishes microphone (and camera for video), and renders subscribed video tracks in the native call stage.
 
 LiveKit handles SFU routing, group calls, reconnection and screen sharing. It needs UDP reachability; in production run it behind a public IP with `7880/tcp` (signaling) and `7881/tcp`, `7882/udp` (media).
 
@@ -53,7 +53,7 @@ The compose file runs LiveKit in dev mode with those keys. From a physical devic
 
 ## Mesh flow
 
-Mesh is a direct `RTCPeerConnection` between two clients, signaled through the chat WebSocket. The server never sees media.
+Mesh is a direct `RTCPeerConnection` between two clients, signaled through the chat WebSocket. The server never sees media. The native apps do not implement mesh; they require LiveKit so that every call has the same native stage, reconnection, and screen-share behavior.
 
 1. `POST /v1/calls` (provider `mesh`) rings the callee.
 2. Callee accepts; both mount `MeshStage`, which opens microphone/camera and creates a peer connection with the ICE servers from `GET /v1/calls/ice`.
@@ -74,10 +74,10 @@ Without TURN, calls fail on symmetric NATs and some mobile networks.
 
 ## Native client requirements
 
-- **Apple**: add the LiveKit Swift SDK and the `com.apple.security.device.audio-input` / camera entitlements already present in the Apple targets. Request microphone/camera authorization before joining. Screen sharing needs a Broadcast Upload Extension and an app group.
-- **Android**: add the LiveKit Android SDK, declare `RECORD_AUDIO`, `CAMERA`, and a media-projection foreground service for screen share. Request runtime permissions before joining.
-- **Windows**: choose a Windows-capable LiveKit/WebRTC stack; the WPF app has no media stack yet.
-- Until those stages exist, the native apps are text/media only even though the API can create calls.
+- **Apple**: uses the LiveKit Swift SDK pinned to `2.10.0`. The app requests microphone/camera authorization before joining and declares the audio-input/camera entitlements. macOS screen sharing uses the system screen-recording permission. iOS screen sharing needs a Broadcast Upload Extension and an app group, which are not included.
+- **Android**: uses `io.livekit:livekit-android:2.29.2`, declares `RECORD_AUDIO`, `CAMERA`, and `FOREGROUND_SERVICE_MEDIA_PROJECTION`, and requests runtime microphone/camera permissions before joining. Screen sharing uses the system MediaProjection consent dialog.
+- **Windows**: the WPF app has no media stack yet; a Windows-capable LiveKit client is still to be chosen.
+- Native calls require the server to report `provider == "livekit"`; the `mesh` provider remains available to browser clients and API tests.
 
 ## Tests
 

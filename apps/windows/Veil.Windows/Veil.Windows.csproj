@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\veil-mark.png" />
-    <None Include="native\veil_core.dll" Condition="Exists('native\veil_core.dll')">
+    <None Include="native\veil_core.dll" Link="veil_core.dll" Condition="Exists('native\veil_core.dll')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

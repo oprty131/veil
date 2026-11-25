@@ -141,7 +141,7 @@ See [TELEGRAM_ARCHIVE.md](TELEGRAM_ARCHIVE.md).
 
 - **Valkey down**: API falls back to in-process pub/sub; presence and rate limits degrade but messaging works.
 - **Telegram down**: sweeps fail and are retried; reads of already-archived messages cannot hydrate until it recovers. Hot messages are unaffected.
-- **LiveKit down**: call join fails. Native call UI is not wired in this build; the signaling API remains available for the next client milestone.
+- **LiveKit down**: signaling still works, but native call joins fail and surface an error. Native Android, iOS, and macOS stages require LiveKit; the mesh provider is kept for browser clients and API tests.
 - **Database down**: `/readyz` returns 503; the API cannot serve state.
 - **Client offline**: the native clients keep already-loaded history on screen and reconnect automatically; there is no persistent outbox yet.
 

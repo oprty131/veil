@@ -35,7 +35,7 @@ jobs:
           zip -qry ../Veil-iOS-unsigned.ipa Payload
       - name: Archive macOS app
         run: |
-          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac.xcarchive" archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac.xcarchive" archive ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
       - name: Package macOS app
         run: |
           set -euo pipefail
