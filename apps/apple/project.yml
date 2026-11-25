@@ -96,10 +96,10 @@ targets:
         embed: true
       - target: VeilCoreIOS
         embed: true
-    info:
-      path: Resources/Info-iOS.plist
     settings:
       base:
+        INFOPLIST_FILE: Resources/Info-iOS.plist
+        GENERATE_INFOPLIST_FILE: NO
         PRODUCT_BUNDLE_IDENTIFIER: app.veil.ios
         PRODUCT_NAME: Veil
         MARKETING_VERSION: "1.0"
@@ -125,10 +125,10 @@ targets:
         embed: true
       - target: VeilCoreMac
         embed: true
-    info:
-      path: Resources/Info-macOS.plist
     settings:
       base:
+        INFOPLIST_FILE: Resources/Info-macOS.plist
+        GENERATE_INFOPLIST_FILE: NO
         PRODUCT_BUNDLE_IDENTIFIER: app.veil.mac
         PRODUCT_NAME: Veil
         MARKETING_VERSION: "1.0"
