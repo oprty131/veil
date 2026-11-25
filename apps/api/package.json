@@ -12,7 +12,8 @@
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js",
-    "archive:once": "tsx src/workers/archive-once.ts"
+    "archive:once": "tsx src/workers/archive-once.ts",
+    "media:migrate": "tsx scripts/migrate-media-to-b2.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1177.0",

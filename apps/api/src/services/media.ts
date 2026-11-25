@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import type { MultipartFile } from "@fastify/multipart";
 import { b2Enabled, config, telegramEnabled } from "../config.js";
 import { one, q } from "../db/index.js";
-import { badRequest, notFound } from "../errors.js";
+import { badRequest, notFound, unavailable } from "../errors.js";
 import { b2Delete, b2Put } from "../storage/b2.js";
 import { sendDocument } from "./telegram.js";
 
@@ -90,13 +90,16 @@ export async function storeUpload(part: MultipartFile, uploaderId: string): Prom
     try {
       await b2Put(key, createReadStream(absolute), mime, bytes);
       storage = "b2";
-      // B2 is now the source of truth. Keeping a second copy on the small
-      // application disk is exactly what this integration is meant to avoid.
+      // B2 is the source of truth. The local file is only an upload spool and
+      // must not remain on the application disk after the object is durable.
       await unlink(absolute).catch(() => undefined);
     } catch (err) {
-      // A temporary B2 outage must not make chat unusable. Fall back to local
-      // storage and leave the object in place for a later re-upload pass.
-      console.warn("[media] B2 upload failed; keeping local copy", err);
+      // With B2 configured, media is B2-only. Never silently fall back to the
+      // application disk: fail the upload and let the client retry instead.
+      console.error("[media] B2 upload failed; rejecting upload", err);
+      await unlink(absolute).catch(() => undefined);
+      await b2Delete(key).catch(() => undefined);
+      throw unavailable("Media storage is temporarily unavailable");
     }
   }
 
