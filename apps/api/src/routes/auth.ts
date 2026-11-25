@@ -95,7 +95,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache })
   // into image caches. Uploaded avatars are UUID attachment URLs and cannot be
   // enumerated; external avatar URLs are redirected through unchanged.
   app.get("/v1/avatars/:id", async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { id } = parse(z.object({ id: z.string().uuid() }), req.params);
     const row = await one<{ avatar_url: string | null }>("select avatar_url from users where id = $1", [id]);
     if (!row?.avatar_url) throw notFound("Avatar not found");
     const avatar = row.avatar_url;
