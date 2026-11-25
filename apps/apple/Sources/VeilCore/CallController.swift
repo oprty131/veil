@@ -53,7 +53,7 @@ public final class CallController {
 
     public func switchCamera() async {
         guard let room,
-              let track = room.localParticipant.getTrackPublication(source: .camera)?.track as? LocalVideoTrack,
+              let track = room.localParticipant.videoTracks.first(where: { $0.source == .camera })?.track as? LocalVideoTrack,
               let capturer = track.capturer as? CameraCapturer else { return }
         _ = try? await capturer.switchCameraPosition()
     }
@@ -80,11 +80,11 @@ public final class CallController {
     }
 
     public var localCameraTrack: VideoTrack? {
-        room?.localParticipant.getTrackPublication(source: .camera)?.track as? VideoTrack
+        room?.localParticipant.videoTracks.first(where: { $0.source == .camera })?.track as? VideoTrack
     }
 
     public var localScreenTrack: VideoTrack? {
-        room?.localParticipant.getTrackPublication(source: .screenShareVideo)?.track as? VideoTrack
+        room?.localParticipant.videoTracks.first(where: { $0.source == .screenShareVideo })?.track as? VideoTrack
     }
 }
 
