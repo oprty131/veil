@@ -1,0 +1,4 @@
+module CveilCore {
+    header "veil_core.h"
+    export *
+}

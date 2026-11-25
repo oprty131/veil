@@ -1,4 +1,5 @@
 import Foundation
+import CveilCore
 #if canImport(CVeilCore)
 import CVeilCore
 #endif
