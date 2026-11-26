@@ -313,7 +313,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             IconButton(onClick = { model.clearSelection() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = VeilMuted)
             }
-            Avatar(title, peer?.avatarUrl, 36.dp, online = model.realtimeConnected)
+            Avatar(title, peer?.avatarUrl, 36.dp, online = peer?.id?.let { model.onlineUserIds.contains(it) } == true)
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

@@ -124,7 +124,8 @@ struct SidebarView: View {
                         ConversationRow(
                             conversation: conversation,
                             selected: model.selectedId == conversation.id,
-                            me: model.me
+                            me: model.me,
+                            online: conversation.peer(me: model.me).map { model.onlineUserIds.contains($0.id) } ?? false
                         ) {
                             Task { await model.select(conversation) }
                         }
@@ -170,6 +171,7 @@ private struct ConversationRow: View {
     let conversation: Conversation
     let selected: Bool
     let me: String?
+    let online: Bool
     let action: () -> Void
     @State private var hovered = false
 
@@ -184,7 +186,7 @@ private struct ConversationRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                AvatarView(name: title, url: peer?.avatarUrl, size: 39)
+                AvatarView(name: title, url: peer?.avatarUrl, size: 39, online: online)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title)

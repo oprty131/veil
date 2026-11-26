@@ -6,6 +6,7 @@ struct ConversationView: View {
     let conversation: Conversation
 
     private var peer: User? { conversation.peer(me: model.me) }
+    private var peerOnline: Bool { peer.map { model.onlineUserIds.contains($0.id) } ?? false }
     private var title: String { conversation.displayTitle(me: model.me) }
     private var messages: [Message] { model.messages[conversation.id] ?? [] }
 
@@ -35,7 +36,7 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Back to conversations")
             #endif
-            AvatarView(name: title, url: peer?.avatarUrl, size: 38, online: model.realtimeConnected)
+            AvatarView(name: title, url: peer?.avatarUrl, size: 38, online: peerOnline)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(.headline, design: .rounded, weight: .semibold))
@@ -78,12 +79,13 @@ struct ConversationView: View {
             .help("Video call")
             HStack(spacing: 8) {
                 Circle()
-                    .fill(model.realtimeConnected ? VeilTheme.mint : VeilTheme.muted)
+                    .fill(peerOnline ? VeilTheme.mint : VeilTheme.muted.opacity(0.5))
                     .frame(width: 6, height: 6)
-                Text(model.realtimeConnected ? "LIVE" : "OFFLINE")
+                    .shadow(color: peerOnline ? VeilTheme.mint.opacity(0.7) : .clear, radius: 4)
+                Text(peerOnline ? "ONLINE" : (model.realtimeConnected ? "OFFLINE" : "CONNECTING"))
                     .font(.system(size: 8, weight: .semibold, design: .rounded))
                     .tracking(0.8)
-                    .foregroundStyle(VeilTheme.muted)
+                    .foregroundStyle(peerOnline ? VeilTheme.mint : VeilTheme.muted)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5)

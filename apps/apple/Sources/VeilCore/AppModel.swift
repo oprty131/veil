@@ -21,6 +21,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var isSending = false
     @Published public private(set) var isUploading = false
     @Published public private(set) var realtimeConnected = false
+    @Published public private(set) var onlineUserIds: Set<String> = []
     @Published public private(set) var peerTyping: Set<String> = []
     @Published public private(set) var mediaPaths: [String: URL] = [:]
     @Published public var draft = ""
@@ -436,6 +437,7 @@ public final class AppModel: ObservableObject {
         searchHits = []
         archiveStatus = nil
         peerTyping = []
+        onlineUserIds = []
         realtimeConnected = false
         phase = .signedOut
     }
@@ -633,6 +635,13 @@ public final class AppModel: ObservableObject {
             } else {
                 peerTyping.remove(conversationId)
             }
+        case .presence(let userId, let online, _):
+            guard userId != me else { break }
+            if online {
+                onlineUserIds.insert(userId)
+            } else {
+                onlineUserIds.remove(userId)
+            }
         case .profileUpdated(let user):
             if user.id == me, let current = session {
                 let updated = ServerSession(baseURL: current.baseURL, accessToken: current.accessToken,
@@ -665,6 +674,7 @@ public final class AppModel: ObservableObject {
             searchHits = []
             archiveStatus = nil
             peerTyping = []
+            onlineUserIds = []
             realtimeConnected = false
             resetCallState()
             phase = .signedOut
@@ -673,6 +683,7 @@ public final class AppModel: ObservableObject {
             realtimeConnected = true
             Task { await refreshConversations() }
         case .realtimeDisconnected:
+            onlineUserIds = []
             realtimeConnected = false
         case .realtimeError(let message):
             realtimeConnected = false

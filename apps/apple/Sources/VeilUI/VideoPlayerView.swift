@@ -1,0 +1,371 @@
+import SwiftUI
+import AVKit
+import AVFoundation
+#if os(iOS)
+import UIKit
+import WebKit
+#else
+import AppKit
+import WebKit
+#endif
+
+#if os(macOS)
+private typealias PlatformViewRepresentable = NSViewRepresentable
+#else
+private typealias PlatformViewRepresentable = UIViewRepresentable
+#endif
+
+/// AVPlayer refuses WebM, so those clips get a small WKWebView player that
+/// keeps the same dark custom-control feel. MP4/MOV use AVPlayerLayer with
+/// controls we own instead of AVKit's system player.
+struct VeilVideoPlayer: View {
+    let url: URL
+    let mime: String
+    var maxWidth: CGFloat = 420
+
+    @StateObject private var engine = VeilPlayerEngine()
+    @State private var expanded = false
+
+    private var isWebM: Bool {
+        mime.lowercased().contains("webm") || url.pathExtension.lowercased() == "webm"
+    }
+
+    var body: some View {
+        VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
+                        expanded: false, onExpand: { expanded = true })
+            .frame(maxWidth: maxWidth)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(VeilTheme.border))
+            .onAppear { if !isWebM { engine.load(url) } }
+            .onDisappear { if !expanded { engine.pause() } }
+            .veilPlayerCover(isPresented: $expanded) {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
+                                    expanded: true, onExpand: { expanded = false })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .preferredColorScheme(.dark)
+            }
+    }
+}
+
+private struct VideoPlayerBody: View {
+    @ObservedObject var engine: VeilPlayerEngine
+    let url: URL
+    let isWebM: Bool
+    let expanded: Bool
+    let onExpand: () -> Void
+
+    @State private var scrub = 0.0
+    @State private var scrubbing = false
+
+    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if isWebM {
+                WebVideoSurface(url: url)
+            } else {
+                PlayerLayerView(player: engine.player)
+                    .onTapGesture { engine.toggle() }
+            }
+
+            if !isWebM {
+                LinearGradient(colors: [.black.opacity(0.55), .clear, .black.opacity(0.7)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+
+                if !engine.ready {
+                    ProgressView().tint(.white)
+                }
+
+                VStack(spacing: 0) {
+                    HStack {
+                        if engine.failed {
+                            Label("Could not play this video", systemImage: "exclamationmark.triangle")
+                                .font(.system(.caption2, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
+                        Spacer()
+                        Button(action: onExpand) {
+                            Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(.black.opacity(0.35), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(10)
+
+                    Spacer()
+                    Button { engine.toggle() } label: {
+                        Image(systemName: engine.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 54, height: 54)
+                            .background(.black.opacity(0.38), in: Circle())
+                            .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(engine.ready ? 1 : 0)
+
+                    Spacer()
+
+                    VStack(spacing: 4) {
+                        Slider(value: $scrub,
+                               in: 0...max(engine.duration, 0.01),
+                               onEditingChanged: { editing in
+                                   scrubbing = editing
+                                   if !editing { engine.seek(scrub) }
+                               })
+                            .tint(VeilTheme.violet)
+                        HStack(spacing: 8) {
+                            Text(time(scrubbing ? scrub : engine.current))
+                            Text("/")
+                            Text(time(engine.duration))
+                            Spacer()
+                            Button { engine.setMuted(!engine.muted) } label: {
+                                Image(systemName: engine.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.82))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 9)
+                }
+            }
+
+            if isWebM {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button(action: onExpand) {
+                            Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(.black.opacity(0.4), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                .padding(10)
+            }
+        }
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .onReceive(timer) { _ in
+            if !isWebM { engine.tick() }
+            if !scrubbing { scrub = engine.current }
+        }
+        .onChange(of: engine.current) { value in
+            if !scrubbing { scrub = value }
+        }
+    }
+
+    private func time(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    #if os(iOS)
+    func makeUIView(context: Context) -> PlayerUIView {
+        let view = PlayerUIView()
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ view: PlayerUIView, context: Context) {
+        view.playerLayer.player = player
+    }
+
+    final class PlayerUIView: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+    #else
+    func makeNSView(context: Context) -> PlayerNSView {
+        let view = PlayerNSView()
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateNSView(_ view: PlayerNSView, context: Context) {
+        view.playerLayer.player = player
+    }
+
+    final class PlayerNSView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer = AVPlayerLayer()
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+    #endif
+}
+
+@MainActor
+final class VeilPlayerEngine: ObservableObject {
+    let player = AVPlayer()
+    @Published var ready = false
+    @Published var playing = false
+    @Published var duration = 0.0
+    @Published var current = 0.0
+    @Published var muted = false
+    @Published var failed = false
+
+    private var loadedURL: URL?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+
+    deinit {
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+    }
+
+    func load(_ url: URL) {
+        guard loadedURL != url else { return }
+        loadedURL = url
+        failed = false
+        ready = false
+        configureAudioSession()
+        let item = AVPlayerItem(url: url)
+        player.replaceCurrentItem(with: item)
+        player.isMuted = muted
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            Task { @MainActor in self?.tick() }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.playing = false
+                self?.current = self?.duration ?? 0
+            }
+        }
+        ready = true
+    }
+
+    func tick() {
+        guard let item = player.currentItem else { return }
+        let seconds = item.duration.seconds
+        if seconds.isFinite, seconds > 0, abs(duration - seconds) > 0.05 {
+            duration = seconds
+        }
+        let now = player.currentTime().seconds
+        if now.isFinite, now >= 0 { current = min(now, max(duration, now)) }
+        playing = player.timeControlStatus == .playing
+        if item.status == .failed { failed = true; playing = false }
+    }
+
+    func toggle() {
+        if player.timeControlStatus == .playing {
+            player.pause(); playing = false
+        } else {
+            if duration > 0, current >= duration - 0.1 { seek(0) }
+            player.play(); playing = true
+        }
+    }
+
+    func pause() { player.pause(); playing = false }
+
+    func seek(_ seconds: Double) {
+        let clamped = max(0, min(seconds, max(duration, seconds)))
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        current = clamped
+    }
+
+    func setMuted(_ value: Bool) { muted = value; player.isMuted = value }
+
+    private func configureAudioSession() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+        try? session.setActive(true)
+        #endif
+    }
+}
+
+private struct WebVideoSurface: PlatformViewRepresentable {
+    let url: URL
+
+    #if os(iOS)
+    func makeUIView(context: Context) -> WKWebView { makeWebView() }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    #else
+    func makeNSView(context: Context) -> WKWebView { makeWebView() }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+    #endif
+
+    private func makeWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let view = WKWebView(frame: .zero, configuration: config)
+        #if os(macOS)
+        view.setValue(false, forKey: "drawsBackground")
+        view.underPageBackgroundColor = .clear
+        #else
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
+        #endif
+        view.loadHTMLString(html, baseURL: nil)
+        return view
+    }
+
+    private var html: String {
+        let src = url.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        return """
+        <!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>
+        <style>
+        html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:-apple-system,system-ui,sans-serif}
+        #wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+        video{width:100%;height:100%;object-fit:contain;background:#000}
+        #bar{position:absolute;left:0;right:0;bottom:0;padding:10px 12px 12px;background:linear-gradient(transparent,rgba(0,0,0,.78));color:#fff}
+        #row{display:flex;align-items:center;gap:9px}
+        button{border:0;background:rgba(255,255,255,.15);color:#fff;width:30px;height:30px;border-radius:15px;font-size:15px;line-height:1}
+        input[type=range]{flex:1;accent-color:#b79cff;height:4px}
+        #time{font-size:10px;color:rgba(255,255,255,.8);min-width:78px;text-align:right}
+        #err{position:absolute;color:#ffb3c0;font-size:12px;text-align:center;padding:20px}
+        </style></head><body><div id=wrap>
+        <video id=v playsinline preload=metadata src="\(src)"></video>
+        <div id=err></div>
+        <div id=bar><div id=row><button id=play>▶</button><input id=seek type=range min=0 max=100 value=0 step=.1><span id=time>0:00 / 0:00</span><button id=mute>🔊</button></div></div>
+        </div><script>
+        const v=document.getElementById('v'),p=document.getElementById('play'),s=document.getElementById('seek'),t=document.getElementById('time'),m=document.getElementById('mute'),e=document.getElementById('err');
+        const fmt=x=>{if(!isFinite(x)||x<0)return '0:00';let q=Math.round(x),h=Math.floor(q/3600),mm=Math.floor(q%3600/60),ss=q%60;return h?h+':'+String(mm).padStart(2,'0')+':'+String(ss).padStart(2,'0'):mm+':'+String(ss).padStart(2,'0')};
+        function sync(){if(v.duration&&isFinite(v.duration)){s.max=v.duration;s.value=v.currentTime}t.textContent=fmt(v.currentTime)+' / '+fmt(v.duration)}
+        p.onclick=()=>{v.paused?v.play():v.pause()};v.onplay=()=>p.textContent='❚❚';v.onpause=()=>p.textContent='▶';v.ontimeupdate=sync;v.onloadedmetadata=sync;v.onerror=()=>{e.textContent='This WebM clip could not be decoded on this device.'};
+        s.oninput=()=>{v.currentTime=Number(s.value)};m.onclick=()=>{v.muted=!v.muted;m.textContent=v.muted?'🔇':'🔊'};
+        </script></body></html>
+        """
+    }
+}

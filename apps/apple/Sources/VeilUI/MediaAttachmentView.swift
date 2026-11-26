@@ -3,15 +3,19 @@ import AVKit
 import VeilCore
 #if os(macOS)
 import AppKit
+private typealias MediaImage = NSImage
 #else
 import UIKit
+private typealias MediaImage = UIImage
 #endif
 
 struct MediaAttachmentView: View {
     @EnvironmentObject private var model: AppModel
     let attachment: Attachment
     @State private var localURL: URL?
-    @State private var player: AVPlayer?
+    @State private var image: MediaImage?
+    @State private var displayURL: URL?
+    @State private var showViewer = false
     @State private var failed = false
 
     var body: some View {
@@ -39,60 +43,53 @@ struct MediaAttachmentView: View {
             }
         }
         .task(id: attachment.id) {
-            // Video should start immediately over HTTP range requests instead of
-            // waiting for the Rust core to download the whole file first. The
-            // signed URL is public and short-lived; images/files keep the local
-            // cache path below.
+            failed = false
             if attachment.isVideo, let remote = remotePlaybackURL {
-                failed = false
+                // Video starts immediately over HTTP range requests instead of
+                // waiting for the Rust core to download the whole file first.
                 localURL = remote
-                player = AVPlayer(url: remote)
+                displayURL = remote
+            } else if attachment.isImage, let remote = remotePlaybackURL {
+                await loadRemoteImage(remote)
             } else {
                 await load()
             }
         }
-        .onDisappear { player?.pause() }
+        .veilImageCover(isPresented: $showViewer) {
+            viewer
+        }
+    }
+
+    @ViewBuilder private var viewer: some View {
+        if let image, let url = displayURL ?? localURL {
+            ImageLightbox(filename: attachment.filename, imageURL: url, image: image)
+        }
     }
 
     @ViewBuilder private func media(at url: URL) -> some View {
         if attachment.isImage {
-            #if os(macOS)
-            if let image = NSImage(contentsOf: url) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
+            if let image {
+                imageView(image)
                     .frame(maxWidth: 420, maxHeight: 300)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(VeilTheme.border))
-            }
-            #else
-            if let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 420, maxHeight: 300)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(VeilTheme.border))
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .onTapGesture { showViewer = true }
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(.black.opacity(0.38), in: Circle())
+                            .padding(7)
+                    }
+                    .accessibilityLabel("Open \(attachment.filename)")
             } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "photo.badge.exclamationmark")
-                    Text("This image could not be decoded")
-                }
-                .font(.system(.caption, design: .rounded))
-                .foregroundStyle(VeilTheme.danger)
-                .padding(10)
-                .background(VeilTheme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+                imageLoading
             }
-            #endif
         } else if attachment.isVideo {
             VStack(alignment: .leading, spacing: 6) {
-                VideoPlayer(player: player)
-                    .frame(maxWidth: 420, minHeight: 180, maxHeight: 280)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(VeilTheme.border))
-                    .onAppear {
-                        if player == nil { player = AVPlayer(url: url) }
-                    }
+                VeilVideoPlayer(url: url, mime: attachment.mime)
                 Text(attachment.filename)
                     .font(.system(size: 9, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
@@ -102,6 +99,27 @@ struct MediaAttachmentView: View {
         } else {
             fileCard(at: url)
         }
+    }
+
+    private var imageLoading: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(VeilTheme.elevated.opacity(0.65))
+                .frame(width: 220, height: 150)
+            ProgressView().tint(VeilTheme.violet)
+        }
+    }
+
+    @ViewBuilder private func imageView(_ image: MediaImage) -> some View {
+        #if os(macOS)
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+        #else
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+        #endif
     }
 
     private func fileCard(at url: URL) -> some View {
@@ -141,6 +159,40 @@ struct MediaAttachmentView: View {
         return url
     }
 
+    private func loadRemoteImage(_ remote: URL) async {
+        var request = URLRequest(url: remote)
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.timeoutInterval = 20
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let decoded = MediaImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+            image = decoded
+            displayURL = remote
+            if let cached = cacheImage(data) {
+                localURL = cached
+            } else {
+                localURL = remote
+            }
+        } catch {
+            await load()
+        }
+    }
+
+    private func cacheImage(_ data: Data) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("VeilImages", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let safeName = attachment.filename.replacingOccurrences(of: "/", with: "-")
+        let target = dir.appendingPathComponent(attachment.id + "-" + safeName)
+        do {
+            try data.write(to: target, options: .atomic)
+            return target
+        } catch {
+            return nil
+        }
+    }
+
     private func load() async {
         failed = false
         guard let url = await model.mediaURL(for: attachment) else {
@@ -148,6 +200,14 @@ struct MediaAttachmentView: View {
             return
         }
         localURL = url
-        if attachment.isVideo { player = AVPlayer(url: url) }
+        displayURL = url
+        if attachment.isImage {
+            #if os(macOS)
+            image = NSImage(contentsOf: url)
+            #else
+            image = UIImage(contentsOfFile: url.path)
+            #endif
+            if image == nil { failed = true }
+        }
     }
 }

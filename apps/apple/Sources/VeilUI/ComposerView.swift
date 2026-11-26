@@ -35,7 +35,14 @@ private struct PickedFile: Transferable {
         let ext = source.pathExtension.isEmpty ? (kind == "video" ? "mov" : "jpg") : source.pathExtension
         let dest = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString + "." + ext)
-        try FileManager.default.copyItem(at: source, to: dest)
+        // Transferable hands us a temporary file. Moving avoids a second full
+        // copy for multi-hundred-megabyte videos; copy only if the provider
+        // cannot move across volumes.
+        do {
+            try FileManager.default.moveItem(at: source, to: dest)
+        } catch {
+            try FileManager.default.copyItem(at: source, to: dest)
+        }
         return PickedFile(url: dest, kind: kind)
     }
 }
@@ -51,6 +58,7 @@ struct ComposerView: View {
     @EnvironmentObject private var model: AppModel
     let conversation: Conversation
     @State private var photoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
     @State private var showFileImporter = false
     @State private var pending: PendingAttachment?
     @State private var preview: PreviewImage?
@@ -115,6 +123,9 @@ struct ComposerView: View {
                 model.errorMessage = error.localizedDescription
             }
         }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem,
+                      matching: .any(of: [.images, .videos]),
+                      preferredItemEncoding: .automatic)
         .onChange(of: photoItem) { item in
             guard let item else { return }
             Task { await importPhoto(item) }
@@ -178,7 +189,7 @@ struct ComposerView: View {
 
     private var attachmentMenu: some View {
         Menu {
-            PhotosPicker(selection: $photoItem, matching: .any(of: [.images, .videos])) {
+            Button { showPhotoPicker = true } label: {
                 Label("Photo or video", systemImage: "photo.on.rectangle")
             }
             Button { showFileImporter = true } label: {
@@ -214,13 +225,28 @@ struct ComposerView: View {
     private func importPhoto(_ item: PhotosPickerItem) async {
         do {
             guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
-                model.errorMessage = "That photo or video could not be read."
-                return
+                throw CocoaError(.fileReadCorruptFile)
             }
             stageFile(picked.url, kind: picked.kind, owned: true)
             photoItem = nil
         } catch {
-            model.errorMessage = error.localizedDescription
+            // Some iCloud photos have no file representation until they are
+            // materialized. Images are small enough to fall back to Data;
+            // videos deliberately never take this path because they can be GBs.
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .image) }),
+               let data = try? await item.loadTransferable(type: Data.self),
+               !data.isEmpty {
+                let ext = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })?.preferredFilenameExtension ?? "jpg"
+                let temp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString + "." + ext)
+                do {
+                    try data.write(to: temp, options: .atomic)
+                    stageFile(temp, kind: "image", owned: true)
+                    photoItem = nil
+                    return
+                } catch { /* fall through to the readable error below */ }
+            }
+            model.errorMessage = "That photo or video could not be read. Try picking it again."
         }
     }
 
@@ -243,6 +269,7 @@ struct ComposerView: View {
                     clearPending(removeFile: true)
                     pending = PendingAttachment(url: dest, kind: kind, name: name)
                     preview = makePreview(dest)
+                    focused = true
                 }
             } catch {
                 await MainActor.run { model.errorMessage = error.localizedDescription }

@@ -86,6 +86,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var realtimeConnected by mutableStateOf(false)
         private set
+    var onlineUserIds by mutableStateOf<Set<String>>(emptySet())
+        private set
     var typingIds by mutableStateOf<Set<String>>(emptySet())
         private set
     var searchUsers by mutableStateOf<List<User>>(emptyList())
@@ -655,6 +657,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         typingJobs.values.forEach { it.cancel() }
         typingJobs.clear()
         typingIds = emptySet()
+        onlineUserIds = emptySet()
         searchJob?.cancel()
         searchJob = null
         isSearching = false
@@ -744,11 +747,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 phase = Phase.SignedOut
                 error = "Your session expired. Sign in again."
             }
+            "presence" -> {
+                val userId = data.optString("userId")
+                if (userId.isNotBlank() && userId != me) {
+                    onlineUserIds = if (data.optBoolean("online", false)) {
+                        onlineUserIds + userId
+                    } else {
+                        onlineUserIds - userId
+                    }
+                }
+            }
             "realtime.connected" -> {
                 realtimeConnected = true
                 refreshConversations()
             }
-            "realtime.disconnected" -> realtimeConnected = false
+            "realtime.disconnected" -> {
+                onlineUserIds = emptySet()
+                realtimeConnected = false
+            }
             "realtime.error" -> {
                 realtimeConnected = false
                 if (data.optString("message").isNotBlank()) error = data.optString("message")

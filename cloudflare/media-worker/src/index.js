@@ -79,7 +79,26 @@ async function fetchOrigin(request, url, env, id, range) {
   const headers = new Headers();
   headers.set("x-veil-origin-secret", env.ORIGIN_SECRET);
   if (range) headers.set("range", range);
-  return fetch(originUrl(env, id, url.search), { method: request.method, headers });
+  const target = originUrl(env, id, url.search);
+  let lastError = null;
+  // A gateway restart or a transient Telegram read error should not surface as
+  // a 502 in the app. Retry once before giving up; 4xx responses are final.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(target, {
+        method: request.method,
+        headers,
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (response.status < 500 || attempt === 1) return response;
+      try { await response.body?.cancel(); } catch { /* ignore */ }
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 180));
+  }
+  if (lastError) throw lastError;
+  throw new Error("Media origin unavailable");
 }
 
 
@@ -245,7 +264,7 @@ export default {
         ? await fetchOrigin(request, url, env, id, range)
         : await fetchB2(request, env, signed, range);
     } catch {
-      return new Response("Media origin unavailable", { status: 502, headers: { "cache-control": "no-store" } });
+      return new Response("Media origin unavailable", { status: 502, headers: { "cache-control": "no-store", "retry-after": "2" } });
     }
 
     const headers = responseHeaders(upstream, signed);
