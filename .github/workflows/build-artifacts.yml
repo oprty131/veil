@@ -1,4 +1,4 @@
-name: Apple artifacts
+name: Veil release artifacts
 
 on:
   workflow_dispatch:
@@ -57,4 +57,23 @@ jobs:
           path: |
             dist/Veil-iOS.ipa
             dist/Veil-macOS.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish Windows app
+        run: dotnet publish apps/windows/Veil.Windows/Veil.Windows.csproj -c Release -r win-x64 --self-contained true -o dist/Veil
+      - name: Package Windows app
+        shell: pwsh
+        run: Compress-Archive -Path dist/Veil -DestinationPath dist/Veil-Windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Veil-Windows
+          path: dist/Veil-Windows.zip
           if-no-files-found: error

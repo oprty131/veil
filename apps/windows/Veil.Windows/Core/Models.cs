@@ -277,6 +277,11 @@ public sealed class CallEventFrame
     [JsonPropertyName("call")] public CallDto? Call { get; set; }
 }
 
+public sealed class ProfileFrame
+{
+    [JsonPropertyName("user")] public User? User { get; set; }
+}
+
 public sealed class MessageView : ObservableObject
 {
     public MessageView(Message message, Conversation conversation, string? me)

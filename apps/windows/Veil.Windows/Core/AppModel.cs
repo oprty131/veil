@@ -800,6 +800,27 @@ public sealed class AppModel : ObservableObject, IDisposable
                     }
                     break;
                 }
+            case "profile.updated":
+                {
+                    var user = Deserialize<ProfileFrame>(envelope.Data)?.User;
+                    if (user is null) return;
+                    if (_session is { } session && session.User.Id == user.Id)
+                    {
+                        session.User = user;
+                        _store.SaveSession(session);
+                        OnPropertyChanged(nameof(CurrentUser));
+                        OnPropertyChanged(nameof(Me));
+                    }
+                    foreach (var conversation in Conversations)
+                    {
+                        var index = conversation.Members.FindIndex(member => member.Id == user.Id);
+                        if (index < 0) continue;
+                        conversation.Members[index] = user;
+                        conversation.Refresh(Me);
+                        OnPropertyChanged(nameof(Conversations));
+                    }
+                    break;
+                }
             case "session.updated":
                 {
                     var session = Deserialize<ServerSession>(envelope.Data);
