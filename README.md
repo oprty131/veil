@@ -103,7 +103,7 @@ npm run native:check
 
 ### Apple
 
-Requires **iOS 17+** or **macOS 14+**. A build side-loaded onto iOS 16 is unsupported and can crash during launch because the embedded WebRTC framework and SwiftUI APIs require the newer deployment target. On macOS with Xcode 16+ and XcodeGen:
+Requires **iOS 16+** or **macOS 14+**. The iOS deployment target is 16.0, so iOS 16 devices are supported. On macOS with Xcode 16+ and XcodeGen:
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios x86_64-apple-darwin aarch64-apple-darwin
