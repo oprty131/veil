@@ -3,6 +3,7 @@ import type { Cache } from "../cache.js";
 import { one, q, type Tx } from "../db/index.js";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { hydrateArchived } from "./archive.js";
+import { signedMediaUrl } from "./signedMedia.js";
 
 export type MessageRow = {
   seq: string;
@@ -31,6 +32,8 @@ export type AttachmentRow = {
   height: number | null;
   duration_ms: number | null;
   sha256: string | null;
+  storage?: string;
+  storage_key?: string;
   archive_segment_id?: string | null;
 };
 
@@ -47,7 +50,9 @@ export function mapAttachment(row: AttachmentRow): AttachmentDto {
     width: row.width,
     height: row.height,
     durationMs: row.duration_ms,
-    url: "/v1/media/" + row.id,
+    url: row.storage === "b2" && row.storage_key
+      ? signedMediaUrl({ id: row.id, storageKey: row.storage_key, mime: row.mime, filename: row.filename })
+      : "/v1/media/" + row.id,
     sha256: row.sha256,
   };
 }
@@ -74,7 +79,7 @@ export async function loadAttachments(messageIds: string[]): Promise<Map<string,
   const map = new Map<string, AttachmentDto[]>();
   if (!messageIds.length) return map;
   const rows = await q<AttachmentRow>(
-    "select id, message_id, kind, filename, mime, bytes, width, height, duration_ms, sha256 from attachments where message_id = any($1::uuid[]) order by created_at asc",
+    "select id, message_id, kind, filename, mime, bytes, width, height, duration_ms, sha256, storage, storage_key from attachments where message_id = any($1::uuid[]) order by created_at asc",
     [messageIds],
   );
   for (const row of rows) {

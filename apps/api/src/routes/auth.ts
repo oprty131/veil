@@ -17,6 +17,7 @@ import { one, q } from "../db/index.js";
 import { searchUsers } from "../services/conversations.js";
 import { attachmentForDownload, storeUpload } from "../services/media.js";
 import { deliverAttachment } from "../services/mediaDelivery.js";
+import { signedMediaUrl } from "../services/signedMedia.js";
 
 const ProfileInput = z.object({
   displayName: z.string().min(1).max(60).optional(),
@@ -90,9 +91,25 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const part = await req.file({ limits: { fileSize: config.avatarMaxBytes } });
     if (!part) throw badRequest("No image uploaded (expected multipart field 'file')");
     if (!part.mimetype.toLowerCase().startsWith("image/")) throw badRequest("Avatar must be an image");
-    const uploaded = await storeUpload(part, req.auth!.sub, { keepLocal: true });
+    // Keep a local copy only while the signed B2/Cloudflare path is disabled.
+    // Once enabled, avatars are B2-only like chat media.
+    const workerEnabled = Boolean(config.mediaPublic.base);
+    const uploaded = await storeUpload(part, req.auth!.sub, { keepLocal: !workerEnabled });
+    let avatarUrl = "/v1/media/" + uploaded.id;
+    if (workerEnabled) {
+      const attachment = await attachmentForDownload(uploaded.id);
+      avatarUrl = signedMediaUrl(
+        {
+          id: attachment.id,
+          storageKey: attachment.storage_key,
+          mime: attachment.mime,
+          filename: attachment.filename,
+        },
+        365 * 24 * 60 * 60,
+      );
+    }
     await q("update users set avatar_url = $1, updated_at = now() where id = $2", [
-      "/v1/media/" + uploaded.id,
+      avatarUrl,
       req.auth!.sub,
     ]);
     const user = await publicUserById(req.auth!.sub);

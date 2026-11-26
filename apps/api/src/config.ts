@@ -78,6 +78,12 @@ export const config = {
   maxUploadBytes: int("MAX_UPLOAD_BYTES", 100 * 1024 * 1024),
   avatarMaxBytes: int("AVATAR_MAX_BYTES", 8 * 1024 * 1024),
 
+  mediaPublic: {
+    base: str("MEDIA_PUBLIC_BASE").replace(/\/$/, ""),
+    signingSecret: str("MEDIA_SIGNING_SECRET"),
+    urlTtlSec: int("MEDIA_URL_TTL_SEC", 24 * 60 * 60),
+  },
+
   b2: {
     endpoint: str("B2_ENDPOINT", "https://s3.us-west-004.backblazeb2.com").replace(/\/$/, ""),
     region: str("B2_REGION", "us-west-004"),
