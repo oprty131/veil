@@ -1,6 +1,5 @@
 import type { CallDto } from "@veil/protocol";
-import { AccessToken } from "livekit-server-sdk";
-import { config, livekitEnabled } from "../config.js";
+import { sfuEnabled } from "../config.js";
 import { one, q, tx } from "../db/index.js";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { memberIds } from "./conversations.js";
@@ -10,7 +9,7 @@ type CallRow = {
   conversation_id: string;
   initiator_id: string | null;
   mode: "audio" | "video";
-  provider: "livekit" | "mesh";
+  provider: "sfu" | "mesh";
   status: CallDto["status"];
   room_name: string | null;
   created_at: Date;
@@ -59,10 +58,10 @@ export async function startCall(userId: string, conversationId: string, mode: "a
     );
     const row = await t.one<CallRow>(
       "insert into calls (conversation_id, initiator_id, mode, provider, room_name) values ($1,$2,$3,$4,$5) returning *",
-      [conversationId, userId, mode, livekitEnabled() ? "livekit" : "mesh", null],
+      [conversationId, userId, mode, sfuEnabled() ? "sfu" : "mesh", null],
     );
     if (!row) throw new Error("failed to create call");
-    if (livekitEnabled()) {
+    if (sfuEnabled()) {
       await t.exec("update calls set room_name = $1 where id = $2", ["veil_call_" + row.id.replace(/-/g, ""), row.id]);
     }
     for (const member of members) {
@@ -140,35 +139,4 @@ export async function leaveCall(callId: string, userId: string): Promise<CallDto
   );
   await maybeFinish(callId);
   return getCall(callId, userId);
-}
-
-export async function livekitToken(callId: string, userId: string, displayName: string): Promise<{
-  token: string;
-  url: string;
-  roomName: string;
-}> {
-  if (!livekitEnabled()) throw badRequest("LiveKit is not configured; use mesh signaling");
-  const call = await one<CallRow>("select * from calls where id = $1", [callId]);
-  if (!call) throw notFound("Call not found");
-  const member = await one<{ user_id: string }>(
-    "select user_id from call_participants where call_id = $1 and user_id = $2",
-    [callId, userId],
-  );
-  if (!member) throw forbidden("You are not part of this call");
-  if (!call.room_name) throw badRequest("Call has no room");
-
-  const at = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
-    identity: userId,
-    name: displayName,
-    ttl: 60 * 60 * 2,
-  });
-  at.addGrant({
-    room: call.room_name,
-    roomJoin: true,
-    canPublish: true,
-    canSubscribe: true,
-    canPublishData: true,
-  });
-  const token = await at.toJwt();
-  return { token, url: config.livekit.url, roomName: call.room_name };
 }

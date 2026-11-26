@@ -108,12 +108,19 @@ data class Call(
 )
 
 @Serializable
+data class IceServerDto(
+    val urls: List<String> = emptyList(),
+    val username: String? = null,
+    val credential: String? = null,
+)
+
+@Serializable
 data class CallToken(
-    val token: String,
-    val url: String,
-    val roomName: String,
-    val iceServers: List<JsonElement> = emptyList(),
-    val provider: String = "livekit",
+    val token: String? = null,
+    val url: String? = null,
+    val roomName: String? = null,
+    val iceServers: List<IceServerDto> = emptyList(),
+    val provider: String = "sfu",
 )
 
 @Serializable

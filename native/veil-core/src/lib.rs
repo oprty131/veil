@@ -109,8 +109,9 @@ impl Core {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let core = Arc::clone(self);
         let flag = Arc::clone(&stop);
-        let task = self.runtime.as_ref().unwrap().spawn(async move { realtime::run(core, flag).await });
-        *self.realtime.lock().unwrap() = Some(RealtimeHandle { stop, task });
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let task = self.runtime.as_ref().unwrap().spawn(async move { realtime::run(core, flag, receiver).await });
+        *self.realtime.lock().unwrap() = Some(RealtimeHandle { stop, task, sender });
     }
 
     fn dispatch(self: &Arc<Self>, request: Request) -> impl std::future::Future<Output = Result<Value, CoreError>> + '_ {
@@ -298,6 +299,22 @@ impl Core {
                 "realtime.disconnect" => {
                     self.stop_realtime();
                     Ok(json!({ "ok": true }))
+                }
+                "realtime.send" => {
+                    #[derive(Deserialize)]
+                    struct Args { frame: Value }
+                    let args: Args = parse(args)?;
+                    if !args.frame.is_object() {
+                        return Err(CoreError::BadRequest("frame must be a JSON object".into()));
+                    }
+                    let sent = self
+                        .realtime
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .as_ref()
+                        .map(|handle| handle.send(args.frame.to_string()))
+                        .unwrap_or(false);
+                    Ok(json!({ "ok": sent }))
                 }
                 "app.ping" => Ok(json!({ "ok": true, "core": env!("CARGO_PKG_VERSION") })),
                 other => Err(CoreError::BadRequest(format!("Unknown command: {other}"))),

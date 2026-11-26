@@ -30,7 +30,7 @@ const conv = await createConversation(alice.user.id, {
 
 const lines = [
   "Hey! This is Veil.",
-  "Messages stream over WebSockets, calls go through LiveKit.",
+  "Messages stream over WebSockets, calls go through the Pion SFU.",
   "Old messages get archived to Telegram automatically.",
 ];
 for (const text of lines) {

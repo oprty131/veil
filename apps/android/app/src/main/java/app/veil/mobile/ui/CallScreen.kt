@@ -64,9 +64,9 @@ import app.veil.mobile.ui.theme.VeilMuted
 import app.veil.mobile.ui.theme.VeilPanel
 import app.veil.mobile.ui.theme.VeilText
 import app.veil.mobile.ui.theme.VeilViolet
-import io.livekit.android.renderer.TextureViewRenderer
-import io.livekit.android.room.Room
-import io.livekit.android.room.track.VideoTrack
+import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.SurfaceViewRenderer
+import livekit.org.webrtc.VideoTrack
 
 @Composable
 fun CallOverlay(model: AppModel) {
@@ -131,7 +131,7 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
                         "disconnected" -> "Call ended"
                         "failed" -> "Call could not connect"
                         "ending" -> "Ending…"
-                        "connected" -> if (call?.mode == "video") "Video call · LiveKit" else "Voice call · LiveKit"
+                        "connected" -> if (call?.mode == "video") "Video call · Veil" else "Voice call · Veil"
                         else -> "Secure call"
                     },
                     color = if (connected) VeilMint else VeilMuted,
@@ -165,7 +165,7 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             } else {
                 val first = tracks.first()
                 Box(Modifier.fillMaxSize()) {
-                    CallVideo(first.second, model.callRoom, revision, Modifier.fillMaxSize())
+                    CallVideo(first.second, model.callEglContext, revision, Modifier.fillMaxSize())
                     Box(
                         modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
                     ) {
@@ -184,7 +184,7 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
                             .clip(RoundedCornerShape(14.dp))
                             .background(VeilPanel),
                     ) {
-                        CallVideo(local, model.callRoom, revision, Modifier.fillMaxSize(), mirror = true)
+                        CallVideo(local, model.callEglContext, revision, Modifier.fillMaxSize(), mirror = true)
                     }
                 }
             }
@@ -235,23 +235,28 @@ private fun CallControl(icon: androidx.compose.ui.graphics.vector.ImageVector, l
 }
 
 @Composable
-fun CallVideo(track: VideoTrack?, room: Room?, revision: Int, modifier: Modifier = Modifier, mirror: Boolean = false) {
+fun CallVideo(track: VideoTrack?, eglContext: EglBase.Context?, revision: Int, modifier: Modifier = Modifier, mirror: Boolean = false) {
     val context = LocalContext.current
-    val renderer = remember { TextureViewRenderer(context).apply { setMirror(mirror) } }
-    var initialized by remember { mutableStateOf(false) }
-    AndroidView(
-        factory = { renderer },
-        modifier = modifier,
-        update = { view ->
-            if (!initialized && room != null) {
-                runCatching { room.initVideoRenderer(view) }
-                initialized = true
-            }
-        },
-    )
-    DisposableEffect(track, revision) {
-        if (track != null) runCatching { track.addRenderer(renderer) }
-        onDispose { if (track != null) runCatching { track.removeRenderer(renderer) } }
+    val renderer = remember(eglContext) {
+        if (eglContext == null) null else SurfaceViewRenderer(context).apply {
+            init(eglContext, null)
+            setMirror(mirror)
+            setEnableHardwareScaler(true)
+        }
+    }
+    if (renderer == null) {
+        Box(modifier.background(VeilPanel))
+        return
+    }
+    AndroidView(factory = { renderer }, modifier = modifier)
+    DisposableEffect(track, renderer, revision) {
+        if (track != null) runCatching { track.addSink(renderer) }
+        onDispose {
+            if (track != null) runCatching { track.removeSink(renderer) }
+        }
+    }
+    DisposableEffect(renderer) {
+        onDispose { runCatching { renderer.release() } }
     }
 }
 

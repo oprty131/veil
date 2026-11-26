@@ -131,6 +131,8 @@ before(async () => {
   const addr = srv.app.server.address() as AddressInfo;
   base = "http://127.0.0.1:" + addr.port;
 
+  // Tests use the fake Telegram sink and local spool, not live B2.
+  (config as any).b2 = { ...config.b2, keyId: "", applicationKey: "", bucket: "" };
   (config as any).telegram.botToken = "123456:TEST";
   (config as any).telegram.chatId = "-100123";
   (config as any).telegram.apiBase = fakeTelegram.url;
@@ -437,7 +439,7 @@ test("realtime: websocket delivery, typing, read, presence", async () => {
   aliceWs.close();
 });
 
-test("calls: start, accept, mesh signaling, end", async () => {
+test("calls: start, accept, SFU signaling, end", async () => {
   const alice = await api("/v1/auth/login", {
     body: { username: prefix + "_alice", password: "password-123", device: device("iPhone4") },
   });
@@ -448,14 +450,23 @@ test("calls: start, accept, mesh signaling, end", async () => {
 
   const call = await api("/v1/calls", { token: alice.accessToken, body: { conversationId: conv.id, mode: "video" } });
   assert.equal(call.status, "ringing");
-  assert.equal(call.provider, "mesh");
-  assert.equal(call.roomName, null);
+  assert.ok(["sfu", "mesh"].includes(call.provider));
+  if (call.provider === "sfu") assert.ok(call.roomName);
+  else assert.equal(call.roomName, null);
 
   const accepted = await api("/v1/calls/" + call.id + "/accept", { method: "POST", token: bob.accessToken });
   assert.equal(accepted.status, "active");
   assert.ok(accepted.startedAt);
 
   assert.equal(accepted.participants.length, 2);
+
+  if (call.provider === "sfu") {
+    const live = await api("/v1/calls/" + call.id + "/token", { method: "POST", token: bob.accessToken });
+    assert.equal(live.provider, "sfu");
+    assert.ok(live.url);
+    assert.ok(Array.isArray(live.iceServers) && live.iceServers.length > 0);
+  }
+
   const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
   assert.equal(ended.status, "ended");
 
@@ -466,7 +477,7 @@ test("calls: start, accept, mesh signaling, end", async () => {
     method: "POST",
     headers: { authorization: "Bearer " + alice.accessToken },
   });
-  assert.equal(token.status, 400, "LiveKit is not configured in tests");
+  assert.equal(token.status, 400, "the call has already ended");
 });
 
 test("archive: messages move to Telegram and hydrate transparently", async () => {

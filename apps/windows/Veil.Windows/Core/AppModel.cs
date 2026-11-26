@@ -32,6 +32,9 @@ public sealed class AppModel : ObservableObject, IDisposable
     private bool _hasMore;
     private string _typingText = "";
     private ArchiveStatus? _archive;
+    private CallDto? _activeCall;
+    private CallDto? _incomingCall;
+    private string _callStatus = "";
 
     public AppModel()
     {
@@ -48,6 +51,57 @@ public sealed class AppModel : ObservableObject, IDisposable
     public ObservableCollection<MessageView> Messages { get; } = new();
     public ObservableCollection<User> People { get; } = new();
     public ObservableCollection<SearchHit> SearchHits { get; } = new();
+
+    public event Action<CallSignalFrame>? CallSignalReceived;
+    public event Action<CallDto?>? ActiveCallChanged;
+
+    public CallDto? ActiveCall
+    {
+        get => _activeCall;
+        private set
+        {
+            if (Set(ref _activeCall, value))
+            {
+                OnPropertyChanged(nameof(HasActiveCall));
+                ActiveCallChanged?.Invoke(value);
+            }
+        }
+    }
+
+    public bool HasActiveCall => _activeCall is not null;
+
+    public CallDto? IncomingCall
+    {
+        get => _incomingCall;
+        private set
+        {
+            if (Set(ref _incomingCall, value))
+            {
+                OnPropertyChanged(nameof(HasIncomingCall));
+                OnPropertyChanged(nameof(IncomingCallTitle));
+            }
+        }
+    }
+
+    public bool HasIncomingCall => _incomingCall is not null;
+
+    public string IncomingCallTitle
+    {
+        get
+        {
+            var call = _incomingCall;
+            if (call is null) return "";
+            var conversation = Conversations.FirstOrDefault(item => item.Id == call.ConversationId);
+            var who = conversation?.Peer(Me)?.DisplayName ?? conversation?.DisplayTitle ?? "Someone";
+            return call.Mode == "video" ? $"{who} is video calling" : $"{who} is calling";
+        }
+    }
+
+    public string CallStatus
+    {
+        get => _callStatus;
+        private set => Set(ref _callStatus, value);
+    }
 
     public AppPhase Phase
     {
@@ -292,6 +346,76 @@ public sealed class AppModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CurrentUser));
         OnPropertyChanged(nameof(Me));
     }
+
+    public async Task<CallDto> StartCallAsync(string mode)
+    {
+        var conversation = SelectedConversation
+            ?? throw new InvalidOperationException("Pick a conversation first.");
+        var call = await Core.SendAsync<CallDto>("call.start", new
+        {
+            conversationId = conversation.Id,
+            mode,
+        });
+        if (call.Provider != "sfu")
+        {
+            try { await Core.SendAsync("call.end", new { id = call.Id }); } catch { /* best effort */ }
+            throw new InvalidOperationException("Calling is not configured on this server.");
+        }
+        IncomingCall = null;
+        ActiveCall = call;
+        CallStatus = "Ringing…";
+        return call;
+    }
+
+    public async Task<CallDto> AcceptCallAsync(string id)
+    {
+        var call = await Core.SendAsync<CallDto>("call.accept", new { id });
+        IncomingCall = null;
+        ActiveCall = call;
+        CallStatus = "Connecting…";
+        return call;
+    }
+
+    public async Task RejectCallAsync(string id)
+    {
+        await Core.SendAsync("call.reject", new { id });
+        if (IncomingCall?.Id == id) IncomingCall = null;
+    }
+
+    public async Task EndCallAsync(string id)
+    {
+        try { await Core.SendAsync("call.end", new { id }); }
+        finally
+        {
+            if (ActiveCall?.Id == id) ActiveCall = null;
+            if (IncomingCall?.Id == id) IncomingCall = null;
+            CallStatus = "";
+        }
+    }
+
+    public async Task LeaveCallAsync(string id)
+    {
+        try { await Core.SendAsync("call.leave", new { id }); }
+        catch { /* leaving locally still closes the media window */ }
+        if (ActiveCall?.Id == id) ActiveCall = null;
+        if (IncomingCall?.Id == id) IncomingCall = null;
+        CallStatus = "";
+    }
+
+    public Task<CallToken> CallTokenAsync(string id) =>
+        Core.SendAsync<CallToken>("call.token", new { id });
+
+    public Task SendCallSignalAsync(string callId, JsonElement data) =>
+        Core.SendAsync("realtime.send", new
+        {
+            frame = new
+            {
+                t = "call.signal",
+                callId,
+                to = "sfu",
+                data,
+            },
+        });
 
     public async Task SelectConversationAsync(Conversation conversation)
     {
@@ -703,6 +827,43 @@ public sealed class AppModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(CurrentUser));
                 OnPropertyChanged(nameof(Me));
                 break;
+            case "call.ring":
+                {
+                    var call = Deserialize<CallEventFrame>(envelope.Data)?.Call;
+                    if (call is null || call.InitiatorId == Me || call.Status != "ringing") return;
+                    IncomingCall = call;
+                    break;
+                }
+            case "call.state":
+                {
+                    var call = Deserialize<CallEventFrame>(envelope.Data)?.Call;
+                    if (call is null) return;
+                    if (call.Status is "active" or "ringing")
+                    {
+                        if (ActiveCall?.Id == call.Id) ActiveCall = call;
+                        if (IncomingCall?.Id == call.Id && call.Status == "active") IncomingCall = null;
+                    }
+                    else if (call.Status is "ended" or "declined" or "missed")
+                    {
+                        if (IncomingCall?.Id == call.Id) IncomingCall = null;
+                        if (ActiveCall?.Id == call.Id)
+                        {
+                            ActiveCall = null;
+                            CallStatus = call.Status == "ended" ? "Call ended" : "Call declined";
+                        }
+                    }
+                    break;
+                }
+            case "call.signal":
+                {
+                    var signal = Deserialize<CallSignalFrame>(envelope.Data);
+                    if (signal is null) return;
+                    if (ActiveCall?.Id == signal.CallId)
+                    {
+                        CallSignalReceived?.Invoke(signal);
+                    }
+                    break;
+                }
             case "realtime.connected":
                 RealtimeConnected = true;
                 await RefreshConversationsAsync();

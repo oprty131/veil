@@ -39,8 +39,9 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import io.livekit.android.room.Room
-import io.livekit.android.room.track.VideoTrack
+import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.PeerConnection
+import livekit.org.webrtc.VideoTrack
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -114,7 +115,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var callRevision by mutableStateOf(0)
         private set
-    val callRoom: Room? get() = callManager?.room
+    val callEglContext: EglBase.Context? get() = callManager?.eglContext
 
     val currentUser: User? get() = session?.user
     val me: String? get() = session?.user?.id
@@ -130,6 +131,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             callManager = CallManager(
                 application,
                 viewModelScope,
+                sendFrame = { frame ->
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching { requireCore().raw("realtime.send", mapOf("frame" to frame)) }
+                    }
+                },
                 onStatus = { status, message ->
                     if (activeCall != null) {
                         callStatus = status
@@ -155,6 +161,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private suspend inline fun <reified T> call(command: String, args: Map<String, Any?> = emptyMap()): T {
         return withContext(Dispatchers.IO) { requireCore().send<T>(command, args) }
+    }
+
+    private suspend fun iceServersFor(id: String): List<PeerConnection.IceServer> {
+        val token = call<CallToken>("call.token", mapOf("id" to id))
+        return token.iceServers.flatMap { server ->
+            server.urls.map { url -> PeerConnection.IceServer(url, server.username, server.credential) }
+        }
     }
 
     private suspend inline fun <reified T> callJson(command: String, args: JSONObject): T {
@@ -504,16 +517,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 )
                 activeCall = call
                 callRevision++
-                if (call.provider != "livekit") {
+                if (call.provider != "sfu") {
                     runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
-                    throw IllegalStateException("This server has no LiveKit media server configured, so native calls cannot connect.")
+                    throw IllegalStateException("This server has no media server configured, so native calls cannot connect.")
                 }
-                val token = call<CallToken>("call.token", mapOf("id" to call.id))
                 micEnabled = true
                 cameraEnabled = call.mode == "video"
                 screenSharing = false
                 callStatus = "connecting"
-                callManager?.connect(token.url, token.token, call.mode == "video")
+                val servers = iceServersFor(call.id)
+                callManager?.connect(call.id, call.mode == "video", servers)
             }.onFailure { failure ->
                 callError = messageOf(failure)
                 callStatus = "failed"
@@ -535,11 +548,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 incomingCall = null
                 activeCall = accepted
                 callRevision++
-                val token = call<CallToken>("call.token", mapOf("id" to accepted.id))
                 micEnabled = true
                 cameraEnabled = accepted.mode == "video"
                 screenSharing = false
-                callManager?.connect(token.url, token.token, accepted.mode == "video")
+                val servers = iceServersFor(accepted.id)
+                callManager?.connect(accepted.id, accepted.mode == "video", servers)
             }.onFailure { failure ->
                 callError = messageOf(failure)
                 callStatus = "failed"
@@ -602,23 +615,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun clearCallError() { callError = null }
 
     fun videoTracks(): List<Pair<String, VideoTrack>> {
-        val room = callManager?.room ?: return emptyList()
-        val result = mutableListOf<Pair<String, VideoTrack>>()
-        room.remoteParticipants.values.forEach { participant ->
-            participant.videoTrackPublications.forEach { (publication, track) ->
-                val video = track as? VideoTrack ?: return@forEach
-                val name = participant.name ?: participant.identity?.value ?: "Guest"
-                result += name to video
-            }
-        }
-        return result
+        return callManager?.remoteVideos?.map { it.name to it.track } ?: emptyList()
     }
 
-    fun localCameraTrack(): VideoTrack? {
-        val room = callManager?.room ?: return null
-        val publication = room.localParticipant.getTrackPublication(io.livekit.android.room.track.Track.Source.CAMERA)
-        return publication?.track as? VideoTrack
-    }
+    fun localCameraTrack(): VideoTrack? = callManager?.localVideo
 
     private fun clearCallState() {
         callManager?.disconnect()
@@ -704,6 +704,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     callRevision++
                 }
             }
+            "call.signal" -> callManager?.handleSignalFrame(data)
             "call.state" -> decode<CallFrame>(data)?.call?.let { call ->
                 if (activeCall?.id == call.id) {
                     activeCall = call

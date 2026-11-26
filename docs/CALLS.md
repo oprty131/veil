@@ -1,15 +1,51 @@
 # Calls
 
-> **Status:** the signaling API and token service are implemented and tested. Android, iOS, and macOS include native call buttons, incoming-call UI, LiveKit media stages, microphone/camera capture, and screen sharing (iOS needs a Broadcast Upload Extension). Windows still ships messaging only. Native clients require LiveKit; they intentionally reject the `mesh` provider.
+Veil calls use a small **Pion SFU** on Oracle for media. There is no LiveKit
+server, no LiveKit SDK, and no WebSocket listener on Oracle.
 
-Veil supports two call providers:
+The split is deliberate:
 
-| Provider | When | Group calls | Screen share |
-| --- | --- | --- | --- |
-| `livekit` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` set | yes | Android, macOS, iOS with extension |
-| `mesh` | LiveKit not configured | no (1:1) | no |
+- **Instabox** hosts the API, the only public WebSocket, PostgreSQL/Valkey
+  clients, and call lifecycle signaling.
+- **Oracle** hosts only the Pion SFU plus a TURN/TLS fallback. It never accepts
+  a public WebSocket.
+- **Backblaze B2** stores media. Postgres and Valkey remain third-party.
 
-The server chooses the provider when the call is created and exposes it in `CallDto.provider`. A native client should render a LiveKit or mesh stage based on that value.
+Because the Instabox sandbox proxies HTTP and WebSocket only, raw WebRTC media
+cannot terminate there. Oracle is the smallest possible media component, not a
+second application host.
+
+## Providers
+
+| Provider | When | Native clients |
+| --- | --- | --- |
+| `sfu` | `SFU_URL` configured | Android, iOS, macOS, Windows |
+| `mesh` | no SFU configured | browser/API fallback only |
+
+New calls choose `sfu` when the SFU is configured. Native clients require
+`provider == "sfu"` and show a clear error rather than pretending to connect.
+
+## Signaling path
+
+```text
+client A ──WebSocket──▶ Instabox API ──HTTPS POST /signal──▶ Pion SFU
+client B ◀─WebSocket─── Instabox API ◀─HTTPS /internal/sfu/event── Pion SFU
+```
+
+The SFU is request/response only. Instabox forwards each client signal with the
+shared SFU secret; the SFU posts SDP/ICE back to Instabox's internal callback
+route, which fans it out over the existing chat socket.
+
+The client sends:
+
+```json
+{ "t": "call.signal", "callId": "...", "to": "sfu", "data": { "type": "join" } }
+```
+
+Supported signal types are `join`, `leave`, `offer`, `answer`, and
+`candidate`. Offers are accepted only on the publisher connection; the SFU
+creates the subscriber offer. Candidate objects are queued until the remote
+description exists.
 
 ## REST lifecycle
 
@@ -20,67 +56,132 @@ POST   /v1/calls/:id/reject         callee declines
 POST   /v1/calls/:id/leave          participant leaves
 POST   /v1/calls/:id/end            initiator ends for everyone
 GET    /v1/calls/:id
-POST   /v1/calls/:id/token          LiveKit join token (provider=livekit)
-GET    /v1/calls/ice                ICE servers + livekit flag
+POST   /v1/calls/:id/token          SFU ICE servers for this participant
+GET    /v1/calls/ice                ICE servers + sfu flag
 ```
 
-Creating a call rings every other member over the WebSocket (`call.ring`). Status changes fan out as `call.state` with the full call object. Participants have `invited / joined / left / declined` states.
+`POST /v1/calls/:id/token` requires an active or ringing SFU call and returns:
 
-## LiveKit flow
-
-1. `POST /v1/calls` with LiveKit configured creates a room and returns provider `livekit`.
-2. The callee accepts; the caller receives `call.state` with status `active`.
-3. Both clients call `POST /v1/calls/:id/token`, which returns `{ token, url, roomName, iceServers, provider }`. Tokens are scoped to the call room and the authenticated user.
-4. The native app connects with the LiveKit Swift SDK on Apple or the LiveKit Android SDK on Android, publishes microphone (and camera for video), and renders subscribed video tracks in the native call stage.
-
-LiveKit handles SFU routing, group calls, reconnection and screen sharing. It needs UDP reachability; in production run it behind a public IP with `7880/tcp` (signaling) and `7881/tcp`, `7882/udp` (media).
-
-The Instabox sandbox only proxies HTTP/WebSocket traffic, so it cannot expose LiveKit media ports. A self-hosted LiveKit process inside Instabox will ring, but audio/video cannot connect. Use LiveKit Cloud or a host with a public IP (and TURN for restrictive networks) for working calls.
-
-### Local LiveKit for development
-
-```bash
-docker compose up -d livekit
+```json
+{
+  "provider": "sfu",
+  "url": "https://sfu.peeky.cc",
+  "iceServers": [
+    { "urls": ["stun:stun.l.google.com:19302"] },
+    {
+      "urls": ["turns:turn.peeky.cc:443?transport=tcp"],
+      "username": "veil",
+      "credential": "..."
+    }
+  ]
+}
 ```
 
-Then set:
+The token response intentionally has no LiveKit token, room name, or join
+secret. ICE credentials are scoped to the authenticated participant by the API
+but are static at the TURN server; rotate `TURN_CREDENTIAL` and the coturn
+config together.
+
+## Media and NAT
+
+The SFU advertises its Oracle public address and a UDP relay range. Ideal path:
 
 ```text
-LIVEKIT_URL=ws://localhost:7880
-LIVEKIT_API_KEY=devkey
-LIVEKIT_API_SECRET=secret
+client ──UDP 50000-60000──▶ Oracle SFU
 ```
 
-The compose file runs LiveKit in dev mode with those keys. From a physical device use your machine's LAN IP instead of localhost.
-
-## Mesh flow
-
-Mesh is a direct `RTCPeerConnection` between two clients, signaled through the chat WebSocket. The server never sees media. The native apps do not implement mesh; they require LiveKit so that every call has the same native stage, reconnection, and screen-share behavior.
-
-1. `POST /v1/calls` (provider `mesh`) rings the callee.
-2. Callee accepts; both mount `MeshStage`, which opens microphone/camera and creates a peer connection with the ICE servers from `GET /v1/calls/ice`.
-3. The caller sends `{ t: "call.signal", callId, to, data: { kind: "offer", sdp } }`; the callee answers with `answer` and both trickle `ice` candidates.
-4. Signals arriving before the stage mounts are buffered in the call store and replayed on handler registration.
-5. Hangup sends `{ kind: "bye" }` and stops local tracks.
-
-Mesh needs a TURN server in restrictive networks:
+The OCI security list in this deployment does **not** allow that UDP range and
+there are no OCI API credentials available to change it. The supported fallback
+is TURN over TLS on TCP 443:
 
 ```text
+client ──TLS 443──▶ HAProxy (SNI turn.*) ──▶ coturn ──UDP──▶ Oracle SFU
+```
+
+HAProxy routes by TLS SNI. `turn.peeky.cc` goes to coturn on
+`127.0.0.1:5349`; every other host goes to nginx on `127.0.0.1:4443`.
+Coturn relays from `61000-62000` and allows the SFU's private and public
+addresses as peers. It deliberately advertises the **private** relay address
+(`10.0.1.168`) in TURN allocations because the only peer that ever uses a relay
+candidate is the SFU on the same host. Advertising `79.76.99.240` makes the SFU
+send to Oracle's public IP, which the VCN does not hairpin back to the local
+relay socket. The TURN control connection still arrives on public TCP 443.
+
+If the OCI UDP ingress range is opened later, direct UDP becomes the preferred
+path automatically; TURN remains the fallback for restrictive networks.
+
+## Configuration
+
+API (`.env`):
+
+```text
+SFU_URL=https://sfu.peeky.cc/signal
+SFU_SHARED_SECRET=...
+SFU_CALLBACK_SECRET=...
+SFU_PUBLIC_URL=https://sfu.peeky.cc
+
 STUN_URLS=stun:stun.l.google.com:19302
-TURN_URL=turn:turn.example.com:3478
-TURN_USERNAME=...
+TURN_URL=turns:turn.peeky.cc:443?transport=tcp
+TURN_USERNAME=veil
 TURN_CREDENTIAL=...
 ```
 
-Without TURN, calls fail on symmetric NATs and some mobile networks.
+Oracle `/etc/veil-sfu.env`:
 
-## Native client requirements
+```text
+SFU_LISTEN=127.0.0.1:7880
+SFU_PUBLIC_IP=79.76.99.240
+SFU_API_CALLBACK_URL=https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech/internal/sfu/event
+SFU_API_SECRET=<same as SFU_CALLBACK_SECRET>
+SFU_SHARED_SECRET=<same as SFU_SHARED_SECRET>
+SFU_UDP_PORT_MIN=50000
+SFU_UDP_PORT_MAX=60000
+```
 
-- **Apple**: uses the LiveKit Swift SDK pinned to `2.10.0`. The app requests microphone/camera authorization before joining and declares the audio-input/camera entitlements. macOS screen sharing uses the system screen-recording permission. iOS screen sharing needs a Broadcast Upload Extension and an app group, which are not included.
-- **Android**: uses `io.livekit:livekit-android:2.29.2`, declares `RECORD_AUDIO`, `CAMERA`, and `FOREGROUND_SERVICE_MEDIA_PROJECTION`, and requests runtime microphone/camera permissions before joining. Screen sharing uses the system MediaProjection consent dialog.
-- **Windows**: the WPF app has no media stack yet; a Windows-capable LiveKit client is still to be chosen.
-- Native calls require the server to report `provider == "livekit"`; the `mesh` provider remains available to browser clients and API tests.
+The SFU listens on loopback only. Nginx exposes it at
+`https://sfu.peeky.cc/signal` with TLS; HAProxy sends that SNI to
+nginx. Never expose `7880` publicly.
+
+The combined call certificate lives under
+`/etc/letsencrypt/live/veil-calls/` and covers `sfu.peeky.cc`, `turn.peeky.cc`,
+and the old `sslip.io` names. It is copied to
+`/etc/coturn/{fullchain,privkey}.pem`. The certbot deploy hook at
+`/etc/letsencrypt/renewal-hooks/deploy/veil-turn.sh` refreshes them and
+restarts coturn.
+
+## Native stacks
+
+- **Android**: raw Google WebRTC via `io.github.webrtc-sdk:android-prefixed`.
+  The Java package is `livekit.org.webrtc.*` because that is how the binary
+  artifact is namespaced; it is not the LiveKit SDK or service.
+- **Apple**: raw Google WebRTC via the `LiveKitWebRTC` XCFramework. The
+  framework binary is a WebRTC build, not a LiveKit server/SDK integration.
+- **Windows**: WebView2/Chromium WebRTC, bridged to the native Rust realtime
+  socket. No browser WebSocket to Oracle.
+- **Rust core**: owns the Instabox WebSocket and emits/consumes `call.signal`
+  frames.
+
+All native clients build ICE configuration from
+`POST /v1/calls/:id/token`, not a hardcoded STUN server. The publisher and
+subscriber peer connections both receive the TURN credentials.
 
 ## Tests
 
-The integration suite exercises the mesh path end to end: call creation, ring frame, accept, `call.signal` forwarding in both directions, leave, and provider/room assertions. LiveKit joins are not part of the suite because they require an SFU. The token service checks that the call exists, that the caller is a participant, and that the call has a room before signing a token.
+```bash
+npm test                       # API lifecycle/signaling; no real media
+npm run typecheck
+```
+
+TURN allocation was verified from outside Oracle over
+`turns:turn.peeky.cc:443?transport=tcp`; bidirectional relay was verified on
+this TURN path before the hostname switch. A real device call still needs to be
+run against the deployed apps; there is no Android emulator or Apple host in
+this build environment.
+
+## Known limitations
+
+- Screen sharing is not finished on Android, iOS, macOS, or Windows.
+- iOS screen sharing additionally requires a Broadcast Upload Extension and app
+  group, which are not included.
+- OCI UDP ingress remains closed; TURN/TLS is the working fallback. Opening UDP
+  is an infrastructure change outside this repository.

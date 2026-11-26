@@ -3,12 +3,14 @@ import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
 import { createCache, type Cache } from "./cache.js";
-import { config, livekitEnabled, telegramEnabled } from "./config.js";
+import { config, sfuEnabled, telegramEnabled } from "./config.js";
 import { errorHandler } from "./errors.js";
 import { Hub } from "./realtime/hub.js";
 import { registerWebsocket } from "./realtime/ws.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCallRoutes } from "./routes/calls.js";
+import { registerDownloadRoutes } from "./routes/downloads.js";
+import { registerInternalRoutes } from "./routes/internal.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerMediaRoutes } from "./routes/media.js";
 import { registerMessageRoutes } from "./routes/messages.js";
@@ -53,6 +55,7 @@ export async function buildServer(): Promise<Server> {
   });
 
   registerMiscRoutes(app, { cache });
+  registerDownloadRoutes(app);
   registerWebRoutes(app);
   registerAuthRoutes(app, { cache });
   registerConversationRoutes(app, { cache, hub });
@@ -60,6 +63,7 @@ export async function buildServer(): Promise<Server> {
   registerMessageRoutes(app, { cache, hub });
   registerMediaRoutes(app, { cache });
   registerCallRoutes(app, { cache, hub });
+  registerInternalRoutes(app, { hub });
   registerWebsocket(app, { cache, hub });
 
   app.addHook("onClose", async () => {
@@ -68,7 +72,7 @@ export async function buildServer(): Promise<Server> {
   });
 
   console.log(
-    "[api] livekit=" + (livekitEnabled() ? "on" : "off") + " telegram=" + (telegramEnabled() ? "on" : "off"),
+    "[api] sfu=" + (sfuEnabled() ? "on" : "off") + " telegram=" + (telegramEnabled() ? "on" : "off"),
   );
 
   return { app, cache, hub };

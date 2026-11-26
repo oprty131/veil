@@ -114,9 +114,12 @@ pub struct Call {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallToken {
-    pub token: String,
-    pub url: String,
-    pub room_name: String,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub room_name: Option<String>,
     #[serde(default)]
     pub ice_servers: Vec<serde_json::Value>,
     pub provider: String,
@@ -126,7 +129,8 @@ pub struct CallToken {
 #[serde(rename_all = "camelCase")]
 pub struct IceConfig {
     pub ice_servers: Vec<serde_json::Value>,
-    pub livekit: bool,
+    #[serde(default)]
+    pub sfu: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

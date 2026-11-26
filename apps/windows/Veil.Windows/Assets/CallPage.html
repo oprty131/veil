@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Veil call</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #05050a; font-family: "Segoe UI", system-ui, sans-serif; }
+  #stage { position: relative; width: 100%; height: 100%; background: radial-gradient(circle at 50% 20%, #141021 0%, #05050a 62%); }
+  #remote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05050a; display: none; }
+  #remote.on { display: block; }
+  #local { position: absolute; right: 18px; bottom: 18px; width: 27%; max-width: 240px; min-width: 120px; aspect-ratio: 4 / 3;
+           object-fit: cover; border-radius: 14px; border: 1px solid #34304a; background: #11101a; display: none;
+           box-shadow: 0 12px 34px rgba(0,0,0,.45); }
+  #local.on { display: block; }
+  #center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; text-align: center; padding: 30px; }
+  #center.hidden { display: none; }
+  #avatar { width: 86px; height: 86px; border-radius: 28px; background: #241b3c; border: 1px solid #3b2d5c;
+            display: flex; align-items: center; justify-content: center; color: #c5b6ff; font-size: 30px; font-weight: 600; letter-spacing: 1px; }
+  #headline { color: #f2effa; font-size: 18px; font-weight: 600; margin-top: 11px; }
+  #detail { color: #8b87a0; font-size: 12px; max-width: 360px; line-height: 1.5; }
+  #badge { position: absolute; left: 18px; top: 16px; color: #8b87a0; font-size: 10px; letter-spacing: .12em;
+           text-transform: uppercase; background: rgba(10,10,18,.68); border: 1px solid #242333; border-radius: 999px; padding: 6px 10px; }
+  #remoteAudio { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="remote" autoplay playsinline></video>
+  <video id="local" autoplay playsinline muted></video>
+  <audio id="remoteAudio" autoplay></audio>
+  <div id="badge">VEIL · PRIVATE MEDIA</div>
+  <div id="center">
+    <div id="avatar">V</div>
+    <div id="headline">Starting private media…</div>
+    <div id="detail">Camera and microphone stay inside this call.</div>
+  </div>
+</div>
+<script>
+(() => {
+  "use strict";
+  const bridge = window.chrome && window.chrome.webview;
+  const remote = document.getElementById("remote");
+  const local = document.getElementById("local");
+  const remoteAudio = document.getElementById("remoteAudio");
+  const center = document.getElementById("center");
+  const headline = document.getElementById("headline");
+  const detail = document.getElementById("detail");
+  const avatar = document.getElementById("avatar");
+
+  let config = null;
+  let pub = null;
+  let sub = null;
+  let localStream = null;
+  let started = false;
+  let joined = false;
+  let joinTimer = null;
+  let remoteVideoSeen = false;
+  const pending = { pub: [], sub: [] };
+
+  const post = (message) => {
+    try { if (bridge) bridge.postMessage(message); } catch (_) {}
+  };
+  const status = (text) => post({ kind: "status", text });
+  const fail = (text) => {
+    headline.textContent = "Media unavailable";
+    detail.textContent = text;
+    center.classList.remove("hidden");
+    post({ kind: "error", text });
+  };
+  const initials = (text) => {
+    const words = String(text || "V").trim().split(/[\s_-]+/).filter(Boolean).slice(0, 2);
+    return words.map((word) => word[0].toUpperCase()).join("") || "V";
+  };
+
+  function sendSignal(data) {
+    post({ kind: "signal", data });
+  }
+
+  function candidateJson(candidate) {
+    return {
+      candidate: candidate.candidate,
+      sdpMid: candidate.sdpMid,
+      sdpMLineIndex: candidate.sdpMLineIndex,
+    };
+  }
+
+  function attachPeer(pc, kind) {
+    pc.onicecandidate = (event) => {
+      if (!event.candidate || !event.candidate.candidate) return;
+      sendSignal({ type: "candidate", pc: kind, candidate: candidateJson(event.candidate) });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") fail("The media connection could not be established. Check that the call server can reach this device.");
+      if (pc.connectionState === "connected" && kind === "sub") showStage();
+    };
+  }
+
+  function showStage() {
+    if (remoteVideoSeen) {
+      remote.classList.add("on");
+      center.classList.add("hidden");
+      status("Connected");
+    } else {
+      headline.textContent = "Connected";
+      detail.textContent = "The other person is on the call.";
+      status("Connected");
+    }
+  }
+
+  async function addRemoteCandidate(kind, candidate) {
+    const pc = kind === "sub" ? sub : pub;
+    if (!pc) return;
+    const init = { candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex };
+    if (!pc.remoteDescription) {
+      pending[kind].push(init);
+      return;
+    }
+    try { await pc.addIceCandidate(init); } catch (_) {}
+  }
+
+  async function flushCandidates(kind) {
+    const pc = kind === "sub" ? sub : pub;
+    const list = pending[kind].splice(0);
+    for (const candidate of list) {
+      try { await pc.addIceCandidate(candidate); } catch (_) {}
+    }
+  }
+
+  async function publish() {
+    if (!pub || !sub || !joined) return;
+    try {
+      const offer = await pub.createOffer();
+      await pub.setLocalDescription(offer);
+      sendSignal({ type: "offer", pc: "pub", sdp: offer.sdp });
+      status("Waiting for the other person…");
+    } catch (error) {
+      fail(error && error.message ? error.message : "Could not start publishing media.");
+    }
+  }
+
+  async function answerSubscriber(data) {
+    if (!sub) return;
+    try {
+      await sub.setRemoteDescription({ type: "offer", sdp: data.sdp });
+      await flushCandidates("sub");
+      const answer = await sub.createAnswer();
+      await sub.setLocalDescription(answer);
+      sendSignal({ type: "answer", pc: "sub", sdp: answer.sdp });
+    } catch (error) {
+      fail(error && error.message ? error.message : "Could not answer the media stream.");
+    }
+  }
+
+  window.veilStart = async (incoming) => {
+    if (started) return;
+    started = true;
+    config = incoming || {};
+    avatar.textContent = initials(config.title || "V");
+    try {
+      const wantsVideo = config.mode === "video";
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: wantsVideo ? {
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30, max: 30 },
+          facingMode: "user",
+        } : false,
+      });
+    } catch (error) {
+      fail("Camera or microphone permission was denied. Allow access and reopen the call.");
+      return;
+    }
+
+    const iceServers = Array.isArray(config.iceServers) ? config.iceServers : [];
+    pub = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" });
+    sub = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" });
+    attachPeer(pub, "pub");
+    attachPeer(sub, "sub");
+
+    for (const track of localStream.getTracks()) pub.addTrack(track, localStream);
+    const videoTrack = localStream.getVideoTracks()[0];
+    if (videoTrack) {
+      local.srcObject = new MediaStream([videoTrack]);
+      local.classList.add("on");
+      local.play().catch(() => {});
+    }
+
+    sub.ontrack = (event) => {
+      const track = event.track;
+      const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([track]);
+      if (track.kind === "video") {
+        remoteVideoSeen = true;
+        remote.srcObject = stream;
+        remote.classList.add("on");
+        center.classList.add("hidden");
+        remote.play().catch(() => {});
+      } else if (track.kind === "audio") {
+        remoteAudio.srcObject = stream;
+        remoteAudio.play().catch(() => {});
+      }
+      status("Connected");
+    };
+
+    sendSignal({ type: "join" });
+    headline.textContent = "Joining securely…";
+    detail.textContent = "Waiting for the call media server.";
+    status("Joining…");
+    joinTimer = setTimeout(() => {
+      if (!joined) fail("The call media server did not answer. Check your connection and try again.");
+    }, 12000);
+  };
+
+  window.veilSignal = async (data) => {
+    if (!data || !data.type) return;
+    switch (data.type) {
+      case "joined": {
+        joined = true;
+        if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
+        await publish();
+        break;
+      }
+      case "offer": {
+        if (data.pc === "sub") await answerSubscriber(data);
+        break;
+      }
+      case "answer": {
+        if (data.pc === "pub" && pub) {
+          try {
+            await pub.setRemoteDescription({ type: "answer", sdp: data.sdp });
+            await flushCandidates("pub");
+          } catch (error) {
+            fail(error && error.message ? error.message : "Could not complete the media handshake.");
+          }
+        }
+        break;
+      }
+      case "candidate": {
+        if (data.pc === "sub" || data.pc === "pub") await addRemoteCandidate(data.pc, data.candidate || {});
+        break;
+      }
+      case "error": {
+        fail(data.message || "The media server rejected the call.");
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  window.veilMute = () => {
+    if (!localStream) return false;
+    const tracks = localStream.getAudioTracks();
+    const enabled = tracks.length > 0 && !tracks[0].enabled;
+    for (const track of tracks) track.enabled = enabled;
+    status(enabled ? "Microphone on" : "Muted");
+    return enabled;
+  };
+
+  window.veilCamera = () => {
+    if (!localStream) return false;
+    const tracks = localStream.getVideoTracks();
+    const enabled = tracks.length > 0 && !tracks[0].enabled;
+    for (const track of tracks) track.enabled = enabled;
+    local.classList.toggle("on", enabled && !!tracks.length);
+    return enabled;
+  };
+
+  post({ kind: "ready" });
+})();
+</script>
+</body>
+</html>

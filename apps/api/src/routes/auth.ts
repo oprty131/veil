@@ -133,11 +133,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache })
   });
 
   app.get("/v1/config", async () => ({
-    livekit: Boolean(config.livekit.url),
-    livekitUrl: config.livekit.url || null,
+    sfu: Boolean(config.sfu.url),
     archiveAfterDays: config.archive.afterDays,
     telegramArchive: Boolean(config.telegram.botToken && config.telegram.chatId),
     maxUploadBytes: config.maxUploadBytes,
-    ice: config.ice,
+    ice: { stunUrls: config.ice.stunUrls },
   }));
 }

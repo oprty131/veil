@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { PushTokenInput } from "@veil/protocol";
-import { b2Enabled, config, livekitEnabled, telegramEnabled } from "../config.js";
+import { b2Enabled, config, sfuEnabled, telegramEnabled } from "../config.js";
 import type { Cache } from "../cache.js";
 import { one, q } from "../db/index.js";
 import { parse } from "../errors.js";
@@ -25,7 +25,7 @@ export function registerMiscRoutes(app: FastifyInstance, deps: { cache: Cache })
     }
     checks.valkey = deps.cache.distributed ? "ok" : "memory";
     checks.telegram = telegramEnabled() ? "configured" : "disabled";
-    checks.livekit = livekitEnabled() ? "configured" : "disabled";
+    checks.sfu = sfuEnabled() ? "configured" : "disabled";
     checks.b2 = b2Enabled() ? "configured" : "disabled";
     checks.memoryMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
     await reply.status(ok ? 200 : 503).send({ ok, checks, version: "0.1.0" });

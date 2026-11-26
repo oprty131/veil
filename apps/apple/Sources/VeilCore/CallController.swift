@@ -1,144 +1,385 @@
+import AVFoundation
+import CoreMedia
 import Foundation
-import LiveKit
+import LiveKitWebRTC
 
-/// Owns the LiveKit room for one native call. All state changes are funneled
-/// through the AppModel so SwiftUI has a single source of truth.
+/// A small Pion-compatible WebRTC client.
+///
+/// Signaling uses the chat WebSocket via the Rust core. Media goes directly to
+/// the Oracle SFU. Each participant has a publisher connection (client offer)
+/// and a subscriber connection (server offer).
 @MainActor
 public final class CallController {
-    public private(set) var room: Room?
-    private var proxy: RoomDelegateProxy?
+    public private(set) var remoteVideoTracks: [(String, LKRTCVideoTrack)] = []
+    public private(set) var localCameraTrack: LKRTCVideoTrack?
+
     private weak var model: AppModel?
-    private var ending = false
+    private var factory: LKRTCPeerConnectionFactory?
+    private var pub: LKRTCPeerConnection?
+    private var sub: LKRTCPeerConnection?
+    private var pubDelegate: PeerDelegate?
+    private var subDelegate: PeerDelegate?
+    private var audioTrack: LKRTCAudioTrack?
+    private var videoSource: LKRTCVideoSource?
+    private var videoTrack: LKRTCVideoTrack?
+    private var capturer: LKRTCCameraVideoCapturer?
+    private var callId: String?
+    private var joined = false
+    private var videoMode = false
+    private var joinTimeout: Task<Void, Never>?
+    private var cameraPosition: AVCaptureDevice.Position = .front
+    private var iceServers: [IceServer] = []
 
     public init() {}
 
-    public func connect(model: AppModel, url: String, token: String, mode: String) async {
+    public func connect(model: AppModel, callId: String, mode: String, iceServers: [IceServer] = []) async {
         await disconnect()
         self.model = model
-        ending = false
-        let proxy = RoomDelegateProxy(model: model)
-        self.proxy = proxy
-        let room = Room(delegate: proxy)
-        self.room = room
+        self.callId = callId
+        videoMode = mode == "video"
+        self.iceServers = iceServers
+        joined = false
+        remoteVideoTracks = []
+        localCameraTrack = nil
         model.updateCallStatus("connecting")
         do {
-            try await room.connect(url: url, token: token)
-            try await room.localParticipant.setMicrophone(enabled: true)
-            if mode == "video" {
-                try await room.localParticipant.setCamera(enabled: true)
-                model.cameraEnabled = true
+            try configureAudioSession()
+            LKRTCInitializeSSL()
+            let factory = LKRTCPeerConnectionFactory()
+            self.factory = factory
+            let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+            let audioSource = factory.audioSource(with: constraints)
+            let audio = factory.audioTrack(with: audioSource, trackId: "veil-audio")
+            audioTrack = audio
+
+            let pub = try makePeer(factory, kind: "pub")
+            let sub = try makePeer(factory, kind: "sub")
+            self.pub = pub
+            self.sub = sub
+            pub.add(audio, streamIds: ["veil"])
+            if videoMode {
+                startCamera(factory: factory, pub: pub)
             }
-            model.micEnabled = true
-            model.updateCallStatus("connected")
+            send(["type": "join"])
+            joinTimeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                guard let self, !self.joined, self.callId == callId else { return }
+                self.model?.failCall("The media server did not answer.")
+                await self.disconnect()
+            }
         } catch {
             model.failCall(error.localizedDescription)
             await disconnect()
         }
     }
 
-    public func setMicrophone(_ enabled: Bool) async throws {
-        guard let room else { return }
-        try await room.localParticipant.setMicrophone(enabled: enabled)
+    public func handle(signal: [String: Any], callId: String) {
+        guard self.callId == callId else { return }
+        switch signal["type"] as? String {
+        case "joined":
+            joined = true
+            joinTimeout?.cancel()
+            joinTimeout = nil
+            publishOffer()
+        case "offer":
+            guard signal["pc"] as? String == "sub", let sdp = signal["sdp"] as? String else { return }
+            answerSubscriber(sdp)
+        case "answer":
+            guard signal["pc"] as? String == "pub", let sdp = signal["sdp"] as? String else { return }
+            setRemote(pub, type: .answer, sdp: sdp)
+        case "candidate":
+            guard let data = signal["candidate"] as? [String: Any] else { return }
+            let pc = signal["pc"] as? String == "sub" ? sub : pub
+            addCandidate(pc, data)
+        default:
+            break
+        }
     }
 
-    public func setCamera(_ enabled: Bool) async throws {
-        guard let room else { return }
-        try await room.localParticipant.setCamera(enabled: enabled)
+    public func setMicrophone(_ enabled: Bool) throws {
+        guard let audioTrack else { throw CallError.notConnected }
+        audioTrack.isEnabled = enabled
     }
 
-    public func setScreenShare(_ enabled: Bool) async throws {
-        guard let room else { return }
-        try await room.localParticipant.setScreenShare(enabled: enabled)
+    public func setCamera(_ enabled: Bool) throws {
+        guard let videoTrack else { throw CallError.noCamera }
+        videoTrack.isEnabled = enabled
+    }
+
+    public func setScreenShare(_ enabled: Bool) throws {
+        if enabled { throw CallError.screenShareUnavailable }
     }
 
     public func switchCamera() async {
-        guard let room,
-              let track = room.localParticipant.videoTracks.first(where: { $0.source == .camera })?.track as? LocalVideoTrack,
-              let capturer = track.capturer as? CameraCapturer else { return }
-        _ = try? await capturer.switchCameraPosition()
+        guard capturer != nil else { return }
+        cameraPosition = cameraPosition == .front ? .back : .front
+        startCapture()
     }
 
     public func disconnect() async {
-        guard !ending else { return }
-        ending = true
-        let current = room
-        room = nil
-        proxy = nil
-        await current?.disconnect()
+        joinTimeout?.cancel()
+        joinTimeout = nil
+        if let id = callId {
+            send(["type": "leave"], callId: id)
+        }
+        callId = nil
+        joined = false
+        capturer?.stopCapture()
+        capturer = nil
+        pub?.close()
+        sub?.close()
+        pub = nil
+        sub = nil
+        pubDelegate = nil
+        subDelegate = nil
+        audioTrack = nil
+        videoTrack = nil
+        videoSource = nil
+        localCameraTrack = nil
+        factory = nil
+        remoteVideoTracks = []
+        model?.bumpCallRevision()
     }
 
-    public var remoteVideoTracks: [(String, VideoTrack)] {
-        guard let room else { return [] }
-        var result: [(String, VideoTrack)] = []
-        for participant in room.remoteParticipants.values {
-            for publication in participant.videoTracks {
-                guard let track = publication.track as? VideoTrack else { continue }
-                result.append((participant.name ?? participant.identity?.stringValue ?? "Guest", track))
+    private func makePeer(_ factory: LKRTCPeerConnectionFactory, kind: String) throws -> LKRTCPeerConnection {
+        let config = LKRTCConfiguration()
+        if iceServers.isEmpty {
+            config.iceServers = [LKRTCIceServer(urlStrings: ["stun:stun.l.google.com:19302"])]
+        } else {
+            config.iceServers = iceServers.map { server in
+                LKRTCIceServer(urlStrings: server.urls, username: server.username, credential: server.credential)
             }
         }
-        return result
+        config.sdpSemantics = .unifiedPlan
+        config.bundlePolicy = .maxBundle
+        let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        let delegate = PeerDelegate(controller: self, kind: kind)
+        guard let pc = factory.peerConnection(with: config, constraints: constraints, delegate: delegate) else {
+            throw CallError.notConnected
+        }
+        if kind == "pub" { pubDelegate = delegate } else { subDelegate = delegate }
+        return pc
     }
 
-    public var localCameraTrack: VideoTrack? {
-        room?.localParticipant.videoTracks.first(where: { $0.source == .camera })?.track as? VideoTrack
+    private func publishOffer() {
+        guard let pub, let model else { return }
+        let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        pub.offer(for: constraints) { [weak self] sdp, error in
+            Task { @MainActor in
+                guard let self, let sdp else {
+                    model.failCall(error?.localizedDescription ?? "Could not create the call offer.")
+                    return
+                }
+                pub.setLocalDescription(sdp) { [weak self] error in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if let error {
+                            model.failCall(error.localizedDescription)
+                            return
+                        }
+                        self.send(["type": "offer", "pc": "pub", "sdp": sdp.sdp])
+                    }
+                }
+            }
+        }
     }
 
-    public var localScreenTrack: VideoTrack? {
-        room?.localParticipant.videoTracks.first(where: { $0.source == .screenShareVideo })?.track as? VideoTrack
+    private func answerSubscriber(_ sdp: String) {
+        guard let sub, let model else { return }
+        let description = LKRTCSessionDescription(type: .offer, sdp: sdp)
+        sub.setRemoteDescription(description) { [weak self] error in
+            Task { @MainActor in
+                guard let self else { return }
+                if let error {
+                    model.failCall(error.localizedDescription)
+                    return
+                }
+                let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+                sub.answer(for: constraints) { [weak self] answer, error in
+                    Task { @MainActor in
+                        guard let self, let answer else {
+                            model.failCall(error?.localizedDescription ?? "Could not create the call answer.")
+                            return
+                        }
+                        sub.setLocalDescription(answer) { [weak self] error in
+                            Task { @MainActor in
+                                guard let self else { return }
+                                if let error {
+                                    model.failCall(error.localizedDescription)
+                                } else {
+                                    self.send(["type": "answer", "pc": "sub", "sdp": answer.sdp])
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func setRemote(_ pc: LKRTCPeerConnection?, type: LKRTCSdpType, sdp: String) {
+        guard let pc else { return }
+        pc.setRemoteDescription(LKRTCSessionDescription(type: type, sdp: sdp)) { [weak self] error in
+            Task { @MainActor in
+                if let error { self?.model?.failCall(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func addCandidate(_ pc: LKRTCPeerConnection?, _ data: [String: Any]) {
+        guard let pc,
+              let sdp = data["candidate"] as? String,
+              !sdp.isEmpty else { return }
+        let mid = data["sdpMid"] as? String
+        let index = Int32(data["sdpMLineIndex"] as? Int ?? 0)
+        pc.add(LKRTCIceCandidate(sdp: sdp, sdpMLineIndex: index, sdpMid: mid)) { _ in }
+    }
+
+    fileprivate func sendCandidate(kind: String, _ candidate: LKRTCIceCandidate) {
+        send([
+            "type": "candidate",
+            "pc": kind,
+            "candidate": [
+                "candidate": candidate.sdp,
+                "sdpMid": candidate.sdpMid ?? "",
+                "sdpMLineIndex": Int(candidate.sdpMLineIndex),
+            ],
+        ])
+    }
+
+    private func send(_ data: [String: Any], callId: String? = nil) {
+        guard let id = callId ?? self.callId else { return }
+        model?.sendCallSignal(data, callId: id)
+    }
+
+    fileprivate func addRemote(_ track: LKRTCVideoTrack) {
+        if remoteVideoTracks.contains(where: { $0.1.trackId == track.trackId }) { return }
+        remoteVideoTracks.append(("Guest", track))
+        model?.bumpCallRevision()
+    }
+
+    fileprivate func removeRemote(_ track: LKRTCVideoTrack) {
+        remoteVideoTracks.removeAll { $0.1.trackId == track.trackId }
+        model?.bumpCallRevision()
+    }
+
+    private func startCamera(factory: LKRTCPeerConnectionFactory, pub: LKRTCPeerConnection) {
+        let source = factory.videoSource()
+        let track = factory.videoTrack(with: source, trackId: "veil-video")
+        videoSource = source
+        videoTrack = track
+        localCameraTrack = track
+        pub.add(track, streamIds: ["veil"])
+        capturer = LKRTCCameraVideoCapturer(delegate: source)
+        startCapture()
+        model?.bumpCallRevision()
+    }
+
+    private func startCapture() {
+        guard let capturer else { return }
+        let devices = LKRTCCameraVideoCapturer.captureDevices()
+        guard !devices.isEmpty else { return }
+        let device = devices.first(where: { $0.position == cameraPosition }) ?? devices[0]
+        let formats = LKRTCCameraVideoCapturer.supportedFormats(for: device)
+        let format = formats
+            .filter {
+                let size = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
+                return size.width <= 1280 && size.height <= 720
+            }
+            .max { lhs, rhs in
+                let a = CMVideoFormatDescriptionGetDimensions(lhs.formatDescription)
+                let b = CMVideoFormatDescriptionGetDimensions(rhs.formatDescription)
+                return a.width * a.height < b.width * b.height
+            } ?? formats.first
+        guard let format else { return }
+        let fps = min(30, Int(format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30))
+        capturer.stopCapture()
+        capturer.startCapture(with: device, format: format, fps: fps) { [weak self] error in
+            if let error {
+                Task { @MainActor in self?.model?.failCall(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func configureAudioSession() throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+        try session.setActive(true)
+        #endif
+    }
+
+    fileprivate func iceStateChanged(_ kind: String, _ state: LKRTCIceConnectionState) {
+        guard kind == "pub" else { return }
+        switch state {
+        case .connected, .completed:
+            model?.updateCallStatus("connected")
+        case .disconnected:
+            model?.updateCallStatus("reconnecting")
+        case .failed:
+            model?.failCall("The media connection failed.")
+        default:
+            break
+        }
     }
 }
 
-private final class RoomDelegateProxy: NSObject, RoomDelegate, @unchecked Sendable {
-    private weak var model: AppModel?
+private enum CallError: LocalizedError {
+    case notConnected
+    case noCamera
+    case screenShareUnavailable
 
-    init(model: AppModel) { self.model = model }
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: return "The call is not connected."
+        case .noCamera: return "This call has no camera track."
+        case .screenShareUnavailable: return "Screen sharing is not available on this build yet."
+        }
+    }
+}
 
-    private func publish(_ block: @escaping @MainActor (AppModel) -> Void) {
-        Task { @MainActor [weak model] in
-            guard let model else { return }
-            block(model)
+private final class PeerDelegate: NSObject, LKRTCPeerConnectionDelegate, @unchecked Sendable {
+    private weak var controller: CallController?
+    private let kind: String
+
+    init(controller: CallController, kind: String) {
+        self.controller = controller
+        self.kind = kind
+    }
+
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange stateChanged: LKRTCSignalingState) {}
+
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd stream: LKRTCMediaStream) {
+        for track in stream.videoTracks {
+            Task { @MainActor [weak controller] in controller?.addRemote(track) }
         }
     }
 
-    func room(_ room: Room, didUpdateConnectionState connectionState: ConnectionState, from oldConnectionState: ConnectionState) {
-        let text: String
-        switch connectionState {
-        case .connected: text = "connected"
-        case .connecting: text = "connecting"
-        case .reconnecting: text = "reconnecting"
-        case .disconnecting: text = "ending"
-        case .disconnected: text = "disconnected"
-        default: text = "connecting"
-        }
-        publish { $0.updateCallStatus(text) }
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove stream: LKRTCMediaStream) {}
+
+    func peerConnectionShouldNegotiate(_ peerConnection: LKRTCPeerConnection) {}
+
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceConnectionState) {
+        Task { @MainActor [weak controller] in controller?.iceStateChanged(kind, newState) }
     }
 
-    func room(_ room: Room, didFailToConnectWithError error: LiveKitError?) {
-        publish { $0.failCall(error?.localizedDescription ?? "The call could not connect.") }
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceGatheringState) {}
+
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didGenerate candidate: LKRTCIceCandidate) {
+        Task { @MainActor [weak controller] in controller?.sendCandidate(kind: self.kind, candidate) }
     }
 
-    func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
-        if let error { publish { $0.failCall(error.localizedDescription) } }
-        else { publish { $0.updateCallStatus("disconnected") } }
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove candidates: [LKRTCIceCandidate]) {}
+
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didOpen dataChannel: LKRTCDataChannel) {}
+
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd receiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
+        guard let track = receiver.track as? LKRTCVideoTrack else { return }
+        Task { @MainActor [weak controller] in controller?.addRemote(track) }
     }
 
-    func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
-        publish { $0.bumpCallRevision() }
-    }
-
-    func room(_ room: Room, participant: RemoteParticipant, didUnsubscribeTrack publication: RemoteTrackPublication) {
-        publish { $0.bumpCallRevision() }
-    }
-
-    func room(_ room: Room, participant: Participant, trackPublication: TrackPublication, didUpdateIsMuted isMuted: Bool) {
-        publish { $0.bumpCallRevision() }
-    }
-
-    func room(_ room: Room, participantDidConnect participant: RemoteParticipant) {
-        publish { $0.bumpCallRevision() }
-    }
-
-    func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
-        publish { $0.bumpCallRevision() }
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove receiver: LKRTCRtpReceiver) {
+        guard let track = receiver.track as? LKRTCVideoTrack else { return }
+        Task { @MainActor [weak controller] in controller?.removeRemote(track) }
     }
 }

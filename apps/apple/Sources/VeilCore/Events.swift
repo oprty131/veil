@@ -40,6 +40,7 @@ public enum VeilEvent {
     case sessionUpdated(ServerSession)
     case callRing(CallSummary)
     case callState(CallSummary)
+    case callSignal(callId: String, from: String, data: [String: Any])
     case sessionExpired
     case realtimeConnected
     case realtimeDisconnected
@@ -79,6 +80,12 @@ public enum VeilEvent {
             if let call = decode(CallFrame.self)?.call { return .callRing(call) }
         case "call.state":
             if let call = decode(CallFrame.self)?.call { return .callState(call) }
+        case "call.signal":
+            return .callSignal(
+                callId: payload["callId"] as? String ?? "",
+                from: payload["from"] as? String ?? "",
+                data: payload["data"] as? [String: Any] ?? [:]
+            )
         case "session.expired":
             return .sessionExpired
         case "realtime.connected":

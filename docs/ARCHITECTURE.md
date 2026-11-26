@@ -16,12 +16,14 @@ flowchart LR
   RC <-->|HTTPS + WebSocket| API[Fastify API]
   API <--> PG[(PostgreSQL)]
   API <--> VK[(Valkey)]
-  API -->|media files| FS[(Local disk)]
+  API -->|media objects| B2[(Backblaze B2)]
   API -->|archive segments| TG[Telegram Bot API]
-  API -.->|optional| LK[LiveKit SFU]
+  API -->|HTTPS signaling| SFU[Pion SFU on Oracle]
+  SFU -->|callback| API
+  SFU <-->|TURN/TLS fallback| TURN[coturn on Oracle]
 ```
 
-The API is the only component that talks to Postgres, Valkey and Telegram. Native clients hold no database credentials; everything goes through the Rust core's authenticated REST and WebSocket calls.
+The API is the only component that talks to Postgres, Valkey, B2, and Telegram. The SFU only exchanges signaling with the API over HTTPS and media with clients; it never exposes a public WebSocket. Native clients hold no database credentials; everything goes through the Rust core's authenticated REST and WebSocket calls.
 
 ## Components
 
@@ -122,7 +124,7 @@ The Rust core reconnects with exponential backoff and refreshes the access token
 
 ## Media
 
-Uploads use multipart (`POST /v1/media`). The API streams the file to a temp path, checks the size limit, hashes it, inserts the attachment row and moves it under `MEDIA_DIR`. When a Telegram bot is configured, image/video/audio files up to 20 MB are mirrored with `sendDocument` in the background; the local file stays unless `TELEGRAM_MEDIA_STORE=true`.
+Uploads use multipart (`POST /v1/media`). The API streams the file to a local spool, checks the size limit, hashes it, and either uploads it to B2 (B2 is then the source of truth and the spool is removed) or keeps it under `MEDIA_DIR` when B2 is not configured. Telegram mirroring applies only to local-storage uploads; B2 objects are already archived.
 
 Download (`GET /v1/media/:id`) requires authentication and either streams the local file or, after archival or mirroring, downloads it from Telegram and writes it back to the local cache. The Rust core downloads media to an app cache and returns a local path, so native image/video views never put bearer tokens in URLs. The browser fetches media with the bearer token and creates an object URL.
 
@@ -141,7 +143,7 @@ See [TELEGRAM_ARCHIVE.md](TELEGRAM_ARCHIVE.md).
 
 - **Valkey down**: API falls back to in-process pub/sub; presence and rate limits degrade but messaging works.
 - **Telegram down**: sweeps fail and are retried; reads of already-archived messages cannot hydrate until it recovers. Hot messages are unaffected.
-- **LiveKit down**: signaling still works, but native call joins fail and surface an error. Native Android, iOS, and macOS stages require LiveKit; the mesh provider is kept for browser clients and API tests.
+- **Pion SFU down**: call ringing and lifecycle still work, but media joins fail and surface an error. The API advertises `mesh` when `SFU_URL` is absent; native clients require `sfu`.
 - **Database down**: `/readyz` returns 503; the API cannot serve state.
 - **Client offline**: the native clients keep already-loaded history on screen and reconnect automatically; there is no persistent outbox yet.
 

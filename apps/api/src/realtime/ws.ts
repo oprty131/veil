@@ -8,6 +8,7 @@ import { badRequest, tooMany } from "../errors.js";
 import { acceptCall, endCall, getCall, rejectCall, startCall } from "../services/calls.js";
 import { cachedMemberIds, memberIds } from "../services/conversations.js";
 import { markDelivered, markRead, sendMessage } from "../services/messages.js";
+import { sendSfuSignal } from "../services/sfu.js";
 import { sendPush } from "../services/push.js";
 import { Hub, type Client } from "./hub.js";
 
@@ -220,9 +221,14 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
 
           case "call.signal": {
             const call = await getCall(frame.callId, userId);
+            if (JSON.stringify(frame.data).length > 128 * 1024) throw badRequest("Signal payload too large");
+            if (frame.to === "sfu") {
+              if (call.provider !== "sfu") throw badRequest("This call does not use the SFU");
+              await sendSfuSignal(frame.callId, userId, frame.data);
+              return;
+            }
             const participants = call.participants.map((p) => p.userId);
             if (!participants.includes(frame.to)) throw badRequest("Target is not in this call");
-            if (JSON.stringify(frame.data).length > 128 * 1024) throw badRequest("Signal payload too large");
             await hub.deliver([frame.to], {
               t: "call.signal",
               callId: frame.callId,

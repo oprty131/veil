@@ -8,6 +8,9 @@ let package = Package(
         .library(name: "VeilCore", targets: ["VeilCore"]),
         .library(name: "VeilUI", targets: ["VeilUI"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/livekit/webrtc-xcframework.git", exact: "137.7151.10"),
+    ],
     targets: [
         .target(
             name: "CVeilCore",
@@ -16,13 +19,19 @@ let package = Package(
         ),
         .target(
             name: "VeilCore",
-            dependencies: ["CVeilCore"],
+            dependencies: [
+                "CVeilCore",
+                .product(name: "LiveKitWebRTC", package: "webrtc-xcframework"),
+            ],
             path: "Sources/VeilCore",
             linkerSettings: [.linkedLibrary("veil_core")]
         ),
         .target(
             name: "VeilUI",
-            dependencies: ["VeilCore"],
+            dependencies: [
+                "VeilCore",
+                .product(name: "LiveKitWebRTC", package: "webrtc-xcframework"),
+            ],
             path: "Sources/VeilUI",
             resources: [.process("Resources")]
         ),

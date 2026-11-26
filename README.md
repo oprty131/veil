@@ -1,6 +1,6 @@
 # Veil
 
-Veil is a private, self-hosted chat app for iOS, Android, macOS, and Windows. It is native on every platform: SwiftUI on Apple, Jetpack Compose on Android, and WPF on Windows, all sharing one Rust client core. There is no WebView, Electron, React Native, or Tauri shell in the native clients.
+Veil is a private, self-hosted chat app for iOS, Android, macOS, and Windows. It is native on every platform: SwiftUI on Apple, Jetpack Compose on Android, and WPF on Windows, all sharing one Rust client core. There is no Electron, React Native, or Tauri shell. The Windows WPF app embeds WebView2 only for its Chromium WebRTC call surface.
 
 Messages stay in PostgreSQL for a configurable hot window, then older history is compressed into Telegram archive segments. The API re-hydrates archived messages transparently, so the UI can keep scrolling without knowing where the bytes live.
 
@@ -12,7 +12,7 @@ Messages stay in PostgreSQL for a configurable hot window, then older history is
 - **Native UI on each platform** with a dark violet Veil identity and a focused, Discord-like conversation rail.
 - **Telegram cold storage** for old messages and media, with optional immediate mirroring of new attachments.
 - **A browser client** at `/` for quick access and administration. It still includes the server/channel workspace; the native clients intentionally hide non-DM conversations.
-- **Voice, video, and screen-share calls** on Android, iOS, and macOS through LiveKit, with native call stages and incoming-call UI. Windows call UI is still pending; see Known limitations.
+- **Voice and video calls** on Android, iOS, macOS, and Windows through a small Pion SFU on Oracle. Signaling rides the Instabox WebSocket; media uses direct UDP with TURN/TLS fallback. Screen sharing is still being finished.
 
 ## Architecture
 
@@ -37,7 +37,7 @@ flowchart LR
   RC <-->|HTTPS + WebSocket| API[Fastify API]
   API <--> PG[(PostgreSQL)]
   API <--> VK[(Valkey)]
-  API -->|media| FS[(Local disk)]
+  API -->|media| B2[(Backblaze B2)]
   API -->|archive segments| TG[Telegram Bot API]
 ```
 
@@ -78,7 +78,7 @@ Requirements: Node 22.12+, npm 10+, and PostgreSQL + Valkey reachable from the A
 ```bash
 npm install
 cp .env.example .env
-# fill DATABASE_URL, JWT_SECRET, and optionally VALKEY_URL / Telegram / LiveKit
+# fill DATABASE_URL, JWT_SECRET, and optionally VALKEY_URL / Telegram / B2 / SFU / TURN
 npm run migrate
 npm run seed
 npm run dev
@@ -157,7 +157,7 @@ The API is versioned under `/v1`:
 - `/v1/users/*` profile and people search
 - `/v1/search` message search
 - `/v1/archive/status` archive telemetry
-- `/v1/calls/*` call lifecycle, ICE, LiveKit tokens
+- `/v1/calls/*` call lifecycle, ICE, Pion SFU tokens
 - `/v1/ws` authenticated WebSocket
 
 Message sends are idempotent on `(conversation_id, sender_id, clientId)`. The WebSocket carries `message.new`, `message.ack`, `message.updated`, `typing`, `read`, `presence`, and call frames.
@@ -168,7 +168,7 @@ When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` are set, the archive wo
 
 ## Calls
 
-The server has a complete LiveKit/mesh signaling API, documented in [docs/CALLS.md](docs/CALLS.md). Android, iOS, and macOS have native call buttons, incoming-call UI, microphone/camera controls, and LiveKit media stages. Calls require `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` on the server; without them the API advertises `mesh` and native clients show a clear configuration error instead of pretending to connect. Windows still ships messaging only.
+Calls use a Pion SFU on Oracle for media, documented in [docs/CALLS.md](docs/CALLS.md). The Instabox API and WebSocket carry call lifecycle and SDP/ICE signaling; the API forwards SDP to the SFU over HTTPS and the SFU posts events back. Android, iOS, macOS, and Windows have native call UI. TURN over TLS on 443 is configured as the restrictive-network fallback because the Oracle UDP ingress range is not opened.
 
 ## Tests
 
@@ -190,8 +190,7 @@ The API suite covers auth, messaging, idempotency, media, realtime, calls, archi
 
 ## Known limitations
 
-- Windows has no native call stage yet. Android, iOS, and macOS calls require a configured LiveKit server.
-- iOS screen sharing additionally requires a Broadcast Upload Extension, which is not included; macOS and Android screen sharing are wired. Android screen sharing also needs the system MediaProjection consent each session.
+- Screen sharing is still pending on all native clients. iOS screen sharing will also need a Broadcast Upload Extension.
 - Telegram downloads are capped at 20 MB; larger media stays local.
 - There is no message editing UI, though the API supports edits.
 - The browser client retains the server/channel workspace; the native apps are DM-only by design.

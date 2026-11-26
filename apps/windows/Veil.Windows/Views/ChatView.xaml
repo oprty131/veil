@@ -157,6 +157,10 @@
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Audio" Style="{StaticResource GhostButton}" Height="30"
+                                    Padding="10,0" FontSize="10.5" Click="AudioCall_Click" ToolTip="Start a private audio call" />
+                            <Button Content="Video" Style="{StaticResource GhostButton}" Height="30"
+                                    Padding="10,0" FontSize="10.5" Margin="6,0,0,0" Click="VideoCall_Click" ToolTip="Start a private video call" />
                             <Button Content="Search" Style="{StaticResource GhostButton}" Height="30"
                                     Padding="10,0" FontSize="10.5" Click="Search_Click" />
                             <Button Content="Settings" Style="{StaticResource GhostButton}" Height="30"

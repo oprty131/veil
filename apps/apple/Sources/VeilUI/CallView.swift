@@ -1,5 +1,6 @@
 import SwiftUI
-import LiveKit
+import LiveKitWebRTC
+import QuartzCore
 import VeilCore
 
 struct CallView: View {
@@ -53,20 +54,20 @@ struct CallView: View {
     private var statusText: String {
         switch model.callStatus {
         case "starting": return "Starting secure call…"
-        case "connecting": return "Connecting to LiveKit…"
+        case "connecting": return "Connecting to the media server…"
         case "reconnecting": return "Reconnecting…"
         case "failed": return "Call could not connect"
         case "ending": return "Ending…"
         case "disconnected": return "Call ended"
-        case "connected": return model.activeCall?.mode == "video" ? "Video call · LiveKit" : "Voice call · LiveKit"
+        case "connected": return model.activeCall?.mode == "video" ? "Video call · Veil" : "Voice call · Veil"
         default: return "Secure call"
         }
     }
 
-    private func stage(remote: [(String, VideoTrack)]) -> some View {
+    private func stage(remote: [(String, LKRTCVideoTrack)]) -> some View {
         ZStack {
             if let first = remote.first {
-                LiveKitVideoView(track: first.1)
+                VeilVideoView(track: first.1)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 VStack {
                     Spacer()
@@ -103,7 +104,7 @@ struct CallView: View {
                 VStack {
                     HStack {
                         Spacer()
-                        LiveKitVideoView(track: local, mirror: true)
+                        VeilVideoView(track: local, mirror: true)
                             .frame(width: 108, height: 156)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(VeilTheme.border, lineWidth: 1))
@@ -230,39 +231,62 @@ struct IncomingCallView: View {
 }
 
 #if os(iOS)
-private struct LiveKitVideoView: UIViewRepresentable {
-    let track: VideoTrack?
+private struct VeilVideoView: UIViewRepresentable {
+    let track: LKRTCVideoTrack?
     var mirror = false
 
-    func makeUIView(context: Context) -> VideoView {
-        let view = VideoView()
-        view.layoutMode = .fill
-        view.mirrorMode = mirror ? .mirror : .auto
-        view.track = track
+    final class Coordinator {
+        var track: LKRTCVideoTrack?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> LKRTCMTLVideoView {
+        let view = LKRTCMTLVideoView()
+        view.videoContentMode = .scaleAspectFill
         return view
     }
 
-    func updateUIView(_ view: VideoView, context: Context) {
-        view.track = track
-        view.mirrorMode = mirror ? .mirror : .auto
+    func updateUIView(_ view: LKRTCMTLVideoView, context: Context) {
+        if context.coordinator.track !== track {
+            context.coordinator.track?.removeRenderer(view)
+            context.coordinator.track = track
+            track?.addRenderer(view)
+        }
+        view.transform = mirror ? CGAffineTransform(scaleX: -1, y: 1) : .identity
+    }
+
+    static func dismantleUIView(_ view: LKRTCMTLVideoView, coordinator: Coordinator) {
+        coordinator.track?.removeRenderer(view)
     }
 }
 #elseif os(macOS)
-private struct LiveKitVideoView: NSViewRepresentable {
-    let track: VideoTrack?
+private struct VeilVideoView: NSViewRepresentable {
+    let track: LKRTCVideoTrack?
     var mirror = false
 
-    func makeNSView(context: Context) -> VideoView {
-        let view = VideoView()
-        view.layoutMode = .fill
-        view.mirrorMode = mirror ? .mirror : .auto
-        view.track = track
+    final class Coordinator {
+        var track: LKRTCVideoTrack?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> LKRTCMTLVideoView {
+        let view = LKRTCMTLVideoView()
         return view
     }
 
-    func updateNSView(_ view: VideoView, context: Context) {
-        view.track = track
-        view.mirrorMode = mirror ? .mirror : .auto
+    func updateNSView(_ view: LKRTCMTLVideoView, context: Context) {
+        if context.coordinator.track !== track {
+            context.coordinator.track?.removeRenderer(view)
+            context.coordinator.track = track
+            track?.addRenderer(view)
+        }
+        view.layer?.transform = mirror ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
+    }
+
+    static func dismantleNSView(_ view: LKRTCMTLVideoView, coordinator: Coordinator) {
+        coordinator.track?.removeRenderer(view)
     }
 }
 #endif

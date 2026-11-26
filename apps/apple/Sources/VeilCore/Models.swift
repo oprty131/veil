@@ -201,10 +201,6 @@ public struct ArchiveConversationStats: Codable, Sendable {
     public let telegramBytes: Int
 }
 
-public struct IceResponse: Codable, Sendable {
-    public let livekit: Bool?
-}
-
 public struct APIErrorBody: Codable, Sendable {
     public struct Detail: Codable, Sendable {
         public let code: String
@@ -213,10 +209,17 @@ public struct APIErrorBody: Codable, Sendable {
     public let error: Detail
 }
 
+public struct IceServer: Codable, Sendable {
+    public let urls: [String]
+    public let username: String?
+    public let credential: String?
+}
+
 public struct CallToken: Codable, Sendable {
-    public let token: String
-    public let url: String
-    public let roomName: String
+    public let token: String?
+    public let url: String?
+    public let roomName: String?
+    public let iceServers: [IceServer]?
     public let provider: String
 }
 

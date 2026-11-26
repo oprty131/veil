@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
 // Load .env without a dependency. Node >= 20.12 provides process.loadEnvFile.
 // Look in the current directory and up to two parents (works for monorepo workspaces).
@@ -19,8 +20,15 @@ const envPath = findEnvFile();
 if (envPath && typeof process.loadEnvFile === "function") {
   try {
     process.loadEnvFile(envPath);
+    // process.loadEnvFile leaves inherited empty variables in place. An empty
+    // value is almost always an unset shell variable, so fill it from .env
+    // instead of silently disabling optional integrations (for example B2).
+    const parsed = parseEnv(readFileSync(envPath, "utf8"));
+    for (const [key, value] of Object.entries(parsed)) {
+      if (process.env[key] === "") process.env[key] = value;
+    }
   } catch {
-    /* ignore malformed env file; explicit env wins */
+    /* ignore malformed env file; non-empty explicit env wins */
   }
 }
 
@@ -97,10 +105,11 @@ export const config = {
     mediaStore: bool("TELEGRAM_MEDIA_STORE", false),
   },
 
-  livekit: {
-    url: str("LIVEKIT_URL"),
-    apiKey: str("LIVEKIT_API_KEY"),
-    apiSecret: str("LIVEKIT_API_SECRET"),
+  sfu: {
+    url: str("SFU_URL").replace(/\/$/, ""),
+    sharedSecret: str("SFU_SHARED_SECRET"),
+    callbackSecret: str("SFU_CALLBACK_SECRET"),
+    publicUrl: str("SFU_PUBLIC_URL").replace(/\/$/, ""),
   },
 
   ice: {
@@ -132,8 +141,8 @@ export function assertProductionSecrets(): void {
   }
 }
 
-export function livekitEnabled(): boolean {
-  return Boolean(config.livekit.url && config.livekit.apiKey && config.livekit.apiSecret);
+export function sfuEnabled(): boolean {
+  return Boolean(config.sfu.url && config.sfu.sharedSecret && config.sfu.callbackSecret);
 }
 
 export function b2Enabled(): boolean {
@@ -155,7 +164,7 @@ export function iceServers(): Array<Record<string, unknown>> {
   if (config.ice.stunUrls.length) servers.push({ urls: config.ice.stunUrls });
   if (config.ice.turnUrl) {
     servers.push({
-      urls: config.ice.turnUrl,
+      urls: [config.ice.turnUrl],
       username: config.ice.turnUsername,
       credential: config.ice.turnCredential,
     });

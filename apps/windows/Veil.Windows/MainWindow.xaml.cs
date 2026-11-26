@@ -63,6 +63,30 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void AcceptCall_Click(object sender, RoutedEventArgs e)
+    {
+        var incoming = _model.IncomingCall;
+        if (incoming is null) return;
+        try
+        {
+            var call = await _model.AcceptCallAsync(incoming.Id);
+            var window = new CallWindow(_model, call) { Owner = this };
+            window.Show();
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, error.Message, "Veil call", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void RejectCall_Click(object sender, RoutedEventArgs e)
+    {
+        var incoming = _model.IncomingCall;
+        if (incoming is null) return;
+        try { await _model.RejectCallAsync(incoming.Id); }
+        catch (Exception error) { MessageBox.Show(this, error.Message, "Veil call", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount == 2)

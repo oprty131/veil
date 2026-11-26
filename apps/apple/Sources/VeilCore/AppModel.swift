@@ -490,17 +490,29 @@ public final class AppModel: ObservableObject {
     }
 
     private func connect(_ call: CallSummary, core: VeilCoreClient) async {
+        guard call.provider == "sfu" else {
+            failCall("This server has no media server configured, so native calls cannot connect.")
+            if let coreCall = activeCall { _ = try? await core.send("call.end", ["id": coreCall.id]) }
+            return
+        }
         do {
             let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": call.id])
-            guard token.provider == "livekit" else {
-                throw NSError(domain: "app.veil", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "This server is not configured for native LiveKit calls.",
-                ])
-            }
-            await callController.connect(model: self, url: token.url, token: token.token, mode: call.mode)
+            await callController.connect(model: self, callId: call.id, mode: call.mode, iceServers: token.iceServers ?? [])
         } catch {
             failCall(error.localizedDescription)
-            if let coreCall = activeCall { _ = try? await core.send("call.end", ["id": coreCall.id]) }
+        }
+    }
+
+    public func sendCallSignal(_ data: [String: Any], callId: String) {
+        guard let core else { return }
+        let frame: [String: Any] = [
+            "t": "call.signal",
+            "callId": callId,
+            "to": "sfu",
+            "data": data,
+        ]
+        Task {
+            _ = try? await core.send("realtime.send", ["frame": frame])
         }
     }
 
@@ -615,6 +627,9 @@ public final class AppModel: ObservableObject {
             applyCallState(call)
         case .callState(let call):
             applyCallState(call)
+        case .callSignal(let callId, let from, let data):
+            guard from == "sfu" else { return }
+            callController.handle(signal: data, callId: callId)
         case .sessionExpired:
             SessionStore.shared.saveSession(nil)
             session = nil

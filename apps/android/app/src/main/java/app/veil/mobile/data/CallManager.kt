@@ -2,93 +2,413 @@ package app.veil.mobile.data
 
 import android.content.Context
 import android.content.Intent
-import io.livekit.android.LiveKit
-import io.livekit.android.events.RoomEvent
-import io.livekit.android.events.collect
-import io.livekit.android.room.Room
-import io.livekit.android.room.track.LocalVideoTrack
-import io.livekit.android.room.track.screencapture.ScreenCaptureParams
+import android.media.AudioManager
+import livekit.org.webrtc.AudioSource
+import livekit.org.webrtc.AudioTrack
+import livekit.org.webrtc.Camera2Enumerator
+import livekit.org.webrtc.CameraVideoCapturer
+import livekit.org.webrtc.DataChannel
+import livekit.org.webrtc.DefaultVideoDecoderFactory
+import livekit.org.webrtc.DefaultVideoEncoderFactory
+import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.IceCandidate
+import livekit.org.webrtc.MediaConstraints
+import livekit.org.webrtc.MediaStream
+import livekit.org.webrtc.PeerConnection
+import livekit.org.webrtc.PeerConnectionFactory
+import livekit.org.webrtc.RtpReceiver
+import livekit.org.webrtc.RtpTransceiver
+import livekit.org.webrtc.SdpObserver
+import livekit.org.webrtc.SessionDescription
+import livekit.org.webrtc.SurfaceTextureHelper
+import livekit.org.webrtc.VideoSource
+import livekit.org.webrtc.VideoTrack
+import livekit.org.webrtc.audio.JavaAudioDeviceModule
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Thin wrapper around the LiveKit room. All UI state stays in AppModel. */
+/**
+ * A deliberately small Pion-compatible WebRTC client.
+ *
+ * The server uses two peer connections per participant:
+ *   pub: client offers, server answers
+ *   sub: server offers, client answers
+ *
+ * All signaling travels over the existing Instabox WebSocket through the Rust
+ * core. Media travels directly to the Oracle SFU.
+ */
 class CallManager(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val sendFrame: (JSONObject) -> Unit,
     private val onStatus: (String, String?) -> Unit,
     private val onTracksChanged: () -> Unit,
 ) {
-    var room: Room? = null
-        private set
-    private var eventsJob: Job? = null
+    data class RemoteVideo(val name: String, val track: VideoTrack)
 
-    suspend fun connect(url: String, token: String, video: Boolean) {
+    private var callId: String? = null
+    private var factory: PeerConnectionFactory? = null
+    private var audioModule: JavaAudioDeviceModule? = null
+    private var eglBase: EglBase? = null
+    private var audioSource: AudioSource? = null
+    private var audioTrack: AudioTrack? = null
+    private var videoSource: VideoSource? = null
+    private var videoTrack: VideoTrack? = null
+    private var capturer: CameraVideoCapturer? = null
+    private var textureHelper: SurfaceTextureHelper? = null
+    private var pub: PeerConnection? = null
+    private var sub: PeerConnection? = null
+    private var joined = false
+    private var joinTimeout: Job? = null
+    private var videoMode = false
+    private var iceServers: List<PeerConnection.IceServer> = emptyList()
+
+    var localVideo: VideoTrack? = null
+        private set
+    var remoteVideos: List<RemoteVideo> = emptyList()
+        private set
+    val eglContext: EglBase.Context? get() = eglBase?.eglBaseContext
+    val currentCallId: String? get() = callId
+
+    fun connect(id: String, video: Boolean, iceServers: List<PeerConnection.IceServer> = emptyList()) {
         disconnect()
-        val next = LiveKit.create(context)
-        room = next
-        eventsJob = scope.launch {
-            next.events.collect { event ->
-                when (event) {
-                    is RoomEvent.Connected -> onStatus("connected", null)
-                    is RoomEvent.Reconnecting -> onStatus("reconnecting", null)
-                    is RoomEvent.Reconnected -> onStatus("connected", null)
-                    is RoomEvent.Disconnected -> {
-                        onStatus("disconnected", event.error?.message)
-                        onTracksChanged()
+        callId = id
+        videoMode = video
+        this.iceServers = iceServers
+        joined = false
+        try {
+            initialize(video)
+            status("connecting", null)
+            send(JSONObject().put("type", "join"))
+            joinTimeout = scope.launch {
+                delay(12_000)
+                if (!joined && callId == id) {
+                    status("failed", "The media server did not answer.")
+                    disconnect()
+                }
+            }
+        } catch (error: Throwable) {
+            status("failed", error.message ?: "WebRTC could not start.")
+            disconnect()
+        }
+    }
+
+    fun onSignal(id: String, data: JSONObject) {
+        if (id != callId) return
+        when (data.optString("type")) {
+            "joined" -> {
+                joined = true
+                joinTimeout?.cancel()
+                joinTimeout = null
+                publish()
+            }
+            "offer" -> {
+                if (data.optString("pc") == "sub") answerSubscriber(data.optString("sdp"))
+            }
+            "answer" -> {
+                if (data.optString("pc") == "pub") {
+                    val sdp = data.optString("sdp")
+                    if (sdp.isNotBlank()) {
+                        pub?.setRemoteDescription(simpleSdp(), SessionDescription(SessionDescription.Type.ANSWER, sdp))
                     }
-                    is RoomEvent.TrackSubscribed,
-                    is RoomEvent.TrackUnsubscribed,
-                    is RoomEvent.TrackPublished,
-                    is RoomEvent.TrackUnpublished,
-                    is RoomEvent.TrackMuted,
-                    is RoomEvent.TrackUnmuted,
-                    is RoomEvent.ParticipantConnected,
-                    is RoomEvent.ParticipantDisconnected,
-                    -> onTracksChanged()
-                    else -> Unit
+                }
+            }
+            "candidate" -> {
+                val candidate = data.optJSONObject("candidate") ?: return
+                val pc = if (data.optString("pc") == "sub") sub else pub
+                pc?.let {
+                    runCatching {
+                        it.addIceCandidate(
+                            IceCandidate(
+                                candidate.optString("sdpMid"),
+                                candidate.optInt("sdpMLineIndex"),
+                                candidate.optString("candidate"),
+                            ),
+                        )
+                    }
                 }
             }
         }
-        onStatus("connecting", null)
-        next.connect(url, token)
-        next.localParticipant.setMicrophoneEnabled(true)
-        if (video) {
-            runCatching { next.localParticipant.setCameraEnabled(true) }
+    }
+
+    fun handleSignalFrame(frame: JSONObject) {
+        if (frame.optString("from") != "sfu") return
+        val id = frame.optString("callId")
+        val data = frame.optJSONObject("data") ?: return
+        onSignal(id, data)
+    }
+
+    fun setMicrophone(enabled: Boolean) {
+        audioTrack?.setEnabled(enabled)
+    }
+
+    fun setCamera(enabled: Boolean) {
+        val track = videoTrack ?: throw IllegalStateException("This call has no camera track.")
+        track.setEnabled(enabled)
+    }
+
+    fun switchCamera() {
+        val current = capturer ?: return
+        current.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFrontFacing: Boolean) = Unit
+            override fun onCameraSwitchError(errorDescription: String?) = Unit
+        })
+    }
+
+    fun setScreenShare(enabled: Boolean, permissionData: Intent? = null): Boolean {
+        if (enabled) throw IllegalStateException("Screen sharing is not available on this build yet.")
+        return false
+    }
+
+    fun disconnect() {
+        joinTimeout?.cancel()
+        joinTimeout = null
+        val id = callId
+        if (id != null) {
+            runCatching {
+                sendFrame(
+                    JSONObject()
+                        .put("t", "call.signal")
+                        .put("callId", id)
+                        .put("to", "sfu")
+                        .put("data", JSONObject().put("type", "leave")),
+                )
+            }
+        }
+        callId = null
+        joined = false
+        runCatching { capturer?.stopCapture() }
+        runCatching { capturer?.dispose() }
+        capturer = null
+        runCatching { textureHelper?.dispose() }
+        textureHelper = null
+        runCatching { videoTrack?.dispose() }
+        videoTrack = null
+        localVideo = null
+        runCatching { videoSource?.dispose() }
+        videoSource = null
+        runCatching { audioTrack?.dispose() }
+        audioTrack = null
+        runCatching { audioSource?.dispose() }
+        audioSource = null
+        runCatching { pub?.close() }
+        runCatching { pub?.dispose() }
+        pub = null
+        runCatching { sub?.close() }
+        runCatching { sub?.dispose() }
+        sub = null
+        remoteVideos = emptyList()
+        runCatching { audioModule?.release() }
+        audioModule = null
+        runCatching { factory?.dispose() }
+        factory = null
+        runCatching { eglBase?.release() }
+        eglBase = null
+        (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.let {
+            it.isSpeakerphoneOn = false
+            it.mode = AudioManager.MODE_NORMAL
         }
         onTracksChanged()
     }
 
-    suspend fun setMicrophone(enabled: Boolean) {
-        room?.localParticipant?.setMicrophoneEnabled(enabled)
+    private fun initialize(video: Boolean) {
+        synchronized(initLock) {
+            if (!initialized) {
+                PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions.builder(context)
+                        .setEnableInternalTracer(false)
+                        .createInitializationOptions(),
+                )
+                initialized = true
+            }
+        }
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+        audioManager?.isSpeakerphoneOn = true
+        val egl = EglBase.create()
+        eglBase = egl
+        val adm = JavaAudioDeviceModule.builder(context)
+            .setUseHardwareAcousticEchoCanceler(true)
+            .setUseHardwareNoiseSuppressor(true)
+            .createAudioDeviceModule()
+        audioModule = adm
+        val created = PeerConnectionFactory.builder()
+            .setAudioDeviceModule(adm)
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+            .createPeerConnectionFactory()
+        factory = created
+        audioSource = created.createAudioSource(MediaConstraints())
+        audioTrack = created.createAudioTrack("veil-audio", audioSource)
+        pub = newPeerConnection("pub")
+        sub = newPeerConnection("sub")
+        audioTrack?.let { pub?.addTrack(it) }
+        if (video) startCamera(created, egl)
     }
 
-    suspend fun setCamera(enabled: Boolean) {
-        room?.localParticipant?.setCameraEnabled(enabled)
+    private fun newPeerConnection(kind: String): PeerConnection {
+        val servers = iceServers.ifEmpty {
+            listOf(PeerConnection.IceServer("stun:stun.l.google.com:19302"))
+        }
+        val config = PeerConnection.RTCConfiguration(servers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+        }
+        return factory?.createPeerConnection(config, Observer(kind))
+            ?: throw IllegalStateException("WebRTC factory is not ready.")
     }
 
-    fun switchCamera() {
-        val publication = room?.localParticipant?.getTrackPublication(io.livekit.android.room.track.Track.Source.CAMERA)
-        (publication?.track as? LocalVideoTrack)?.switchCamera()
+    private fun startCamera(created: PeerConnectionFactory, egl: EglBase) {
+        val enumerator = Camera2Enumerator(context)
+        val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+            ?: enumerator.deviceNames.firstOrNull()
+            ?: return
+        val camera = enumerator.createCapturer(name, null) ?: return
+        capturer = camera
+        val source = created.createVideoSource(false)
+        videoSource = source
+        val helper = SurfaceTextureHelper.create("VeilCapture", egl.eglBaseContext)
+        textureHelper = helper
+        camera.initialize(helper, context, source.capturerObserver)
+        camera.startCapture(1280, 720, 30)
+        val track = created.createVideoTrack("veil-video", source)
+        videoTrack = track
+        localVideo = track
+        pub?.addTrack(track)
+        onTracksChanged()
     }
 
-    suspend fun setScreenShare(enabled: Boolean, permissionData: Intent? = null): Boolean {
-        val current = room ?: return false
-        return if (enabled) {
-            val data = permissionData ?: return false
-            current.localParticipant.setScreenShareEnabled(true, ScreenCaptureParams(data))
-        } else {
-            current.localParticipant.setScreenShareEnabled(false)
+    private fun publish() {
+        val pc = pub ?: return
+        val constraints = MediaConstraints()
+        pc.createOffer(object : SdpObserver {
+            override fun onCreateSuccess(sdp: SessionDescription) {
+                pc.setLocalDescription(object : SdpObserver {
+                    override fun onSetSuccess() {
+                        send(JSONObject().put("type", "offer").put("pc", "pub").put("sdp", sdp.description))
+                    }
+                    override fun onCreateSuccess(sdp: SessionDescription?) = Unit
+                    override fun onCreateFailure(error: String?) = fail("Could not create the call offer: $error")
+                    override fun onSetFailure(error: String?) = fail("Could not apply the call offer: $error")
+                }, sdp)
+            }
+            override fun onCreateFailure(error: String?) = fail("Could not create the call offer: $error")
+            override fun onSetSuccess() = Unit
+            override fun onSetFailure(error: String?) = fail("Could not apply the call offer: $error")
+        }, constraints)
+    }
+
+    private fun answerSubscriber(sdp: String) {
+        if (sdp.isBlank()) return
+        val pc = sub ?: return
+        pc.setRemoteDescription(object : SdpObserver {
+            override fun onSetSuccess() {
+                pc.createAnswer(object : SdpObserver {
+                    override fun onCreateSuccess(answer: SessionDescription) {
+                        pc.setLocalDescription(object : SdpObserver {
+                            override fun onSetSuccess() {
+                                send(JSONObject().put("type", "answer").put("pc", "sub").put("sdp", answer.description))
+                            }
+                            override fun onCreateSuccess(sdp: SessionDescription?) = Unit
+                            override fun onCreateFailure(error: String?) = fail("Could not create the call answer: $error")
+                            override fun onSetFailure(error: String?) = fail("Could not apply the call answer: $error")
+                        }, answer)
+                    }
+                    override fun onCreateFailure(error: String?) = fail("Could not create the call answer: $error")
+                    override fun onSetSuccess() = Unit
+                    override fun onSetFailure(error: String?) = fail("Could not apply the call answer: $error")
+                }, MediaConstraints())
+            }
+            override fun onCreateSuccess(sdp: SessionDescription?) = Unit
+            override fun onCreateFailure(error: String?) = fail("Could not read the server offer: $error")
+            override fun onSetFailure(error: String?) = fail("Could not read the server offer: $error")
+        }, SessionDescription(SessionDescription.Type.OFFER, sdp))
+    }
+
+    private fun send(data: JSONObject) {
+        val id = callId ?: return
+        val frame = JSONObject()
+            .put("t", "call.signal")
+            .put("callId", id)
+            .put("to", "sfu")
+            .put("data", data)
+        sendFrame(frame)
+    }
+
+    private fun status(value: String, message: String?) {
+        scope.launch { onStatus(value, message) }
+    }
+
+    private fun fail(message: String) {
+        status("failed", message)
+    }
+
+    private fun simpleSdp(): SdpObserver = object : SdpObserver {
+        override fun onCreateSuccess(sdp: SessionDescription?) = Unit
+        override fun onSetSuccess() = Unit
+        override fun onCreateFailure(error: String?) = fail("SDP error: $error")
+        override fun onSetFailure(error: String?) = fail("SDP error: $error")
+    }
+
+    private inner class Observer(private val kind: String) : PeerConnection.Observer {
+        override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) = Unit
+        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) = Unit
+        override fun onIceCandidate(candidate: IceCandidate?) {
+            val value = candidate ?: return
+            send(
+                JSONObject()
+                    .put("type", "candidate")
+                    .put("pc", kind)
+                    .put(
+                        "candidate",
+                        JSONObject()
+                            .put("candidate", value.sdp)
+                            .put("sdpMid", value.sdpMid)
+                            .put("sdpMLineIndex", value.sdpMLineIndex),
+                    ),
+            )
+        }
+        override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
+        override fun onAddStream(stream: MediaStream?) = collect(stream)
+        override fun onRemoveStream(stream: MediaStream?) = onTracksChanged()
+        override fun onDataChannel(channel: DataChannel?) = Unit
+        override fun onRenegotiationNeeded() = Unit
+        override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+            streams?.forEach { collect(it) }
+        }
+        override fun onTrack(transceiver: RtpTransceiver?) {
+            val track = transceiver?.receiver?.track() as? VideoTrack ?: return
+            addRemote(track)
+        }
+        override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
+            when (state) {
+                PeerConnection.PeerConnectionState.CONNECTED -> {
+                    if (kind == "pub") status("connected", null)
+                }
+                PeerConnection.PeerConnectionState.DISCONNECTED -> status("reconnecting", null)
+                PeerConnection.PeerConnectionState.FAILED -> fail("The media connection failed.")
+                else -> Unit
+            }
         }
     }
 
-    fun disconnect() {
-        eventsJob?.cancel()
-        eventsJob = null
-        val current = room
-        room = null
-        if (current != null) {
-            scope.launch { runCatching { current.disconnect() } }
-        }
+    private fun collect(stream: MediaStream?) {
+        stream?.videoTracks?.forEach { addRemote(it) }
+    }
+
+    private fun addRemote(track: VideoTrack) {
+        if (remoteVideos.any { it.track == track }) return
+        remoteVideos = remoteVideos + RemoteVideo("Guest", track)
+        onTracksChanged()
+    }
+
+    companion object {
+        private val initLock = Any()
+        @Volatile private var initialized = false
     }
 }

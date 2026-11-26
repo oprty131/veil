@@ -1,0 +1,236 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+)
+
+type testAPI struct {
+	mu      sync.Mutex
+	clients map[string]chan signalData
+}
+
+func newTestAPI() (*testAPI, *httptest.Server) {
+	a := &testAPI{clients: map[string]chan signalData{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			CallID string          `json:"callId"`
+			UserID string          `json:"userId"`
+			Data   json.RawMessage `json:"data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		var data signalData
+		if err := json.Unmarshal(body.Data, &data); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		a.mu.Lock()
+		ch := a.clients[body.UserID]
+		a.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- data:
+			default:
+			}
+		}
+		w.WriteHeader(204)
+	})
+	srv := httptest.NewServer(mux)
+	return a, srv
+}
+
+func (a *testAPI) register(id string) chan signalData {
+	ch := make(chan signalData, 100)
+	a.mu.Lock()
+	a.clients[id] = ch
+	a.mu.Unlock()
+	return ch
+}
+
+type testClient struct {
+	id       string
+	sfuURL   string
+	apiURL   string
+	inbox    chan signalData
+	pub      *webrtc.PeerConnection
+	sub      *webrtc.PeerConnection
+	gotTrack chan *webrtc.TrackRemote
+}
+
+func newTestClient(t *testing.T, id, sfuURL, apiURL string, inbox chan signalData) *testClient {
+	t.Helper()
+	c := &testClient{id: id, sfuURL: sfuURL, apiURL: apiURL, inbox: inbox, gotTrack: make(chan *webrtc.TrackRemote, 4)}
+	var err error
+	c.pub, err = webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.sub, err = webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.pub.OnICECandidate(func(cand *webrtc.ICECandidate) {
+		if cand == nil {
+			return
+		}
+		c.post(t, signalData{Type: "candidate", PC: "pub", Candidate: ptr(cand.ToJSON())})
+	})
+	c.sub.OnICECandidate(func(cand *webrtc.ICECandidate) {
+		if cand == nil {
+			return
+		}
+		c.post(t, signalData{Type: "candidate", PC: "sub", Candidate: ptr(cand.ToJSON())})
+	})
+	c.sub.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		select {
+		case c.gotTrack <- track:
+		default:
+		}
+	})
+	go c.run(t)
+	return c
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func (c *testClient) post(t *testing.T, data signalData) {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"callId": "call-1", "userId": c.id, "data": data})
+	req, _ := http.NewRequest(http.MethodPost, c.sfuURL+"/signal", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Veil-SFU-Secret", "test-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Logf("post %s: %v", data.Type, err)
+		return
+	}
+	resp.Body.Close()
+}
+
+func (c *testClient) run(t *testing.T) {
+	timeout := time.After(25 * time.Second)
+	for {
+		select {
+		case <-timeout:
+			return
+		case data := <-c.inbox:
+			switch data.Type {
+			case "offer":
+				if data.PC != "sub" {
+					continue
+				}
+				if err := c.sub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: data.SDP}); err != nil {
+					t.Logf("sub remote: %v", err)
+					continue
+				}
+				answer, err := c.sub.CreateAnswer(nil)
+				if err != nil {
+					t.Logf("answer: %v", err)
+					continue
+				}
+				if err := c.sub.SetLocalDescription(answer); err != nil {
+					t.Logf("sub local: %v", err)
+					continue
+				}
+				c.post(t, signalData{Type: "answer", PC: "sub", SDP: answer.SDP})
+			case "answer":
+				if data.PC != "pub" {
+					continue
+				}
+				if err := c.pub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: data.SDP}); err != nil {
+					t.Logf("pub remote: %v", err)
+				}
+			case "candidate":
+				if data.Candidate == nil {
+					continue
+				}
+				pc := c.pub
+				if data.PC == "sub" {
+					pc = c.sub
+				}
+				if err := pc.AddICECandidate(*data.Candidate); err != nil {
+					t.Logf("candidate: %v", err)
+				}
+			}
+		}
+	}
+}
+
+func TestSFUForwardsAudio(t *testing.T) {
+	api, apiSrv := newTestAPI()
+	defer apiSrv.Close()
+	cfg := Config{
+		Addr: "127.0.0.1:0", PublicIP: "127.0.0.1", APIURL: apiSrv.URL + "/callback",
+		APISecret: "api-secret", SharedSecret: "test-secret", UDPPortMin: 52000, UDPPortMax: 52100,
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	sfuSrv := httptest.NewServer(srv.Handler())
+	defer sfuSrv.Close()
+
+	a := newTestClient(t, "alice", sfuSrv.URL, apiSrv.URL, api.register("alice"))
+	b := newTestClient(t, "bob", sfuSrv.URL, apiSrv.URL, api.register("bob"))
+	for _, c := range []*testClient{a, b} {
+		c.post(t, signalData{Type: "join"})
+	}
+	time.Sleep(250 * time.Millisecond)
+
+	track, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "audio", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pub.AddTrack(track); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := a.pub.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.pub.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	a.post(t, signalData{Type: "offer", PC: "pub", SDP: offer.SDP})
+
+	go func() {
+		for i := 0; i < 200; i++ {
+			if err := track.WriteSample(media.Sample{Data: bytes.Repeat([]byte{0x00}, 160), Duration: 20 * time.Millisecond}); err != nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+
+	select {
+	case remote := <-b.gotTrack:
+		if remote.Kind() != webrtc.RTPCodecTypeAudio {
+			t.Fatalf("wanted audio, got %s", remote.Kind())
+		}
+		packet, _, err := remote.ReadRTP()
+		if err != nil {
+			t.Fatalf("read remote rtp: %v", err)
+		}
+		if packet == nil || len(packet.Payload) == 0 {
+			t.Fatalf("empty rtp")
+		}
+		t.Logf("received %s track %s from bob subscriber pc", remote.Kind(), remote.ID())
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting for forwarded audio")
+	}
+	_ = fmt.Sprintf("%v", b)
+}

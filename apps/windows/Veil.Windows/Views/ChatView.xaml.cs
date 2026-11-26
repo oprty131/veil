@@ -92,6 +92,24 @@ public partial class ChatView : UserControl
         }
     }
 
+    private async void AudioCall_Click(object sender, RoutedEventArgs e) => await StartCallAsync("audio");
+
+    private async void VideoCall_Click(object sender, RoutedEventArgs e) => await StartCallAsync("video");
+
+    private async Task StartCallAsync(string mode)
+    {
+        try
+        {
+            var call = await Model.StartCallAsync(mode);
+            var window = new CallWindow(Model, call) { Owner = Window.GetWindow(this) };
+            window.Show();
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(Window.GetWindow(this), error.Message, "Veil call", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private async void Send_Click(object sender, RoutedEventArgs e)
     {
         await Model.SendDraftAsync();

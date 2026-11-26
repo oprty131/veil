@@ -36,13 +36,26 @@ export async function b2Put(
   contentType: string,
   contentLength: number,
 ): Promise<void> {
+  // B2's S3 endpoint rejects AWS SDK streaming/chunked PutObject requests with
+  // an InternalError for some regions. Read the spool into memory so the SDK
+  // sends a normal signed payload. Uploads are capped by MAX_UPLOAD_BYTES.
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    chunks.push(buf);
+    total += buf.length;
+  }
+  if (total !== contentLength) {
+    throw new Error(`B2 upload size mismatch: expected ${contentLength}, read ${total}`);
+  }
   await s3().send(
     new PutObjectCommand({
       Bucket: config.b2.bucket,
       Key: b2ObjectKey(storageKey),
-      Body: body,
+      Body: Buffer.concat(chunks, total),
       ContentType: contentType,
-      ContentLength: contentLength,
+      ContentLength: total,
     }),
   );
 }

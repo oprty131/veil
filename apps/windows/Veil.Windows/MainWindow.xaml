@@ -47,6 +47,32 @@
 
         <ContentControl x:Name="RootHost" Grid.Row="1" Background="Transparent" />
 
+        <Grid Grid.Row="1" Panel.ZIndex="50" Background="#CC05050A"
+              Visibility="{Binding HasIncomingCall, Converter={StaticResource BoolToVis}}">
+            <Border Width="360" Padding="26" CornerRadius="18" Background="#11111A" BorderBrush="#2B2740" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <Border Width="62" Height="62" CornerRadius="20" Background="#2A2044" HorizontalAlignment="Center">
+                        <TextBlock Text="☎" FontSize="25" Foreground="#C5B6FF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="INCOMING CALL" FontSize="8.5" Foreground="#8B87A0"
+                               HorizontalAlignment="Center" Margin="0,17,0,5" />
+                    <TextBlock Text="{Binding IncomingCallTitle}" FontSize="16" FontWeight="SemiBold"
+                               TextAlignment="Center" TextWrapping="Wrap" />
+                    <TextBlock Text="Your microphone and camera stay off until you answer."
+                               Foreground="#8B87A0" FontSize="10.5" TextAlignment="Center" TextWrapping="Wrap"
+                               Margin="0,7,0,20" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Button Content="Decline" Width="110" Height="36" Background="#1A1A26" Foreground="#D9D4E8"
+                                BorderBrush="#302D42" BorderThickness="1" Click="RejectCall_Click" />
+                        <Button Content="Answer" Width="110" Height="36" Margin="8,0,0,0" Background="#B9A7FF"
+                                Foreground="#140F23" BorderBrush="#B9A7FF" BorderThickness="1" FontWeight="SemiBold"
+                                Click="AcceptCall_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
         <Border Grid.Row="2" Background="#F2080910" BorderBrush="{StaticResource BorderBrush}"
                 BorderThickness="0,1,0,0">
             <Grid Margin="14,0">

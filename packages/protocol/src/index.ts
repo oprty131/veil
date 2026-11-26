@@ -88,7 +88,7 @@ export const CallDto = z.object({
   conversationId: z.string(),
   initiatorId: z.string(),
   mode: CallMode,
-  provider: z.enum(["livekit", "mesh"]),
+  provider: z.enum(["sfu", "mesh"]),
   status: z.enum(["ringing", "active", "ended", "missed", "declined"]),
   participants: z.array(z.object({
     userId: z.string(),

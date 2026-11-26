@@ -1,6 +1,6 @@
 # Veil for Windows
 
-Native WPF shell over the shared Rust core (`native/veil-core`). No WebView, Electron, React Native, or Tauri.
+Native WPF shell over the shared Rust core (`native/veil-core`). No Electron, React Native, or Tauri. WebView2 is embedded only for the Chromium WebRTC call surface.
 
 ## Prerequisites
 

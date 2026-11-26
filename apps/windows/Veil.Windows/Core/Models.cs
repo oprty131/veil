@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -234,6 +235,46 @@ public sealed class ArchiveStatus
     [JsonPropertyName("archivedAttachments")] public int ArchivedAttachments { get; set; }
     [JsonPropertyName("archivedAttachmentBytes")] public long ArchivedAttachmentBytes { get; set; }
     [JsonPropertyName("recentRuns")] public List<ArchiveRun> RecentRuns { get; set; } = new();
+}
+
+public sealed class CallDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("conversationId")] public string ConversationId { get; set; } = "";
+    [JsonPropertyName("initiatorId")] public string InitiatorId { get; set; } = "";
+    [JsonPropertyName("mode")] public string Mode { get; set; } = "audio";
+    [JsonPropertyName("provider")] public string Provider { get; set; } = "sfu";
+    [JsonPropertyName("status")] public string Status { get; set; } = "ringing";
+    [JsonPropertyName("participants")] public List<CallParticipant> Participants { get; set; } = new();
+    [JsonPropertyName("roomName")] public string? RoomName { get; set; }
+    [JsonPropertyName("startedAt")] public string? StartedAt { get; set; }
+    [JsonPropertyName("endedAt")] public string? EndedAt { get; set; }
+    [JsonPropertyName("createdAt")] public string CreatedAt { get; set; } = "";
+}
+
+public sealed class CallParticipant
+{
+    [JsonPropertyName("userId")] public string UserId { get; set; } = "";
+    [JsonPropertyName("state")] public string State { get; set; } = "invited";
+}
+
+public sealed class CallToken
+{
+    [JsonPropertyName("provider")] public string Provider { get; set; } = "sfu";
+    [JsonPropertyName("url")] public string? Url { get; set; }
+    [JsonPropertyName("iceServers")] public JsonElement? IceServers { get; set; }
+}
+
+public sealed class CallSignalFrame
+{
+    [JsonPropertyName("callId")] public string CallId { get; set; } = "";
+    [JsonPropertyName("from")] public string From { get; set; } = "";
+    [JsonPropertyName("data")] public JsonElement Data { get; set; }
+}
+
+public sealed class CallEventFrame
+{
+    [JsonPropertyName("call")] public CallDto? Call { get; set; }
 }
 
 public sealed class MessageView : ObservableObject

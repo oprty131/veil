@@ -5,12 +5,20 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tokio::time::{interval, sleep};
 use tokio_tungstenite::tungstenite::Message;
 
 pub struct RealtimeHandle {
     pub stop: Arc<AtomicBool>,
     pub task: tokio::task::JoinHandle<()>,
+    pub sender: mpsc::UnboundedSender<String>,
+}
+
+impl RealtimeHandle {
+    pub fn send(&self, frame: String) -> bool {
+        self.sender.send(frame).is_ok()
+    }
 }
 
 impl RealtimeHandle {
@@ -32,7 +40,7 @@ fn ws_url(session: &Session) -> Option<String> {
     Some(url.to_string())
 }
 
-pub async fn run(core: Arc<Core>, stop: Arc<AtomicBool>) {
+pub async fn run(core: Arc<Core>, stop: Arc<AtomicBool>, mut outgoing: mpsc::UnboundedReceiver<String>) {
     let mut backoff = 1u64;
     loop {
         if stop.load(Ordering::SeqCst) { break; }
@@ -64,6 +72,14 @@ pub async fn run(core: Arc<Core>, stop: Arc<AtomicBool>) {
                                 Some(Ok(Message::Close(_))) | None => break,
                                 Some(Err(_)) => break,
                                 _ => {}
+                            }
+                        }
+                        outbound = outgoing.recv() => {
+                            match outbound {
+                                Some(text) => {
+                                    if write.send(Message::Text(text.into())).await.is_err() { break; }
+                                }
+                                None => break,
                             }
                         }
                         _ = sleep(Duration::from_secs(1)) => {
