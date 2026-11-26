@@ -214,7 +214,7 @@ struct ComposerView: View {
         HStack(spacing: 8) {
             PhotosPicker(selection: $photoItem,
                          matching: .any(of: [.images, .videos]),
-                         preferredItemEncoding: .compatible) {
+                         preferredItemEncoding: .automatic) {
                 trayLabel("Photo or video", icon: "photo.on.rectangle")
             }
             Button {
