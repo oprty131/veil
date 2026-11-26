@@ -163,20 +163,29 @@ struct MediaAttachmentView: View {
         var request = URLRequest(url: remote)
         request.cachePolicy = .returnCacheDataElseLoad
         request.timeoutInterval = 20
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let decoded = MediaImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            image = decoded
-            displayURL = remote
-            if let cached = cacheImage(data) {
-                localURL = cached
-            } else {
-                localURL = remote
+        for attempt in 0..<2 {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let decoded = MediaImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+                image = decoded
+                displayURL = remote
+                if let cached = cacheImage(data) {
+                    localURL = cached
+                } else {
+                    localURL = remote
+                }
+                return
+            } catch {
+                // Cloudflare returns 502 while the origin gateway reconnects;
+                // one short retry is usually enough and keeps the row from
+                // flashing an error.
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
             }
-        } catch {
-            await load()
         }
+        await load()
     }
 
     private func cacheImage(_ data: Data) -> URL? {
