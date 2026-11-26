@@ -26,13 +26,13 @@ jobs:
       - name: Archive iOS app
         run: |
           xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/VeilIOS.xcarchive" archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
-      - name: Package unsigned iOS IPA
+      - name: Package iOS IPA
         run: |
           set -euo pipefail
           mkdir -p dist/ios/Payload
           cp -R "$RUNNER_TEMP/VeilIOS.xcarchive/Products/Applications/Veil.app" dist/ios/Payload/
           cd dist/ios
-          zip -qry ../Veil-iOS-unsigned.ipa Payload
+          zip -qry ../Veil-iOS.ipa Payload
       - name: Archive macOS app
         run: |
           xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac.xcarchive" archive ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
@@ -41,12 +41,20 @@ jobs:
           set -euo pipefail
           mkdir -p dist/macos
           cp -R "$RUNNER_TEMP/VeilMac.xcarchive/Products/Applications/Veil.app" dist/macos/
+          # No Developer ID is available in CI. Ad-hoc signing keeps Apple
+          # silicon happy and removes the worst Gatekeeper "damaged" failure;
+          # it is still not notarized.
+          if codesign --force --deep --sign - dist/macos/Veil.app; then
+            codesign --verify --deep --strict --verbose=2 dist/macos/Veil.app
+          else
+            echo "warning: ad-hoc signing failed; shipping an unsigned app" >&2
+          fi
           cd dist/macos
-          ditto -c -k --sequesterRsrc --keepParent Veil.app ../Veil-macOS-unsigned.zip
+          ditto -c -k --sequesterRsrc --keepParent Veil.app ../Veil-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Veil-Apple
           path: |
-            dist/Veil-iOS-unsigned.ipa
-            dist/Veil-macOS-unsigned.zip
+            dist/Veil-iOS.ipa
+            dist/Veil-macOS.zip
           if-no-files-found: error
