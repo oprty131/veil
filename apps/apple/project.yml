@@ -25,6 +25,8 @@ targetTemplates:
       base:
         PRODUCT_NAME: VeilCore
         PRODUCT_MODULE_NAME: VeilCore
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.VeilCore
+        GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
         DEFINES_MODULE: YES
         SWIFT_INCLUDE_PATHS:
@@ -63,6 +65,8 @@ targetTemplates:
       base:
         PRODUCT_NAME: VeilUI
         PRODUCT_MODULE_NAME: VeilUI
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.VeilUI
+        GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
         DEFINES_MODULE: YES
     dependencies:
