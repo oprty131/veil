@@ -124,7 +124,7 @@ public final class CallController {
         }
         callId = nil
         joined = false
-        capturer?.stopCapture()
+        await capturer?.stopCapture()
         capturer = nil
         pub?.close()
         sub?.close()
