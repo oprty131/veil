@@ -37,6 +37,7 @@ public enum VeilEvent {
     case typing(conversationId: String, userId: String, state: String)
     case read(conversationId: String, userId: String, upToSeq: String)
     case presence(userId: String, online: Bool, lastSeenAt: String?)
+    case profileUpdated(User)
     case sessionUpdated(ServerSession)
     case callRing(CallSummary)
     case callState(CallSummary)
@@ -74,6 +75,8 @@ public enum VeilEvent {
             if let frame = decode(PresenceFrame.self) {
                 return .presence(userId: frame.userId, online: frame.online, lastSeenAt: frame.lastSeenAt)
             }
+        case "profile.updated":
+            if let user = decode(ProfileFrame.self)?.user { return .profileUpdated(user) }
         case "session.updated":
             if let session = decode(ServerSession.self) { return .sessionUpdated(session) }
         case "call.ring":
@@ -106,3 +109,4 @@ private struct TypingFrame: Codable { let conversationId: String; let userId: St
 private struct ReadFrame: Codable { let conversationId: String; let userId: String; let upToSeq: String }
 private struct PresenceFrame: Codable { let userId: String; let online: Bool; let lastSeenAt: String? }
 private struct CallFrame: Codable { let call: CallSummary }
+private struct ProfileFrame: Codable { let user: User }

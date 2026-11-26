@@ -620,6 +620,15 @@ public final class AppModel: ObservableObject {
             } else {
                 peerTyping.remove(conversationId)
             }
+        case .profileUpdated(let user):
+            if user.id == me, let current = session {
+                let updated = ServerSession(baseURL: current.baseURL, accessToken: current.accessToken,
+                                            refreshToken: current.refreshToken, deviceId: current.deviceId,
+                                            user: user)
+                session = updated
+                SessionStore.shared.saveSession(updated)
+            }
+            conversations = conversations.map { $0.replacingMember(user) }
         case .sessionUpdated(let updated):
             session = updated
             SessionStore.shared.saveSession(updated)

@@ -224,6 +224,7 @@ export const WsServerFrame = z.discriminatedUnion("t", [
   z.object({ t: z.literal("typing"), conversationId: z.string(), userId: z.string(), state: z.enum(["start", "stop"]) }),
   z.object({ t: z.literal("read"), conversationId: z.string(), userId: z.string(), upToSeq: z.string() }),
   z.object({ t: z.literal("presence"), userId: z.string(), online: z.boolean(), lastSeenAt: z.string().nullable() }),
+  z.object({ t: z.literal("profile.updated"), user: UserDto }),
   z.object({ t: z.literal("call.ring"), call: CallDto }),
   z.object({ t: z.literal("call.state"), call: CallDto }),
   z.object({ t: z.literal("call.signal"), callId: z.string(), from: z.string(), data: z.record(z.string(), z.unknown()) }),

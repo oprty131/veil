@@ -57,7 +57,7 @@ export async function buildServer(): Promise<Server> {
   registerMiscRoutes(app, { cache });
   registerDownloadRoutes(app);
   registerWebRoutes(app);
-  registerAuthRoutes(app, { cache });
+  registerAuthRoutes(app, { cache, hub });
   registerConversationRoutes(app, { cache, hub });
   registerServerRoutes(app, { cache });
   registerMessageRoutes(app, { cache, hub });

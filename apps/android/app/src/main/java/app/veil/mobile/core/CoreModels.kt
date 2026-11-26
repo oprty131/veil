@@ -127,6 +127,9 @@ data class CallToken(
 data class CallFrame(val call: Call)
 
 @Serializable
+data class ProfileFrame(val user: User)
+
+@Serializable
 data class ServerSession(
     @SerialName("baseUrl") val baseURL: String,
     val accessToken: String,

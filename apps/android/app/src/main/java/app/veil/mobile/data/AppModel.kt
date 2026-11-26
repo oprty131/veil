@@ -23,6 +23,7 @@ import app.veil.mobile.core.Message
 import app.veil.mobile.core.MessageFrame
 import app.veil.mobile.core.MessagePage
 import app.veil.mobile.core.OpenResult
+import app.veil.mobile.core.ProfileFrame
 import app.veil.mobile.core.SearchHit
 import app.veil.mobile.core.ServerSession
 import app.veil.mobile.core.User
@@ -697,6 +698,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 session = updated
                 store.saveSession(updated)
             }
+            "profile.updated" -> {
+                val user = decode<ProfileFrame>(data)?.user
+                if (user != null) applyProfile(user)
+            }
             "call.ring" -> decode<CallFrame>(data)?.call?.let { call ->
                 if (call.initiatorId != me && call.status == "ringing" && activeCall == null) {
                     incomingCall = call
@@ -744,6 +749,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private inline fun <reified T> decode(data: JSONObject): T? =
         runCatching { serial.decodeFromString<T>(data.toString()) }.getOrNull()
+
+    private fun applyProfile(user: User) {
+        if (user.id == me) {
+            val current = session
+            if (current != null) {
+                val updated = current.copy(user = user)
+                session = updated
+                store.saveSession(updated)
+            }
+        }
+        conversations = conversations.map { conversation ->
+            conversation.copy(
+                members = conversation.members.map { member -> if (member.id == user.id) user else member },
+            )
+        }
+    }
 
     private fun insert(message: Message) {
         val id = message.conversationId

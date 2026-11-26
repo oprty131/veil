@@ -47,7 +47,11 @@ export type UploadedAttachment = {
   sha256: string;
 };
 
-export async function storeUpload(part: MultipartFile, uploaderId: string): Promise<UploadedAttachment> {
+export async function storeUpload(
+  part: MultipartFile,
+  uploaderId: string,
+  options: { keepLocal?: boolean } = {},
+): Promise<UploadedAttachment> {
   const mime = (part.mimetype || "application/octet-stream").toLowerCase();
   if (mime.startsWith("video/") || mime.startsWith("image/")) {
     if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mime)) throw badRequest("Unsupported mime type");
@@ -90,9 +94,11 @@ export async function storeUpload(part: MultipartFile, uploaderId: string): Prom
     try {
       await b2Put(key, createReadStream(absolute), mime, bytes);
       storage = "b2";
-      // B2 is the source of truth. The local file is only an upload spool and
-      // must not remain on the application disk after the object is durable.
-      await unlink(absolute).catch(() => undefined);
+      // B2 remains the durable source of truth. Avatars and other hot media can
+      // keep the local upload as a read-through cache so image rendering does
+      // not spend a B2 Class B transaction on every view (and keeps working
+      // when the account's daily download cap is reached).
+      if (!options.keepLocal) await unlink(absolute).catch(() => undefined);
     } catch (err) {
       // With B2 configured, media is B2-only. Never silently fall back to the
       // application disk: fail the upload and let the client retry instead.

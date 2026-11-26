@@ -3,6 +3,7 @@ import { z } from "zod";
 import { LoginInput, RefreshInput, RegisterInput } from "@veil/protocol";
 import { config } from "../config.js";
 import type { Cache } from "../cache.js";
+import type { Hub } from "../realtime/hub.js";
 import {
   loginUser,
   publicUserById,
@@ -22,8 +23,19 @@ const ProfileInput = z.object({
   avatarUrl: z.string().url().max(500).nullable().optional(),
 });
 
-export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache }): void {
+export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; hub: Hub }): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });
+
+  async function notifyProfile(user: Awaited<ReturnType<typeof publicUserById>>): Promise<void> {
+    if (!user) return;
+    const peers = await q<{ user_id: string }>(
+      "select distinct m2.user_id from conversation_members m1 " +
+        "join conversation_members m2 on m2.conversation_id = m1.conversation_id " +
+        "where m1.user_id = $1 and m2.user_id <> $1",
+      [user.id],
+    ).catch(() => []);
+    await deps.hub.deliver([user.id, ...peers.map((p) => p.user_id)], { t: "profile.updated", user });
+  }
 
   app.post("/v1/auth/register", async (req) => {
     await rateLimit(deps.cache, "register:" + clientIp(req), 12, 60);
@@ -69,25 +81,29 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache })
           [input.displayName ?? null, input.avatarUrl, req.auth!.sub],
         );
     if (!rows.length) throw notFound("User not found");
-    return publicUserById(req.auth!.sub);
+    const user = await publicUserById(req.auth!.sub);
+    await notifyProfile(user);
+    return user;
   });
 
   app.post("/v1/users/me/avatar", { preHandler: authenticate }, async (req) => {
     const part = await req.file({ limits: { fileSize: config.avatarMaxBytes } });
     if (!part) throw badRequest("No image uploaded (expected multipart field 'file')");
     if (!part.mimetype.toLowerCase().startsWith("image/")) throw badRequest("Avatar must be an image");
-    const uploaded = await storeUpload(part, req.auth!.sub);
+    const uploaded = await storeUpload(part, req.auth!.sub, { keepLocal: true });
     await q("update users set avatar_url = $1, updated_at = now() where id = $2", [
       "/v1/media/" + uploaded.id,
       req.auth!.sub,
     ]);
     const user = await publicUserById(req.auth!.sub);
     if (!user) throw notFound("User not found");
+    await notifyProfile(user);
     return user;
   });
 
   app.delete("/v1/users/me/avatar", { preHandler: authenticate }, async (req) => {
     await q("update users set avatar_url = null, updated_at = now() where id = $1", [req.auth!.sub]);
+    await notifyProfile(await publicUserById(req.auth!.sub));
     return { ok: true };
   });
 

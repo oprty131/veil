@@ -1,8 +1,9 @@
 import type { FastifyBaseLogger, FastifyReply } from "fastify";
 import { createReadStream } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { notFound } from "../errors.js";
 import { b2Get } from "../storage/b2.js";
-import { attachmentPath, cacheTelegramMedia, type DownloadAttachment } from "./media.js";
+import { attachmentPath, cacheTelegramMedia, storagePath, type DownloadAttachment } from "./media.js";
 import { downloadFile } from "./telegram.js";
 
 /** Stream an attachment from local disk, B2, or the legacy Telegram archive. */
@@ -27,6 +28,15 @@ export async function deliverAttachment(
     try {
       const object = await b2Get(attachment.storage_key);
       if (object.contentType) reply.type(object.contentType);
+      // Images are small and hot (avatars, message photos). Read them once,
+      // retain a local copy, and serve future requests from disk instead of
+      // spending a B2 Class B transaction per render.
+      if (attachment.kind === "image" && Number(attachment.bytes) <= 20 * 1024 * 1024) {
+        const buffer = Buffer.from(await new Response(object.body).arrayBuffer());
+        await writeFile(storagePath(attachment.storage_key), buffer).catch(() => undefined);
+        reply.header("content-length", String(buffer.length));
+        return reply.send(buffer);
+      }
       return reply.send(object.body);
     } catch (err) {
       log.error({ err, attachmentId: attachment.id }, "B2 media fetch failed");

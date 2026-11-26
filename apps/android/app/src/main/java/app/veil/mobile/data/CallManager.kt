@@ -146,7 +146,12 @@ class CallManager(
     }
 
     fun setCamera(enabled: Boolean) {
-        val track = videoTrack ?: throw IllegalStateException("This call has no camera track.")
+        if (enabled && videoTrack == null) {
+            val created = factory ?: throw IllegalStateException("The call is not ready yet.")
+            val egl = eglBase ?: throw IllegalStateException("The call is not ready yet.")
+            startCamera(created, egl)
+        }
+        val track = videoTrack ?: throw IllegalStateException("This device has no usable camera.")
         track.setEnabled(enabled)
     }
 
@@ -262,23 +267,43 @@ class CallManager(
     }
 
     private fun startCamera(created: PeerConnectionFactory, egl: EglBase) {
-        val enumerator = Camera2Enumerator(context)
-        val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
-            ?: enumerator.deviceNames.firstOrNull()
-            ?: return
-        val camera = enumerator.createCapturer(name, null) ?: return
-        capturer = camera
-        val source = created.createVideoSource(false)
-        videoSource = source
-        val helper = SurfaceTextureHelper.create("VeilCapture", egl.eglBaseContext)
-        textureHelper = helper
-        camera.initialize(helper, context, source.capturerObserver)
-        camera.startCapture(1280, 720, 30)
-        val track = created.createVideoTrack("veil-video", source)
-        videoTrack = track
-        localVideo = track
-        pub?.addTrack(track)
-        onTracksChanged()
+        try {
+            val enumerator = Camera2Enumerator(context)
+            val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+                ?: enumerator.deviceNames.firstOrNull()
+                ?: return
+            val camera = enumerator.createCapturer(name, null) ?: return
+            val formats = enumerator.getSupportedFormats(name) ?: emptyList()
+            val preferred = formats
+                .filter { it.width <= 1280 && it.height <= 720 }
+                .maxByOrNull { it.width * it.height }
+                ?: formats.minByOrNull { it.width * it.height }
+            val width = preferred?.width ?: 640
+            val height = preferred?.height ?: 480
+            val fps = preferred?.framerate?.max?.coerceIn(15, 30) ?: 30
+
+            capturer = camera
+            val source = created.createVideoSource(false)
+            videoSource = source
+            val helper = SurfaceTextureHelper.create("VeilCapture", egl.eglBaseContext)
+            textureHelper = helper
+            camera.initialize(helper, context, source.capturerObserver)
+            try {
+                camera.startCapture(width, height, fps)
+            } catch (first: Throwable) {
+                // Some devices reject a negotiated size even though it is listed.
+                // Keep the audio call alive and retry with the conservative size.
+                runCatching { camera.stopCapture() }
+                camera.startCapture(640, 480, 24)
+            }
+            val track = created.createVideoTrack("veil-video", source)
+            videoTrack = track
+            localVideo = track
+            pub?.addTrack(track)
+            onTracksChanged()
+        } catch (error: Throwable) {
+            status("connecting", error.message ?: "The camera could not start; continuing with voice.")
+        }
     }
 
     private fun publish() {
