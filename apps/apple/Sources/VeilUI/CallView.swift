@@ -249,15 +249,15 @@ private struct VeilVideoView: UIViewRepresentable {
 
     func updateUIView(_ view: LKRTCMTLVideoView, context: Context) {
         if context.coordinator.track !== track {
-            context.coordinator.track?.removeRenderer(view)
+            context.coordinator.track?.remove(view)
             context.coordinator.track = track
-            track?.addRenderer(view)
+            track?.add(view)
         }
         view.transform = mirror ? CGAffineTransform(scaleX: -1, y: 1) : .identity
     }
 
     static func dismantleUIView(_ view: LKRTCMTLVideoView, coordinator: Coordinator) {
-        coordinator.track?.removeRenderer(view)
+        coordinator.track?.remove(view)
     }
 }
 #elseif os(macOS)
@@ -278,15 +278,15 @@ private struct VeilVideoView: NSViewRepresentable {
 
     func updateNSView(_ view: LKRTCMTLVideoView, context: Context) {
         if context.coordinator.track !== track {
-            context.coordinator.track?.removeRenderer(view)
+            context.coordinator.track?.remove(view)
             context.coordinator.track = track
-            track?.addRenderer(view)
+            track?.add(view)
         }
         view.layer?.transform = mirror ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
     }
 
     static func dismantleNSView(_ view: LKRTCMTLVideoView, coordinator: Coordinator) {
-        coordinator.track?.removeRenderer(view)
+        coordinator.track?.remove(view)
     }
 }
 #endif
