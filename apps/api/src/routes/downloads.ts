@@ -93,8 +93,24 @@ export function registerDownloadRoutes(app: FastifyInstance): void {
     const local = storagePath(release.key);
     const localStat = await stat(local).catch(() => null);
     if (localStat?.isFile()) {
-      reply.header("content-length", String(localStat.size));
       reply.header("accept-ranges", "bytes");
+      const range = req.headers.range;
+      const match = typeof range === "string" ? /^bytes=(\d*)-(\d*)$/.exec(range) : null;
+      if (match) {
+        const size = localStat.size;
+        let start = match[1] ? Number(match[1]) : size - Number(match[2] || 0);
+        let end = match[1] && match[2] ? Number(match[2]) : size - 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
+          reply.code(416).header("content-range", "bytes */" + size);
+          return reply.send();
+        }
+        end = Math.min(end, size - 1);
+        reply.code(206);
+        reply.header("content-range", "bytes " + start + "-" + end + "/" + size);
+        reply.header("content-length", String(end - start + 1));
+        return reply.send(createReadStream(local, { start, end }));
+      }
+      reply.header("content-length", String(localStat.size));
       return reply.send(createReadStream(local));
     }
     if (!b2Enabled()) throw unavailable("Download storage is not configured");
