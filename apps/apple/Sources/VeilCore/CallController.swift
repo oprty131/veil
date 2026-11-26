@@ -58,7 +58,7 @@ public final class CallController {
             self.sub = sub
             pub.add(audio, streamIds: ["veil"])
             if videoMode {
-                await startCamera(factory: factory, pub: pub)
+                try await startCamera(factory: factory, pub: pub)
             }
             send(["type": "join"])
             joinTimeout = Task { [weak self] in
@@ -263,7 +263,28 @@ public final class CallController {
         model?.bumpCallRevision()
     }
 
-    private func startCamera(factory: LKRTCPeerConnectionFactory, pub: LKRTCPeerConnection) async {
+    private func requestCameraAccess() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .video) { granted in
+                    continuation.resume(returning: granted)
+                }
+            }
+        default:
+            return false
+        }
+    }
+
+    private func startCamera(factory: LKRTCPeerConnectionFactory, pub: LKRTCPeerConnection) async throws {
+        // AVFoundation does not show the system camera prompt just because a
+        // capture session starts. Without this explicit request the first
+        // video call can fail before the user ever sees a permission dialog.
+        guard await requestCameraAccess() else {
+            throw CallError.cameraDenied
+        }
         let source = factory.videoSource()
         let track = factory.videoTrack(with: source, trackId: "veil-video")
         videoSource = source
@@ -327,12 +348,14 @@ public final class CallController {
 private enum CallError: LocalizedError {
     case notConnected
     case noCamera
+    case cameraDenied
     case screenShareUnavailable
 
     var errorDescription: String? {
         switch self {
         case .notConnected: return "The call is not connected."
         case .noCamera: return "This call has no camera track."
+        case .cameraDenied: return "Camera access is off. Enable Camera for Veil in Settings and try again."
         case .screenShareUnavailable: return "Screen sharing is not available on this build yet."
         }
     }
