@@ -1,6 +1,9 @@
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { b2Enabled } from "../config.js";
 import { notFound, unavailable } from "../errors.js";
+import { storagePath } from "../services/media.js";
 import { b2Get } from "../storage/b2.js";
 
 type Release = {
@@ -14,17 +17,17 @@ type Release = {
 };
 
 const checksums = [
-  "492e7590a87f625ea6abc3cf9b64628aa8d206a45f5eb011ad3418e12a389011  Veil-android.apk",
+  "e7c771e7571bee55ff2aba09270d9ed02c842891108df4e01efe184f2ab0c77c  Veil-android.apk",
   "2ccfecfacb578bb1a95696ddfe212c3e34604bcf2f4570da0c3f235c93a33d2a  Veil-Windows.zip",
-  "8ecc148c23d8913a4c7d3bc218b17dca97d6d536edef1e6740d53fe5c8b9b811  Veil-iOS.ipa",
-  "365fc991fd4861772618ddc5ac5a7898b52b0c789a1b0313efce4c23b5a1a01b  Veil-macOS.zip",
+  "76a0df986a3c1607eb19fb70ca17cabe58030180a3387f589c7185912ba8f98a  Veil-iOS.ipa",
+  "0e6ca9dc34d4d306125e5873cb1712d0fe2c8895bfe46491d316de3b1748cb18  Veil-macOS.zip",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
   "Veil-android.apk": {
     key: "downloads/Veil-android.apk",
-    size: 65_128_528,
-    sha256: "492e7590a87f625ea6abc3cf9b64628aa8d206a45f5eb011ad3418e12a389011",
+    size: 65_275_984,
+    sha256: "e7c771e7571bee55ff2aba09270d9ed02c842891108df4e01efe184f2ab0c77c",
     type: "application/vnd.android.package-archive",
     filename: "Veil-android.apk",
     cacheControl: "public, max-age=31536000, immutable",
@@ -39,16 +42,16 @@ const releases: Record<string, Release> = {
   },
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
-    size: 10_748_791,
-    sha256: "8ecc148c23d8913a4c7d3bc218b17dca97d6d536edef1e6740d53fe5c8b9b811",
+    size: 10_431_286,
+    sha256: "76a0df986a3c1607eb19fb70ca17cabe58030180a3387f589c7185912ba8f98a",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS.zip": {
     key: "downloads/Veil-macOS.zip",
-    size: 21_554_607,
-    sha256: "365fc991fd4861772618ddc5ac5a7898b52b0c789a1b0313efce4c23b5a1a01b",
+    size: 21_556_055,
+    sha256: "0e6ca9dc34d4d306125e5873cb1712d0fe2c8895bfe46491d316de3b1748cb18",
     type: "application/zip",
     filename: "Veil-macOS.zip",
     cacheControl: "public, max-age=31536000, immutable",
@@ -82,7 +85,19 @@ export function registerDownloadRoutes(app: FastifyInstance): void {
       reply.header("content-length", String(Buffer.byteLength(release.content)));
       return reply.send(release.content);
     }
-    if (!release.key || !b2Enabled()) throw unavailable("Download storage is not configured");
+    if (!release.key) throw unavailable("Download storage is not configured");
+
+    // Instabox keeps release files on its local disk. This keeps big downloads
+    // off Oracle and off B2 (whose free download cap can be exhausted), while
+    // the dl.peeky.cc Worker still provides the Cloudflare edge cache.
+    const local = storagePath(release.key);
+    const localStat = await stat(local).catch(() => null);
+    if (localStat?.isFile()) {
+      reply.header("content-length", String(localStat.size));
+      reply.header("accept-ranges", "bytes");
+      return reply.send(createReadStream(local));
+    }
+    if (!b2Enabled()) throw unavailable("Download storage is not configured");
 
     try {
       const object = await b2Get(release.key);
