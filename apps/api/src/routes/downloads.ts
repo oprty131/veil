@@ -17,41 +17,41 @@ type Release = {
 };
 
 const checksums = [
-  "0732ce0b9ffe9ddb6146f3458f1bfa97ad3463049e6be6c17852d15f1d64b0c6  Veil-android.apk",
-  "0e4718bf6df40a682addc9ca2765cfd3c76767bb556803c3f43e423a58cecabe  Veil-Windows.zip",
-  "59cba544300d152e5329a96761636572765af2d69c07c1f35db9657de7fb3c5b  Veil-iOS.ipa",
-  "18e8f3b665416b3d0f596c404cde9636dc94e3074f8c2ed471f2e687c29db424  Veil-macOS.zip",
+  "6019a704400a193a79d7dcfe8c61d4abde023bbbac1468742b53390a68fa4c95  Veil-android.apk",
+  "1fe2d6a3f0d120d76cbaed71657936fa70ee85df607b2633adc4e7128712e19b  Veil-Windows.zip",
+  "9c91c50baf9088d735c178a0c9da69c30b0d35f4f572d5555c8e81e54fcf8657  Veil-iOS.ipa",
+  "51e9d52f81d22331ffb03136a10328170e84f2625f5cd39c4f74e14d95d5b1cc  Veil-macOS.zip",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
   "Veil-android.apk": {
     key: "downloads/Veil-android.apk",
-    size: 65_275_984,
-    sha256: "0732ce0b9ffe9ddb6146f3458f1bfa97ad3463049e6be6c17852d15f1d64b0c6",
+    size: 87_795_951,
+    sha256: "6019a704400a193a79d7dcfe8c61d4abde023bbbac1468742b53390a68fa4c95",
     type: "application/vnd.android.package-archive",
     filename: "Veil-android.apk",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-Windows.zip": {
     key: "downloads/Veil-Windows.zip",
-    size: 75_261_046,
-    sha256: "0e4718bf6df40a682addc9ca2765cfd3c76767bb556803c3f43e423a58cecabe",
+    size: 75_300_051,
+    sha256: "1fe2d6a3f0d120d76cbaed71657936fa70ee85df607b2633adc4e7128712e19b",
     type: "application/zip",
     filename: "Veil-Windows.zip",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
-    size: 10_431_728,
-    sha256: "59cba544300d152e5329a96761636572765af2d69c07c1f35db9657de7fb3c5b",
+    size: 10_527_550,
+    sha256: "9c91c50baf9088d735c178a0c9da69c30b0d35f4f572d5555c8e81e54fcf8657",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS.zip": {
     key: "downloads/Veil-macOS.zip",
-    size: 21_558_370,
-    sha256: "18e8f3b665416b3d0f596c404cde9636dc94e3074f8c2ed471f2e687c29db424",
+    size: 21_758_682,
+    sha256: "51e9d52f81d22331ffb03136a10328170e84f2625f5cd39c4f74e14d95d5b1cc",
     type: "application/zip",
     filename: "Veil-macOS.zip",
     cacheControl: "public, max-age=31536000, immutable",

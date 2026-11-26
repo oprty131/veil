@@ -1,0 +1,13 @@
+name = "veil-site"
+main = "src/index.js"
+compatibility_date = "2026-11-26"
+
+# Exact routes keep the existing origin for anything we do not own.
+routes = [
+  { pattern = "veil.peeky.cc/", zone_name = "peeky.cc" },
+  { pattern = "veil.peeky.cc/index.html", zone_name = "peeky.cc" },
+]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
