@@ -58,7 +58,7 @@ struct ComposerView: View {
     @EnvironmentObject private var model: AppModel
     let conversation: Conversation
     @State private var photoItem: PhotosPickerItem?
-    @State private var showPhotoPicker = false
+    @State private var showAttachments = false
     @State private var showFileImporter = false
     @State private var pending: PendingAttachment?
     @State private var preview: PreviewImage?
@@ -72,8 +72,14 @@ struct ComposerView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
             }
+            if showAttachments {
+                attachmentTray
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             HStack(alignment: .bottom, spacing: 9) {
-                attachmentMenu
+                attachmentButton
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField(placeholder, text: $model.draft, axis: .vertical)
                         .textFieldStyle(.plain)
@@ -118,16 +124,15 @@ struct ComposerView: View {
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
             switch result {
             case .success(let url):
+                showAttachments = false
                 stageFile(url, kind: fileKind(url))
             case .failure(let error):
                 model.errorMessage = error.localizedDescription
             }
         }
-        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem,
-                      matching: .any(of: [.images, .videos]),
-                      preferredItemEncoding: .automatic)
         .onChange(of: photoItem) { item in
             guard let item else { return }
+            showAttachments = false
             Task { await importPhoto(item) }
         }
         .onDisappear {
@@ -187,38 +192,55 @@ struct ComposerView: View {
         }
     }
 
-    private var attachmentMenu: some View {
-        Menu {
-            Button { presentPhotoPicker() } label: {
-                Label("Photo or video", systemImage: "photo.on.rectangle")
-            }
-            Button { presentFileImporter() } label: {
-                Label("File", systemImage: "doc")
-            }
+    private var attachmentButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) { showAttachments.toggle() }
         } label: {
-            Image(systemName: "plus")
+            Image(systemName: showAttachments ? "xmark" : "plus")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(VeilTheme.muted)
                 .frame(width: 36, height: 36)
                 .background(VeilTheme.elevated.opacity(0.8), in: Circle())
                 .overlay(Circle().stroke(VeilTheme.border, lineWidth: 1))
         }
-        .fixedSize()
+        .buttonStyle(.plain)
         .veilHelp("Attach a photo, video or file")
     }
 
-    private func presentPhotoPicker() {
-        // Let the Menu finish dismissing before PhotosPicker asks UIKit for a
-        // presentation context; presenting from a closing Menu can silently fail.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { showPhotoPicker = true }
+    // A PhotosPicker placed directly in the hierarchy is reliable on iOS 16/17.
+    // The old version opened a Menu first, and presenting the system picker from
+    // a dismissing menu silently failed on some devices.
+    private var attachmentTray: some View {
+        HStack(spacing: 8) {
+            PhotosPicker(selection: $photoItem,
+                         matching: .any(of: [.images, .videos]),
+                         preferredItemEncoding: .compatible) {
+                trayLabel("Photo or video", icon: "photo.on.rectangle")
+            }
+            Button {
+                showAttachments = false
+                showFileImporter = true
+            } label: {
+                trayLabel("File", icon: "doc")
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+        }
     }
 
-    private func presentFileImporter() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { showFileImporter = true }
+    private func trayLabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.system(.caption, design: .rounded, weight: .medium))
+            .foregroundStyle(VeilTheme.text)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(VeilTheme.elevated, in: Capsule())
+            .overlay(Capsule().stroke(VeilTheme.border, lineWidth: 1))
     }
 
     private func send() {
         guard canSend else { return }
+        showAttachments = false
         if let pending {
             let caption = model.draft
             Task {
