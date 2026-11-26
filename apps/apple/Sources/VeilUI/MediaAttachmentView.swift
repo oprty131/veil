@@ -38,7 +38,19 @@ struct MediaAttachmentView: View {
                 .background(VeilTheme.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
             }
         }
-        .task(id: attachment.id) { await load() }
+        .task(id: attachment.id) {
+            // Video should start immediately over HTTP range requests instead of
+            // waiting for the Rust core to download the whole file first. The
+            // signed URL is public and short-lived; images/files keep the local
+            // cache path below.
+            if attachment.isVideo, let remote = remotePlaybackURL {
+                failed = false
+                localURL = remote
+                player = AVPlayer(url: remote)
+            } else {
+                await load()
+            }
+        }
         .onDisappear { player?.pause() }
     }
 
@@ -120,6 +132,13 @@ struct MediaAttachmentView: View {
         .background(VeilTheme.elevated.opacity(0.7), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(VeilTheme.border))
         .frame(maxWidth: 380)
+    }
+
+    private var remotePlaybackURL: URL? {
+        guard let url = URL(string: attachment.url),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        return url
     }
 
     private func load() async {

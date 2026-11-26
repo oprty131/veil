@@ -10,6 +10,8 @@ import os
 import re
 import tempfile
 import time
+import urllib.request
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +30,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 
 ENV_PATH = Path(os.environ.get("TELEGRAM_ENV", "/etc/veil/telegram.env"))
 MAX_UPLOAD = int(os.environ.get("TELEGRAM_GATEWAY_MAX_UPLOAD", str(2 * 1024 * 1024 * 1024)))
+BOT_API_MAX = int(os.environ.get("TELEGRAM_BOT_API_UPLOAD_MAX", str(49 * 1024 * 1024)))
+BOT_API_DISABLED = os.environ.get("TELEGRAM_BOT_API_DISABLE", "").lower() in {"1", "true", "yes"}
 CHUNK = 512 * 1024
 META_TTL = 120.0
 SESSION_DIR = Path(os.environ.get("TELEGRAM_SESSION_DIR", "/var/lib/veil-telegram"))
@@ -253,6 +257,42 @@ async def stream_range(bot: Bot, meta: Meta, start: int, length: int) -> AsyncIt
                 break
 
 
+
+
+def _bot_api_upload_blocking(token: str, path: str, filename: str, mime: str, caption: str) -> int:
+    boundary = "----veil" + uuid.uuid4().hex
+    safe_name = "".join("_" if c in "\r\n\"" else c for c in filename)
+
+    fields = [
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{CHAT_ID}\r\n".encode(),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n".encode(),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{safe_name}\"\r\nContent-Type: {mime}\r\n\r\n".encode(),
+    ]
+    with open(path, "rb") as handle:
+        payload = b"".join(fields) + handle.read() + f"\r\n--{boundary}--\r\n".encode()
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendDocument",
+        data=payload,
+        headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+    )
+    with urllib.request.urlopen(request, timeout=30 * 60) as response:
+        result = json.loads(response.read().decode())
+    if not result.get("ok"):
+        raise RuntimeError(result.get("description", "bot api upload failed"))
+    return int(result["result"]["message_id"])
+
+
+async def bot_api_upload(bot: Bot, path: str, filename: str, mime: str, caption: str) -> int:
+    """Upload small media through the Bot API HTTP endpoint.
+
+    The Bot API is materially faster than a single MTProto upload from some
+    hosts, and Telegram treats the resulting message exactly like one sent by
+    Telethon: the same bot owns it, so either gateway can read it back later.
+    Larger files still use MTProto because the Bot API caps uploads at 50 MB.
+    """
+    return await asyncio.to_thread(_bot_api_upload_blocking, bot.token, path, filename, mime, caption)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await start_bots()
@@ -307,18 +347,26 @@ async def upload(request: Request):
         bot.active_uploads += 1
         try:
             caption = "Veil media" + ((" · " + attachment_id) if attachment_id else "")
-            message = await bot.client.send_file(
-                bot.entity,
-                tmp_path,
-                caption=caption,
-                force_document=True,
-                mime_type=mime,
-                attributes=[DocumentAttributeFilename(filename)],
-                supports_streaming=mime.startswith("video/"),
-            )
+            message_id = None
+            if not BOT_API_DISABLED and total <= BOT_API_MAX:
+                try:
+                    message_id = await bot_api_upload(bot, tmp_path, filename, mime, caption)
+                except Exception:
+                    log.warning("bot api upload failed; retrying with mtproto", exc_info=True)
+            if message_id is None:
+                message = await bot.client.send_file(
+                    bot.entity,
+                    tmp_path,
+                    caption=caption,
+                    force_document=True,
+                    mime_type=mime,
+                    attributes=[DocumentAttributeFilename(filename)],
+                    supports_streaming=mime.startswith("video/"),
+                )
+                message_id = int(message.id)
         finally:
             bot.active_uploads -= 1
-        return {"botId": bot.bot_id, "messageId": int(message.id), "botUsername": bot.username}
+        return {"botId": bot.bot_id, "messageId": message_id, "botUsername": bot.username}
     except HTTPException:
         raise
     except Exception as exc:

@@ -9,9 +9,12 @@ export type TelegramGatewayUpload = {
 };
 
 /**
- * Upload an already-spooled file to the Oracle MTProto gateway. The gateway
- * owns bot selection and returns the channel message that now stores the bytes.
- * Nothing is retained on the API host after this call.
+ * Upload an already-spooled file to the MTProto gateway. The gateway owns bot
+ * selection and returns the channel message that now stores the bytes.
+ *
+ * A nearby gateway (same host/region as the API) avoids the old double upload
+ * across the public internet. If it is unavailable, the Oracle gateway remains
+ * a safety net; both use the same bot accounts and storage keys.
  */
 export async function uploadToTelegramGateway(input: {
   path: string;
@@ -21,7 +24,29 @@ export async function uploadToTelegramGateway(input: {
   attachmentId: string;
 }): Promise<TelegramGatewayUpload> {
   if (!telegramGatewayEnabled()) throw new Error("Telegram gateway is not configured");
-  const target = new URL(config.telegramGateway.url + "/internal/upload");
+  const targets = [config.telegramGateway.url, config.telegramGateway.fallbackUrl]
+    .filter((value, index, all) => Boolean(value) && all.indexOf(value) === index);
+  const errors: string[] = [];
+  for (const base of targets) {
+    try {
+      return await uploadOnce(base, input);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn("[media] Telegram gateway upload failed; trying next endpoint", base, message);
+      errors.push(base + ": " + message);
+    }
+  }
+  throw new Error("Telegram gateway upload failed: " + errors.join("; "));
+}
+
+function uploadOnce(base: string, input: {
+  path: string;
+  filename: string;
+  mime: string;
+  bytes: number;
+  attachmentId: string;
+}): Promise<TelegramGatewayUpload> {
+  const target = new URL(base + "/internal/upload");
   const transport = target.protocol === "https:" ? https : http;
   const filename = Buffer.from(input.filename, "utf8").toString("base64url");
 
@@ -37,7 +62,7 @@ export async function uploadToTelegramGateway(input: {
           "x-veil-attachment-id": input.attachmentId,
           "content-length": String(input.bytes),
         },
-        timeout: 30 * 60 * 1000,
+        timeout: 2 * 60 * 60 * 1000,
       },
       (response) => {
         const chunks: Buffer[] = [];

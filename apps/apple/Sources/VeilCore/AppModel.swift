@@ -247,23 +247,34 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    public func sendAttachment(_ url: URL, kind: String, caption: String? = nil) async {
-        guard let core, let id = selectedId else { return }
+    @discardableResult
+    public func sendAttachment(_ url: URL, kind: String, caption: String? = nil) async -> Bool {
+        guard let core, let id = selectedId else { return false }
         isUploading = true
         defer { isUploading = false }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         do {
             let name = url.lastPathComponent.isEmpty ? "attachment" : url.lastPathComponent
-            let temp = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString + "-" + name)
-            try FileManager.default.copyItem(at: url, to: temp)
-            defer { try? FileManager.default.removeItem(at: temp) }
+            // The composer already stages picks in the app temp directory. Reuse
+            // that file instead of copying a large video a second time; files from
+            // other callers still get a stable copy before the core reads them.
+            let alreadyStaged = url.path.hasPrefix(FileManager.default.temporaryDirectory.path)
+            var uploadURL = url
+            var copied: URL?
+            if !alreadyStaged {
+                let temp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString + "-" + name)
+                try FileManager.default.copyItem(at: url, to: temp)
+                uploadURL = temp
+                copied = temp
+            }
+            defer { if let copied { try? FileManager.default.removeItem(at: copied) } }
             let ext = url.pathExtension
             let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? (kind == "video" ? "video/mp4" : "application/octet-stream")
             let message = try await core.sendDecodable(Message.self, command: "message.upload", [
                 "conversationId": id,
-                "path": temp.path,
+                "path": uploadURL.path,
                 "filename": name,
                 "mime": mime,
                 "kind": kind,
@@ -271,8 +282,10 @@ public final class AppModel: ObservableObject {
                 "clientId": UUID().uuidString.lowercased(),
             ])
             insert(message)
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 

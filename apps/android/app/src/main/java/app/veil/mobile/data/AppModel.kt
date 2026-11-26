@@ -167,7 +167,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private suspend fun iceServersFor(id: String): List<PeerConnection.IceServer> {
         val token = call<CallToken>("call.token", mapOf("id" to id))
         return token.iceServers.flatMap { server ->
-            server.urls.map { url -> PeerConnection.IceServer(url, server.username, server.credential) }
+            server.urls.map { url ->
+                // STUN entries have no username/credential. Passing nulls to the
+                // three-argument constructor makes WebRTC throw "username == null"
+                // (seen as "Call could not connect" on Android). Build the server
+                // conditionally so STUN stays unauthenticated and TURN keeps creds.
+                val builder = PeerConnection.IceServer.builder(url)
+                server.username?.takeIf { it.isNotBlank() }?.let(builder::setUsername)
+                server.credential?.takeIf { it.isNotBlank() }?.let(builder::setPassword)
+                builder.createIceServer()
+            }
         }
     }
 
@@ -332,47 +341,47 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendAttachment(uri: Uri, kind: String) {
-        val conversationId = selectedId ?: return
-        if (isUploading) return
-        viewModelScope.launch {
-            isUploading = true
-            var temp: File? = null
-            try {
-                val resolver = getApplication<Application>().contentResolver
-                val name = (displayName(uri) ?: "attachment").replace('/', '_').replace('\\', '_')
-                val mime = resolver.getType(uri) ?: when (kind) {
-                    "image" -> "image/jpeg"
-                    "video" -> "video/mp4"
-                    else -> "application/octet-stream"
-                }
-                val upload = File(getApplication<Application>().cacheDir, UUID.randomUUID().toString() + "-" + name)
-                temp = upload
-                withContext(Dispatchers.IO) {
-                    resolver.openInputStream(uri)?.use { input ->
-                        upload.outputStream().use { output -> input.copyTo(output) }
-                    } ?: throw IllegalStateException("That file could not be opened")
-                }
-                val message = call<Message>(
-                    "message.upload",
-                    mapOf(
-                        "conversationId" to conversationId,
-                        "path" to upload.absolutePath,
-                        "filename" to name,
-                        "mime" to mime,
-                        "kind" to kind,
-                        "caption" to "",
-                        "clientId" to UUID.randomUUID().toString(),
-                    ),
-                )
-                insert(message)
-                markRead(conversationId)
-            } catch (failure: Throwable) {
-                error = messageOf(failure)
-            } finally {
-                isUploading = false
-                temp?.delete()
+    suspend fun sendAttachment(uri: Uri, kind: String, caption: String = ""): Boolean {
+        val conversationId = selectedId ?: return false
+        if (isUploading) return false
+        isUploading = true
+        var temp: File? = null
+        return try {
+            val resolver = getApplication<Application>().contentResolver
+            val name = (displayName(uri) ?: "attachment").replace('/', '_').replace('\\', '_')
+            val mime = resolver.getType(uri) ?: when (kind) {
+                "image" -> "image/jpeg"
+                "video" -> "video/mp4"
+                else -> "application/octet-stream"
             }
+            val upload = File(getApplication<Application>().cacheDir, UUID.randomUUID().toString() + "-" + name)
+            temp = upload
+            withContext(Dispatchers.IO) {
+                resolver.openInputStream(uri)?.use { input ->
+                    upload.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("That file could not be opened")
+            }
+            val message = call<Message>(
+                "message.upload",
+                mapOf(
+                    "conversationId" to conversationId,
+                    "path" to upload.absolutePath,
+                    "filename" to name,
+                    "mime" to mime,
+                    "kind" to kind,
+                    "caption" to caption.trim(),
+                    "clientId" to UUID.randomUUID().toString(),
+                ),
+            )
+            insert(message)
+            markRead(conversationId)
+            true
+        } catch (failure: Throwable) {
+            error = messageOf(failure)
+            false
+        } finally {
+            isUploading = false
+            temp?.delete()
         }
     }
 

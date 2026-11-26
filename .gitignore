@@ -31,3 +31,8 @@ apps/windows/Veil.Windows/native/
 
 # Rust
 native/veil-core/target/
+
+# Local runtime state (Telegram gateway sessions, local media cache)
+.runtime/
+
+__pycache__/

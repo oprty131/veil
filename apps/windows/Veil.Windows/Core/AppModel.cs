@@ -504,10 +504,10 @@ public sealed class AppModel : ObservableObject, IDisposable
         }
     }
 
-    public async Task SendAttachmentAsync(string path, string kind)
+    public async Task<bool> SendAttachmentAsync(string path, string kind, string caption = "")
     {
         var conversation = SelectedConversation;
-        if (conversation is null) return;
+        if (conversation is null) return false;
         try
         {
             var message = await Core.SendAsync<Message>("message.upload", new
@@ -517,15 +517,17 @@ public sealed class AppModel : ObservableObject, IDisposable
                 filename = Path.GetFileName(path),
                 mime = MimeFor(path),
                 kind,
-                caption = "",
+                caption = caption.Trim(),
                 clientId = Guid.NewGuid().ToString(),
             });
             if (SelectedConversation?.Id == conversation.Id) AddMessage(message, conversation);
             await MarkReadAsync(conversation);
+            return true;
         }
         catch (Exception error)
         {
             Error = error.Message;
+            return false;
         }
     }
 

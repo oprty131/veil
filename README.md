@@ -169,11 +169,11 @@ Message sends are idempotent on `(conversation_id, sender_id, clientId)`. The We
 
 ## Telegram cold storage
 
-When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` are set, the archive worker gzips older message ranges into versioned JSON documents and uploads them with `sendDocument`. Bodies are replaced by tombstones; reads hydrate them back transparently. Live media uses a separate MTProto gateway so files up to 2 GB can be stored and streamed without an Oracle cache; see [docs/MEDIA_STORAGE.md](docs/MEDIA_STORAGE.md).
+When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` are set, the archive worker gzips older message ranges into versioned JSON documents and uploads them with `sendDocument`. Bodies are replaced by tombstones; reads hydrate them back transparently. Live media goes through a local Telegram gateway (with Oracle fallback): files up to 49 MiB use the Bot API fast path, larger files use MTProto up to 2 GB, and no gateway keeps a media cache. Small videos and images can be cached by Cloudflare; apps also keep a bounded local image/file cache. See [docs/MEDIA_STORAGE.md](docs/MEDIA_STORAGE.md).
 
 ## Calls
 
-Calls use a Pion SFU on Oracle for media, documented in [docs/CALLS.md](docs/CALLS.md). The Instabox API and WebSocket carry call lifecycle and SDP/ICE signaling; the API forwards SDP to the SFU over HTTPS and the SFU posts events back. Android, iOS, macOS, and Windows have native call UI. TURN over TLS on 443 is configured as the restrictive-network fallback because the Oracle UDP ingress range is not opened.
+Calls use a Pion SFU on Oracle for media, documented in [docs/CALLS.md](docs/CALLS.md). The Instabox API and WebSocket carry call lifecycle and SDP/ICE signaling; the API forwards SDP to the SFU over HTTPS and the SFU posts events back. Android, iOS, macOS, and Windows have native call UI. TURN over TLS on 443 is configured as the restrictive-network fallback because the Oracle UDP ingress range is not opened. STUN ICE entries carry no credentials; native clients only set username/password when non-empty (the old Android constructor threw `username == null`).
 
 ## Tests
 

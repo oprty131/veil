@@ -6,9 +6,21 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
+
+/// Telegram permits 2 GB files through MTProto, so the client no longer caps
+/// uploads at 100 MB. The API still enforces its own (configurable) limit.
+const MAX_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const NORMAL_TIMEOUT: Duration = Duration::from_secs(90);
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+/// Read-through cache for images, files and other downloaded media. Videos are
+/// streamed from their signed URL by the native players, so this mostly keeps
+/// photos and documents instant across launches. Evict oldest files when it
+/// grows past the cap instead of letting the cache grow without bound.
+const MEDIA_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 
 pub type EventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -25,7 +37,7 @@ pub struct Api {
 impl Api {
     pub fn new(media_dir: PathBuf, sink: EventSink) -> Self {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(90))
+            .timeout(NORMAL_TIMEOUT)
             .connect_timeout(Duration::from_secs(15))
             .user_agent("Veil/1.0 (native core)")
             .build()
@@ -256,7 +268,7 @@ impl Api {
         let meta = tokio::fs::metadata(path).await?;
         let length = meta.len();
         if length == 0 { return Err(CoreError::BadRequest("That file is empty".into())); }
-        if length > 100 * 1024 * 1024 { return Err(CoreError::BadRequest("Files are limited to 100 MB".into())); }
+        if length > MAX_UPLOAD_BYTES { return Err(CoreError::BadRequest("Files are limited to 2 GB".into())); }
         let token = self.require_session()?.access_token;
         let file = tokio::fs::File::open(path).await?;
         let stream = ReaderStream::new(file);
@@ -266,6 +278,7 @@ impl Api {
             .map_err(|_| CoreError::BadRequest("Unsupported file type".into()))?;
         let form = multipart::Form::new().part("file", part);
         let request = self.client.post(self.url("/v1/media")?)
+            .timeout(UPLOAD_TIMEOUT)
             .bearer_auth(token)
             .multipart(form);
         let response = request.send().await.map_err(network_error)?;
@@ -280,7 +293,21 @@ impl Api {
         let name = format!("{}-{}", attachment.id, safe_filename(&attachment.filename));
         let target = self.media_dir.join(name);
         if let Ok(meta) = tokio::fs::metadata(&target).await {
-            if meta.len() > 0 { return Ok(target.to_string_lossy().to_string()); }
+            if meta.len() > 0 {
+                // Cache eviction is oldest-file-first, so refresh the mtime on a
+                // hit. Skip repeated writes when the file was used recently.
+                let stale = meta.modified().ok().and_then(|mtime| mtime.elapsed().ok()).map(|age| age > Duration::from_secs(3600)).unwrap_or(true);
+                if stale {
+                    let path = target.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                            let _ = file.set_modified(SystemTime::now());
+                        }
+                    }).await;
+                }
+                return Ok(target.to_string_lossy().to_string());
+            }
+            let _ = tokio::fs::remove_file(&target).await;
         }
         let url = if attachment.url.starts_with("http://") || attachment.url.starts_with("https://") {
             Url::parse(&attachment.url).map_err(|_| CoreError::BadRequest("Media link is invalid".into()))?
@@ -291,7 +318,12 @@ impl Api {
         loop {
             attempt += 1;
             let token = self.require_session()?.access_token;
-            let response = self.client.get(url.clone()).bearer_auth(token).send().await.map_err(network_error)?;
+            let response = self.client.get(url.clone())
+                .timeout(DOWNLOAD_TIMEOUT)
+                .bearer_auth(token)
+                .send()
+                .await
+                .map_err(network_error)?;
             if response.status() == StatusCode::UNAUTHORIZED && attempt == 1 && self.refresh().await { continue; }
             if !response.status().is_success() { return Err(parse_error(response).await); }
             let temp = target.with_extension("part");
@@ -304,6 +336,7 @@ impl Api {
             file.flush().await?;
             drop(file);
             tokio::fs::rename(&temp, &target).await?;
+            trim_media_cache(&self.media_dir).await;
             return Ok(target.to_string_lossy().to_string());
         }
     }
@@ -389,4 +422,42 @@ fn safe_filename(name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
         .collect();
     if sanitized.is_empty() { "media".into() } else { sanitized }
+}
+
+
+/// Keep the persistent media cache bounded. This is deliberately best-effort:
+/// a cache cleanup failure must never fail a successful download.
+async fn trim_media_cache(dir: &Path) {
+    let mut read = match tokio::fs::read_dir(dir).await {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    let mut total = 0u64;
+    let mut entries = Vec::new();
+    while let Ok(Some(entry)) = read.next_entry().await {
+        let meta = match entry.metadata().await {
+            Ok(value) if value.is_file() => value,
+            _ => continue,
+        };
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) == Some("part") {
+            continue;
+        }
+        total = total.saturating_add(meta.len());
+        entries.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), path));
+    }
+    if total <= MEDIA_CACHE_BYTES {
+        return;
+    }
+    entries.sort_by_key(|(modified, _, _)| *modified);
+    // Leave some headroom so every download does not trigger another sweep.
+    let target = MEDIA_CACHE_BYTES.saturating_mul(8) / 10;
+    for (_, len, path) in entries {
+        if total <= target {
+            break;
+        }
+        if tokio::fs::remove_file(&path).await.is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
 }

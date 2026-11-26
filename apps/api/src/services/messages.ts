@@ -57,6 +57,7 @@ export function mapAttachment(row: AttachmentRow): AttachmentDto {
           mime: row.mime,
           filename: row.filename,
           kind: row.kind,
+          bytes: Number(row.bytes),
         })
       : "/v1/media/" + row.id,
     sha256: row.sha256,

@@ -16,9 +16,11 @@ flowchart LR
   RC <-->|HTTPS + WebSocket| API[Fastify API]
   API <--> PG[(PostgreSQL)]
   API <--> VK[(Valkey)]
-  API -->|media upload| GW[Telegram media gateway on Oracle]
+  API -->|media upload| LGW[Local Telegram gateway]
+  API -.->|fallback| GW[Telegram gateway on Oracle]
   API -->|archive segments| TG[Telegram Bot API]
-  GW -->|media| TGM[(Private Telegram channel)]
+  LGW -->|Bot API / MTProto| TGM[(Private Telegram channel)]
+  GW -->|Bot API / MTProto| TGM
   RC -->|signed reads| CF[Cloudflare media Worker]
   CF --> GW
   API -->|HTTPS signaling| SFU[Pion SFU on Oracle]
@@ -41,7 +43,7 @@ The API is the only component that talks to Postgres, Valkey, the Telegram gatew
 
 ### native/veil-core
 
-- **API client**: HTTP, single-flight token refresh, uploads/downloads, media cache.
+- **API client**: HTTP, single-flight token refresh, uploads/downloads, and a bounded 512 MB read-through media cache with oldest-first eviction.
 - **Realtime**: authenticated `/v1/ws` connection with ping/pong, reconnect/backoff, and event emission.
 - **C ABI**: blocking JSON commands plus a callback for `{event, data}` frames.
 - **Platform bridges**: JNI on Android, a C header for Apple, and P/Invoke on Windows.
@@ -127,9 +129,9 @@ The Rust core reconnects with exponential backoff and refreshes the access token
 
 ## Media
 
-Uploads use multipart (`POST /v1/media`). The API streams the file to a temporary local spool, checks the size limit, hashes it, and uploads it to the MTProto Telegram gateway. The spool is removed after the gateway acknowledges the channel message; Telegram is the only durable copy and there is no Oracle media cache. Legacy B2 remains a fallback only for rows created before the gateway.
+Uploads use multipart (`POST /v1/media`). The API streams the file to a temporary local spool, checks the size limit, hashes it, and uploads it to the local Telegram gateway on `127.0.0.1:8789`, retrying Oracle if that fails. Files up to 49 MiB use Bot API `sendDocument`; larger files use Telethon MTProto up to 2 GB. The spool is removed after the gateway acknowledges the channel message; Telegram is the only durable copy and neither gateway keeps a media cache. Legacy B2 remains a fallback only for rows created before the gateway.
 
-Download (`GET /v1/media/:id`) requires authentication and redirects Telegram-backed rows to a signed Cloudflare URL. Images and audio are cached at the edge; video uses HTTP Range and is not edge-cached. The Rust core downloads media to an app cache and returns a local path, so native image/video views never put bearer tokens in URLs. The browser fetches media with the bearer token and creates an object URL. See [MEDIA_STORAGE.md](MEDIA_STORAGE.md).
+Download (`GET /v1/media/:id`) requires authentication and redirects Telegram-backed rows to a signed Cloudflare URL. Images, audio and videos up to 50 MB can be cached at the edge; larger videos stream directly with HTTP Range and are not cached. The Rust core downloads images/files to a bounded 512 MB app cache and returns a local path, so native views never put bearer tokens in URLs; video players stream the signed URL directly. The browser fetches media with the bearer token and creates an object URL. See [MEDIA_STORAGE.md](MEDIA_STORAGE.md).
 
 ## Archive integration
 

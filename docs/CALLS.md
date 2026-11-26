@@ -10,7 +10,7 @@ The split is deliberate:
 - **Oracle** hosts the Pion SFU, a TURN/TLS fallback, and the Telegram media
   gateway. It never accepts a public WebSocket; the media gateway serves only
   HTTP uploads and signed reads.
-- **Telegram** stores media, and Cloudflare caches image/audio reads. Postgres
+- **Telegram** stores media, and Cloudflare caches image/audio/small-video reads. Postgres
   and Valkey remain third-party.
 
 Because the Instabox sandbox proxies HTTP and WebSocket only, raw WebRTC media
@@ -83,6 +83,12 @@ The token response intentionally has no LiveKit token, room name, or join
 secret. ICE credentials are scoped to the authenticated participant by the API
 but are static at the TURN server; rotate `TURN_CREDENTIAL` and the coturn
 config together.
+
+STUN entries have no username or credential. Native clients must not pass empty
+or null values into an ICE-server constructor: Android's three-argument
+`PeerConnection.IceServer(url, username, credential)` threw
+`username == null` and broke calls. Build each entry with
+`IceServer.builder(url)` and set username/password only when they are non-blank.
 
 ## Media and NAT
 

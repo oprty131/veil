@@ -3,6 +3,7 @@ package app.veil.mobile.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
@@ -187,8 +188,15 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
     var failed by remember(attachment.id) { mutableStateOf(false) }
 
     LaunchedEffect(attachment.id) {
-        path = model.mediaPath(attachment)
-        failed = path == null
+        // Play videos directly from the signed, range-capable URL. Downloading
+        // the whole file first made large videos look broken and delayed playback.
+        if (attachment.isVideo && attachment.url.startsWith("http")) {
+            path = attachment.url
+            failed = false
+        } else {
+            path = model.mediaPath(attachment)
+            failed = path == null
+        }
     }
 
     val localPath = path
@@ -224,7 +232,12 @@ private fun VideoAttachment(path: String) {
     AndroidView(
         factory = { viewContext ->
             VideoView(viewContext).apply {
-                setVideoPath(path)
+                val uri = Uri.parse(path)
+                if (uri.scheme == "http" || uri.scheme == "https") {
+                    setVideoURI(uri)
+                } else {
+                    setVideoPath(path)
+                }
                 val controller = MediaController(viewContext)
                 controller.setAnchorView(this)
                 setMediaController(controller)

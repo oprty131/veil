@@ -256,26 +256,55 @@
 
                 <Border Grid.Row="2" Background="#C40A0A10" BorderBrush="{StaticResource BorderBrush}"
                         BorderThickness="0,1,0,0" Padding="16,11">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Button Content="+" Style="{StaticResource IconButton}" Width="38" Height="38"
-                                FontSize="21" Background="#12FFFFFF" Click="Attach_Click" ToolTip="Attach a file" />
-                        <Border Grid.Column="1" Background="#10111B" BorderBrush="{StaticResource BorderBrush}"
-                                BorderThickness="1" CornerRadius="11" Margin="8,0">
-                            <TextBox x:Name="DraftBox" Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}"
-                                     Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
-                                     CaretBrush="{StaticResource VioletBrush}" FontFamily="{StaticResource VeilFont}"
-                                     FontSize="12" Padding="9,9" AcceptsReturn="True" TextWrapping="Wrap"
-                                     MinHeight="38" MaxHeight="120" VerticalContentAlignment="Center"
-                                     KeyDown="Draft_KeyDown" />
+                    <StackPanel>
+                        <Border x:Name="PendingPanel" Visibility="Collapsed" Background="#141522"
+                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                CornerRadius="10" Padding="7" Margin="0,0,0,7">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="48" Height="48" CornerRadius="8" Background="#1AFFFFFF"
+                                        ClipToBounds="True">
+                                    <Grid>
+                                        <Image x:Name="PendingImage" Stretch="UniformToFill" />
+                                        <TextBlock x:Name="PendingIcon" Text="▤" FontSize="20"
+                                                   Foreground="{StaticResource VioletBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="9,0,6,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="PendingName" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="PendingMeta" FontSize="9.5" Foreground="{StaticResource MutedBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Content="×" Width="30" Height="30" FontSize="16"
+                                        Background="Transparent" BorderThickness="0" Foreground="{StaticResource MutedBrush}"
+                                        Click="RemovePending_Click" ToolTip="Remove attachment" />
+                            </Grid>
                         </Border>
-                        <Button Grid.Column="2" Content="↑" Style="{StaticResource PrimaryButton}"
-                                Width="42" Height="38" FontSize="17" Click="Send_Click" ToolTip="Send" />
-                    </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Content="+" Style="{StaticResource IconButton}" Width="38" Height="38"
+                                    FontSize="21" Background="#12FFFFFF" Click="Attach_Click" ToolTip="Attach a file" />
+                            <Border Grid.Column="1" Background="#10111B" BorderBrush="{StaticResource BorderBrush}"
+                                    BorderThickness="1" CornerRadius="11" Margin="8,0">
+                                <TextBox x:Name="DraftBox" Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
+                                         CaretBrush="{StaticResource VioletBrush}" FontFamily="{StaticResource VeilFont}"
+                                         FontSize="12" Padding="9,9" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="38" MaxHeight="120" VerticalContentAlignment="Center"
+                                         KeyDown="Draft_KeyDown" />
+                            </Border>
+                            <Button Grid.Column="2" Content="↑" Style="{StaticResource PrimaryButton}"
+                                    Width="42" Height="38" FontSize="17" Click="Send_Click" ToolTip="Send" />
+                        </Grid>
+                    </StackPanel>
                 </Border>
             </Grid>
         </Grid>

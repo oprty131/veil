@@ -7,7 +7,12 @@ export type SignableAttachment = {
   mime: string;
   filename: string;
   kind?: "image" | "video" | "audio" | "file";
+  bytes?: number;
 };
+
+// The Worker caches complete objects up to this size. Larger videos stream
+// directly from the gateway so Cloudflare never has to hold or rewrite them.
+const VIDEO_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
  * Build a signed, expiring URL for the Cloudflare media Worker. The Worker
@@ -19,7 +24,10 @@ export function signedMediaUrl(attachment: SignableAttachment, ttlSeconds = conf
   const publicBase = config.mediaPublic.base.replace(/\/$/, "");
   const streamBase = config.mediaPublic.streamBase.replace(/\/$/, "");
   const telegramBacked = attachment.storageKey.startsWith("tg:");
-  const base = attachment.kind === "video" && telegramBacked && streamBase ? streamBase : publicBase;
+  const cacheableVideo = !attachment.bytes || attachment.bytes <= VIDEO_CACHE_MAX_BYTES;
+  const base = attachment.kind === "video" && telegramBacked && !cacheableVideo && streamBase
+    ? streamBase
+    : publicBase;
   const secret = config.mediaPublic.signingSecret || config.jwtSecret;
   if (!base || !secret) return "/v1/media/" + attachment.id;
 

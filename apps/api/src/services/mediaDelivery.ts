@@ -21,6 +21,7 @@ export async function deliverAttachment(
       mime: attachment.mime,
       filename: attachment.filename,
       kind: attachment.kind,
+      bytes: Number(attachment.bytes),
     });
     if (signed.startsWith("/v1/media/")) throw notFound("Media delivery is not configured");
     return reply.redirect(signed);

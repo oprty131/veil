@@ -258,7 +258,7 @@ class CallManager(
 
     private fun newPeerConnection(kind: String): PeerConnection {
         val servers = iceServers.ifEmpty {
-            listOf(PeerConnection.IceServer("stun:stun.l.google.com:19302"))
+            listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
         }
         val config = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN

@@ -1,22 +1,73 @@
 import SwiftUI
+import CoreTransferable
 import PhotosUI
 import UniformTypeIdentifiers
 import VeilCore
+
+#if os(macOS)
+private typealias PreviewImage = NSImage
+#else
+private typealias PreviewImage = UIImage
+#endif
+
+
+/// PhotosPicker can hand back a file instead of loading the whole movie into
+/// memory. Large videos previously went through `Data` and could exhaust the
+/// app or fail before the upload started.
+private struct PickedFile: Transferable {
+    let url: URL
+    let kind: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copy(received.file, kind: "video")
+        }
+        FileRepresentation(contentType: .image) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copy(received.file, kind: "image")
+        }
+    }
+
+    private static func copy(_ source: URL, kind: String) throws -> PickedFile {
+        let ext = source.pathExtension.isEmpty ? (kind == "video" ? "mov" : "jpg") : source.pathExtension
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString + "." + ext)
+        try FileManager.default.copyItem(at: source, to: dest)
+        return PickedFile(url: dest, kind: kind)
+    }
+}
+
+private struct PendingAttachment: Identifiable {
+    let id = UUID()
+    let url: URL
+    let kind: String
+    let name: String
+}
 
 struct ComposerView: View {
     @EnvironmentObject private var model: AppModel
     let conversation: Conversation
     @State private var photoItem: PhotosPickerItem?
     @State private var showFileImporter = false
+    @State private var pending: PendingAttachment?
+    @State private var preview: PreviewImage?
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             Divider().overlay(VeilTheme.border)
+            if let pending {
+                pendingRow(pending)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+            }
             HStack(alignment: .bottom, spacing: 9) {
                 attachmentMenu
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message \(conversation.displayTitle(me: model.me))", text: $model.draft, axis: .vertical)
+                    TextField(placeholder, text: $model.draft, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text)
@@ -59,8 +110,7 @@ struct ComposerView: View {
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
             switch result {
             case .success(let url):
-                let kind = fileKind(url)
-                Task { await model.sendAttachment(url, kind: kind) }
+                stageFile(url, kind: fileKind(url))
             case .failure(let error):
                 model.errorMessage = error.localizedDescription
             }
@@ -69,11 +119,61 @@ struct ComposerView: View {
             guard let item else { return }
             Task { await importPhoto(item) }
         }
+        .onDisappear {
+            if !model.isUploading && !model.isSending { discardPending() }
+        }
+    }
+
+    private var placeholder: String {
+        pending == nil ? "Message \(conversation.displayTitle(me: model.me))" : "Add a caption…"
     }
 
     private var canSend: Bool {
-        !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (pending != nil || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && !model.isSending && !model.isUploading
+    }
+
+    @ViewBuilder
+    private func pendingRow(_ item: PendingAttachment) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(VeilTheme.elevated)
+                if let preview, item.kind == "image" {
+                    #if os(macOS)
+                    Image(nsImage: preview).resizable().scaledToFill()
+                    #else
+                    Image(uiImage: preview).resizable().scaledToFill()
+                    #endif
+                } else {
+                    Image(systemName: item.kind == "video" ? "film" : "doc")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(VeilTheme.violet)
+                }
+            }
+            .frame(width: 58, height: 58)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name)
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(VeilTheme.text)
+                    .lineLimit(1)
+                Text(item.kind == "image" ? "Photo ready to send" : "\(item.kind.capitalized) ready to send")
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
+            }
+            Spacer(minLength: 4)
+            Button { discardPending() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 28, height: 28)
+                    .background(VeilTheme.elevated, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Remove attachment")
+        }
     }
 
     private var attachmentMenu: some View {
@@ -98,27 +198,77 @@ struct ComposerView: View {
 
     private func send() {
         guard canSend else { return }
-        Task { await model.sendDraft() }
+        if let pending {
+            let caption = model.draft
+            Task {
+                if await model.sendAttachment(pending.url, kind: pending.kind, caption: caption) {
+                    model.draft = ""
+                    clearPending(removeFile: true)
+                }
+            }
+        } else {
+            Task { await model.sendDraft() }
+        }
     }
 
     private func importPhoto(_ item: PhotosPickerItem) async {
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
-                model.errorMessage = "That photo could not be read."
+            guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
+                model.errorMessage = "That photo or video could not be read."
                 return
             }
-            let type = item.supportedContentTypes.first
-            let ext = type?.preferredFilenameExtension ?? "jpg"
-            let temp = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString + "." + ext)
-            try data.write(to: temp, options: .atomic)
-            let kind = type?.conforms(to: .movie) == true ? "video" : "image"
-            await model.sendAttachment(temp, kind: kind)
-            try? FileManager.default.removeItem(at: temp)
+            stageFile(picked.url, kind: picked.kind, owned: true)
             photoItem = nil
         } catch {
             model.errorMessage = error.localizedDescription
         }
+    }
+
+    /// Copies a picked file into app-owned temp storage immediately, but does not
+    /// upload it. The composer keeps it staged until the user taps Send.
+    private func stageFile(_ source: URL, kind: String, owned: Bool = false) {
+        let name = source.lastPathComponent.isEmpty ? "attachment" : source.lastPathComponent
+        Task {
+            let accessed = owned ? false : source.startAccessingSecurityScopedResource()
+            defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+            do {
+                let dest = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString + "-" + name)
+                if owned {
+                    try FileManager.default.moveItem(at: source, to: dest)
+                } else {
+                    try FileManager.default.copyItem(at: source, to: dest)
+                }
+                await MainActor.run {
+                    clearPending(removeFile: true)
+                    pending = PendingAttachment(url: dest, kind: kind, name: name)
+                    preview = makePreview(dest)
+                }
+            } catch {
+                await MainActor.run { model.errorMessage = error.localizedDescription }
+                if owned { try? FileManager.default.removeItem(at: source) }
+            }
+        }
+    }
+
+    private func makePreview(_ url: URL) -> PreviewImage? {
+        #if os(macOS)
+        return NSImage(contentsOf: url)
+        #else
+        return UIImage(contentsOfFile: url.path)
+        #endif
+    }
+
+    private func discardPending() {
+        clearPending(removeFile: true)
+    }
+
+    private func clearPending(removeFile: Bool) {
+        if removeFile, let url = pending?.url {
+            try? FileManager.default.removeItem(at: url)
+        }
+        pending = nil
+        preview = nil
     }
 
     private func fileKind(_ url: URL) -> String {

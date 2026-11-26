@@ -5,6 +5,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Veil.Windows.Core;
 
@@ -14,6 +15,8 @@ public partial class ChatView : UserControl
 {
     private bool _syncingSelection;
     private bool _loadingOlder;
+    private string? _pendingPath;
+    private string _pendingKind = "file";
 
     public ChatView(AppModel model)
     {
@@ -110,17 +113,32 @@ public partial class ChatView : UserControl
         }
     }
 
-    private async void Send_Click(object sender, RoutedEventArgs e)
-    {
-        await Model.SendDraftAsync();
-        DraftBox.Focus();
-    }
+    private async void Send_Click(object sender, RoutedEventArgs e) => await SendCurrentAsync();
 
     private async void Draft_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
         e.Handled = true;
-        await Model.SendDraftAsync();
+        await SendCurrentAsync();
+    }
+
+    private async Task SendCurrentAsync()
+    {
+        // A selected file is staged, not uploaded. It is sent only here, with
+        // whatever caption the user typed, matching the Apple and Android apps.
+        if (_pendingPath is not null)
+        {
+            var sent = await Model.SendAttachmentAsync(_pendingPath, _pendingKind, Model.Draft);
+            if (sent)
+            {
+                ClearPending();
+                Model.Draft = "";
+            }
+        }
+        else
+        {
+            await Model.SendDraftAsync();
+        }
         DraftBox.Focus();
     }
 
@@ -137,7 +155,7 @@ public partial class ChatView : UserControl
         }
     }
 
-    private async void Attach_Click(object sender, RoutedEventArgs e)
+    private void Attach_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
@@ -146,7 +164,61 @@ public partial class ChatView : UserControl
             Multiselect = false,
         };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-        await Model.SendAttachmentAsync(dialog.FileName, KindFor(dialog.FileName));
+        StagePending(dialog.FileName);
+    }
+
+    private void StagePending(string path)
+    {
+        _pendingPath = path;
+        _pendingKind = KindFor(path);
+        PendingName.Text = Path.GetFileName(path);
+        PendingMeta.Text = _pendingKind == "image" ? "Photo ready to send"
+            : $"{char.ToUpperInvariant(_pendingKind[0])}{_pendingKind[1..]} ready to send";
+        PendingPanel.Visibility = Visibility.Visible;
+        if (_pendingKind == "image")
+        {
+            PendingImage.Source = LoadPreview(path);
+            PendingImage.Visibility = Visibility.Visible;
+            PendingIcon.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            PendingImage.Source = null;
+            PendingImage.Visibility = Visibility.Collapsed;
+            PendingIcon.Text = _pendingKind == "video" ? "▶" : "▤";
+            PendingIcon.Visibility = Visibility.Visible;
+        }
+    }
+
+    private static BitmapImage? LoadPreview(string path)
+    {
+        try
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = 116;
+            image.UriSource = new Uri(path, UriKind.Absolute);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void RemovePending_Click(object sender, RoutedEventArgs e) => ClearPending();
+
+    private void ClearPending()
+    {
+        _pendingPath = null;
+        _pendingKind = "file";
+        PendingPanel.Visibility = Visibility.Collapsed;
+        PendingImage.Source = null;
+        PendingName.Text = "";
+        PendingMeta.Text = "";
     }
 
     private void OpenImage_Click(object sender, MouseButtonEventArgs e)

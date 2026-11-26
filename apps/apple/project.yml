@@ -104,6 +104,7 @@ targets:
         embed: true
       - package: WebRTC
         product: LiveKitWebRTC
+        embed: true
     settings:
       base:
         INFOPLIST_FILE: Resources/Info-iOS.plist
@@ -135,6 +136,7 @@ targets:
         embed: true
       - package: WebRTC
         product: LiveKitWebRTC
+        embed: true
     settings:
       base:
         INFOPLIST_FILE: Resources/Info-macOS.plist
