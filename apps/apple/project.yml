@@ -2,7 +2,7 @@ name: Veil
 options:
   bundleIdPrefix: app.veil
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "16.0"
     macOS: "14.0"
   createIntermediateGroups: true
   groupSortPosition: top
@@ -92,7 +92,7 @@ targets:
   VeilIOS:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "16.0"
     sources:
       - path: Sources/VeilAppIOS
       - path: Resources/Assets.xcassets

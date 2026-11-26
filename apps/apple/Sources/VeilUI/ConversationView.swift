@@ -137,8 +137,8 @@ struct ConversationView: View {
             }
             .scrollIndicators(.hidden)
             .onAppear { scroll(proxy, animated: false) }
-            .onChange(of: messages.last?.id) { _, _ in scroll(proxy, animated: true) }
-            .onChange(of: model.peerTyping.contains(conversation.id)) { _, _ in scroll(proxy, animated: true) }
+            .onChange(of: messages.last?.id) { _ in scroll(proxy, animated: true) }
+            .onChange(of: model.peerTyping.contains(conversation.id)) { _ in scroll(proxy, animated: true) }
         }
     }
 

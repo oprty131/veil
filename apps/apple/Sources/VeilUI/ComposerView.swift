@@ -74,7 +74,7 @@ struct ComposerView: View {
                         .lineLimit(1...6)
                         .focused($focused)
                         .onSubmit { send() }
-                        .onChange(of: model.draft) { _, value in
+                        .onChange(of: model.draft) { value in
                             if !value.isEmpty { model.notifyTyping() }
                         }
                         .padding(.horizontal, 13)
@@ -115,7 +115,7 @@ struct ComposerView: View {
                 model.errorMessage = error.localizedDescription
             }
         }
-        .onChange(of: photoItem) { _, item in
+        .onChange(of: photoItem) { item in
             guard let item else { return }
             Task { await importPhoto(item) }
         }

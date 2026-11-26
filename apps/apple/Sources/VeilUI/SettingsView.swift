@@ -111,7 +111,7 @@ struct SettingsView: View {
         .padding(14)
         .background(VeilTheme.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(VeilTheme.border))
-        .onChange(of: avatarItem) { _, item in
+        .onChange(of: avatarItem) { item in
             guard let item else { return }
             Task { await uploadAvatar(item) }
         }

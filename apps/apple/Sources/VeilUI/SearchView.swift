@@ -40,7 +40,7 @@ struct SearchView: View {
         #endif
         .background(VeilTheme.panel)
         .onAppear { focused = true }
-        .onChange(of: query) { _, value in
+        .onChange(of: query) { value in
             debounce?.cancel()
             debounce = Task {
                 try? await Task.sleep(nanoseconds: 240_000_000)
