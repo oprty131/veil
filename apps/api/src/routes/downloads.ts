@@ -19,8 +19,8 @@ type Release = {
 const checksums = [
   "0732ce0b9ffe9ddb6146f3458f1bfa97ad3463049e6be6c17852d15f1d64b0c6  Veil-android.apk",
   "0e4718bf6df40a682addc9ca2765cfd3c76767bb556803c3f43e423a58cecabe  Veil-Windows.zip",
-  "0920d7631ca5919e630c9bf62d0cb7e0806ad93c44fae15ddaf0cf6292bc810d  Veil-iOS.ipa",
-  "fab32897dbdb679b01e1441a210b335af016a09e202e85cfad64fe20a1009351  Veil-macOS.zip",
+  "59cba544300d152e5329a96761636572765af2d69c07c1f35db9657de7fb3c5b  Veil-iOS.ipa",
+  "18e8f3b665416b3d0f596c404cde9636dc94e3074f8c2ed471f2e687c29db424  Veil-macOS.zip",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
@@ -42,16 +42,16 @@ const releases: Record<string, Release> = {
   },
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
-    size: 10_431_286,
-    sha256: "0920d7631ca5919e630c9bf62d0cb7e0806ad93c44fae15ddaf0cf6292bc810d",
+    size: 10_431_728,
+    sha256: "59cba544300d152e5329a96761636572765af2d69c07c1f35db9657de7fb3c5b",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS.zip": {
     key: "downloads/Veil-macOS.zip",
-    size: 21_556_055,
-    sha256: "fab32897dbdb679b01e1441a210b335af016a09e202e85cfad64fe20a1009351",
+    size: 21_558_370,
+    sha256: "18e8f3b665416b3d0f596c404cde9636dc94e3074f8c2ed471f2e687c29db424",
     type: "application/zip",
     filename: "Veil-macOS.zip",
     cacheControl: "public, max-age=31536000, immutable",
