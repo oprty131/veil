@@ -85,11 +85,9 @@ async function fetchOrigin(request, url, env, id, range) {
   // a 502 in the app. Retry once before giving up; 4xx responses are final.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetch(target, {
-        method: request.method,
-        headers,
-        signal: AbortSignal.timeout(25_000),
-      });
+      // Do not use a fixed AbortSignal timeout here: it would also abort the
+      // response body of a long video stream after that many seconds.
+      const response = await fetch(target, { method: request.method, headers });
       if (response.status < 500 || attempt === 1) return response;
       try { await response.body?.cancel(); } catch { /* ignore */ }
     } catch (error) {
