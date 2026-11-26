@@ -67,6 +67,16 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build Windows core
+        run: cargo build --manifest-path native/veil-core/Cargo.toml --release --target x86_64-pc-windows-msvc
+      - name: Stage Windows core
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps/windows/Veil.Windows/native | Out-Null
+          Copy-Item native/veil-core/target/x86_64-pc-windows-msvc/release/veil_core.dll apps/windows/Veil.Windows/native/veil_core.dll
       - name: Publish Windows app
         run: dotnet publish apps/windows/Veil.Windows/Veil.Windows.csproj -c Release -r win-x64 --self-contained true -o dist/Veil
       - name: Package Windows app

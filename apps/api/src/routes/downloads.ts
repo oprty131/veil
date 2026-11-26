@@ -18,9 +18,9 @@ type Release = {
 
 const checksums = [
   "e7c771e7571bee55ff2aba09270d9ed02c842891108df4e01efe184f2ab0c77c  Veil-android.apk",
-  "2ccfecfacb578bb1a95696ddfe212c3e34604bcf2f4570da0c3f235c93a33d2a  Veil-Windows.zip",
-  "76a0df986a3c1607eb19fb70ca17cabe58030180a3387f589c7185912ba8f98a  Veil-iOS.ipa",
-  "0e6ca9dc34d4d306125e5873cb1712d0fe2c8895bfe46491d316de3b1748cb18  Veil-macOS.zip",
+  "4afb22e20ecac3805447b7eff4bb4b30b6da8efdb4946cb761ae72b03ea7d982  Veil-Windows.zip",
+  "0920d7631ca5919e630c9bf62d0cb7e0806ad93c44fae15ddaf0cf6292bc810d  Veil-iOS.ipa",
+  "fab32897dbdb679b01e1441a210b335af016a09e202e85cfad64fe20a1009351  Veil-macOS.zip",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
@@ -34,8 +34,8 @@ const releases: Record<string, Release> = {
   },
   "Veil-Windows.zip": {
     key: "downloads/Veil-Windows.zip",
-    size: 73_915_284,
-    sha256: "2ccfecfacb578bb1a95696ddfe212c3e34604bcf2f4570da0c3f235c93a33d2a",
+    size: 73_649_224,
+    sha256: "4afb22e20ecac3805447b7eff4bb4b30b6da8efdb4946cb761ae72b03ea7d982",
     type: "application/zip",
     filename: "Veil-Windows.zip",
     cacheControl: "public, max-age=31536000, immutable",
@@ -43,7 +43,7 @@ const releases: Record<string, Release> = {
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
     size: 10_431_286,
-    sha256: "76a0df986a3c1607eb19fb70ca17cabe58030180a3387f589c7185912ba8f98a",
+    sha256: "0920d7631ca5919e630c9bf62d0cb7e0806ad93c44fae15ddaf0cf6292bc810d",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
@@ -51,7 +51,7 @@ const releases: Record<string, Release> = {
   "Veil-macOS.zip": {
     key: "downloads/Veil-macOS.zip",
     size: 21_556_055,
-    sha256: "0e6ca9dc34d4d306125e5873cb1712d0fe2c8895bfe46491d316de3b1748cb18",
+    sha256: "fab32897dbdb679b01e1441a210b335af016a09e202e85cfad64fe20a1009351",
     type: "application/zip",
     filename: "Veil-macOS.zip",
     cacheControl: "public, max-age=31536000, immutable",
