@@ -1,0 +1,15 @@
+name = "veil-media"
+main = "src/index.js"
+compatibility_date = "2026-11-26"
+account_id = "b4d4f117ac5d520ae4158bd3dd9acf42"
+workers_dev = true
+
+routes = [
+  { pattern = "media.peeky.cc/*", zone_name = "peeky.cc" }
+]
+
+[vars]
+B2_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
+B2_REGION = "us-west-004"
+B2_BUCKET = "Shalopo"
+B2_PREFIX = "media"
