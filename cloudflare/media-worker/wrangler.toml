@@ -9,6 +9,7 @@ routes = [
 ]
 
 [vars]
+ORIGIN_BASE = "https://media-origin.peeky.cc"
 B2_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
 B2_REGION = "us-west-004"
 B2_BUCKET = "Shalopo"

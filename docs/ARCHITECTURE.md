@@ -16,14 +16,17 @@ flowchart LR
   RC <-->|HTTPS + WebSocket| API[Fastify API]
   API <--> PG[(PostgreSQL)]
   API <--> VK[(Valkey)]
-  API -->|media objects| B2[(Backblaze B2)]
+  API -->|media upload| GW[Telegram media gateway on Oracle]
   API -->|archive segments| TG[Telegram Bot API]
+  GW -->|media| TGM[(Private Telegram channel)]
+  RC -->|signed reads| CF[Cloudflare media Worker]
+  CF --> GW
   API -->|HTTPS signaling| SFU[Pion SFU on Oracle]
   SFU -->|callback| API
   SFU <-->|TURN/TLS fallback| TURN[coturn on Oracle]
 ```
 
-The API is the only component that talks to Postgres, Valkey, B2, and Telegram. The SFU only exchanges signaling with the API over HTTPS and media with clients; it never exposes a public WebSocket. Native clients hold no database credentials; everything goes through the Rust core's authenticated REST and WebSocket calls.
+The API is the only component that talks to Postgres, Valkey, the Telegram gateway, and Telegram. The SFU only exchanges signaling with the API over HTTPS and media with clients; it never exposes a public WebSocket. Native clients hold no database credentials; everything goes through the Rust core's authenticated REST and WebSocket calls.
 
 ## Components
 
@@ -78,7 +81,7 @@ DTO types and zod input schemas shared by the API and the browser client. Native
 | conversations | direct/group/channel, title, `direct_key` uniqueness, retention override, last message pointers |
 | conversation_members | membership, role, last read/delivered seq, mute |
 | messages | global bigint `seq`, UUID id, client id for idempotency, jsonb body, soft delete, archive tombstone pointer |
-| attachments | file metadata, local storage key, sha256, Telegram file id after offload |
+| attachments | file metadata, storage kind, Telegram `tg:<bot>:<message>` key, sha256, legacy file id |
 | reactions | per-message emoji reactions |
 | calls / call_participants | call lifecycle, provider, room name, per-user state |
 | blocks | user blocking |
@@ -124,9 +127,9 @@ The Rust core reconnects with exponential backoff and refreshes the access token
 
 ## Media
 
-Uploads use multipart (`POST /v1/media`). The API streams the file to a local spool, checks the size limit, hashes it, and either uploads it to B2 (B2 is then the source of truth and the spool is removed) or keeps it under `MEDIA_DIR` when B2 is not configured. Telegram mirroring applies only to local-storage uploads; B2 objects are already archived.
+Uploads use multipart (`POST /v1/media`). The API streams the file to a temporary local spool, checks the size limit, hashes it, and uploads it to the MTProto Telegram gateway. The spool is removed after the gateway acknowledges the channel message; Telegram is the only durable copy and there is no Oracle media cache. Legacy B2 remains a fallback only for rows created before the gateway.
 
-Download (`GET /v1/media/:id`) requires authentication and either streams the local file or, after archival or mirroring, downloads it from Telegram and writes it back to the local cache. The Rust core downloads media to an app cache and returns a local path, so native image/video views never put bearer tokens in URLs. The browser fetches media with the bearer token and creates an object URL.
+Download (`GET /v1/media/:id`) requires authentication and redirects Telegram-backed rows to a signed Cloudflare URL. Images and audio are cached at the edge; video uses HTTP Range and is not edge-cached. The Rust core downloads media to an app cache and returns a local path, so native image/video views never put bearer tokens in URLs. The browser fetches media with the bearer token and creates an object URL. See [MEDIA_STORAGE.md](MEDIA_STORAGE.md).
 
 ## Archive integration
 

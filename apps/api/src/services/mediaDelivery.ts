@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { notFound } from "../errors.js";
 import { b2Get } from "../storage/b2.js";
 import { attachmentPath, cacheTelegramMedia, storagePath, type DownloadAttachment } from "./media.js";
+import { signedMediaUrl } from "./signedMedia.js";
 import { downloadFile } from "./telegram.js";
 
 /** Stream an attachment from local disk, B2, or the legacy Telegram archive. */
@@ -13,6 +14,18 @@ export async function deliverAttachment(
   log: FastifyBaseLogger,
   cacheControl = "private, max-age=86400",
 ): Promise<FastifyReply> {
+  if (attachment.storage === "telegram" && attachment.storage_key) {
+    const signed = signedMediaUrl({
+      id: attachment.id,
+      storageKey: attachment.storage_key,
+      mime: attachment.mime,
+      filename: attachment.filename,
+      kind: attachment.kind,
+    });
+    if (signed.startsWith("/v1/media/")) throw notFound("Media delivery is not configured");
+    return reply.redirect(signed);
+  }
+
   reply.header("cache-control", cacheControl);
   reply.header("content-disposition", "inline; filename=\"" + attachment.filename.replace(/"/g, "") + "\"");
   reply.type(attachment.mime);

@@ -2,15 +2,15 @@
 
 Veil is a private, self-hosted chat app for iOS, Android, macOS, and Windows. It is native on every platform: SwiftUI on Apple, Jetpack Compose on Android, and WPF on Windows, all sharing one Rust client core. There is no Electron, React Native, or Tauri shell. The Windows WPF app embeds WebView2 only for its Chromium WebRTC call surface.
 
-Messages stay in PostgreSQL for a configurable hot window, then older history is compressed into Telegram archive segments. The API re-hydrates archived messages transparently, so the UI can keep scrolling without knowing where the bytes live.
+Messages stay in PostgreSQL for a configurable hot window, then older history is compressed into Telegram archive segments. Live attachments are stored as Telegram documents and delivered through signed Cloudflare URLs; the API re-hydrates archived messages transparently, so the UI can keep scrolling without knowing where the bytes live.
 
 ## What is here
 
 - **Direct messages only** in the native apps, with unread counts, typing indicators, read receipts, presence, local history, and people/message search.
-- **Attachments** for images, video, audio, and files. Images render inline, videos play inline, and files open in the platform viewer. Media is authenticated and cached on disk.
+- **Attachments** for images, video, audio, and files. Images render inline, videos play inline, and files open in the platform viewer. Media is authenticated; clients cache it locally, while the server keeps no media cache.
 - **One shared Rust core** for HTTP, JWT refresh, WebSocket realtime, uploads/downloads, and the media cache.
 - **Native UI on each platform** with a dark violet Veil identity and a focused, Discord-like conversation rail.
-- **Telegram cold storage** for old messages and media, with optional immediate mirroring of new attachments.
+- **Telegram storage** for old messages and all new attachments, with signed Cloudflare delivery and no server-side media cache.
 - **A browser client** at `/` for quick access and administration. It still includes the server/channel workspace; the native clients intentionally hide non-DM conversations.
 - **Voice and video calls** on Android, iOS, macOS, and Windows through a small Pion SFU on Oracle. Signaling rides the Instabox WebSocket; media uses direct UDP with TURN/TLS fallback. Screen sharing is still being finished.
 
@@ -37,8 +37,11 @@ flowchart LR
   RC <-->|HTTPS + WebSocket| API[Fastify API]
   API <--> PG[(PostgreSQL)]
   API <--> VK[(Valkey)]
-  API -->|media| B2[(Backblaze B2)]
+  API -->|media upload| GW[Telegram media gateway / Oracle]
   API -->|archive segments| TG[Telegram Bot API]
+  GW -->|media| TGM[(Private Telegram channel)]
+  RC -->|signed reads| CF[Cloudflare media Worker]
+  CF --> GW
 ```
 
 The core exposes a small JSON command/event C ABI:
@@ -65,6 +68,8 @@ apps/api                 Fastify API, SQL migrations, workers, browser client
 apps/apple               Swift package, XcodeGen project, SwiftUI views
 apps/android             Gradle project, Compose views, JNI wrapper
 apps/windows             WPF project, P/Invoke wrapper, DPAPI session store
+apps/telegram-gateway    FastAPI + Telethon MTProto media gateway (Oracle)
+cloudflare/media-worker  Signed Cloudflare media edge
 native/veil-core         Shared Rust client core and C ABI
 native/build-*           Platform core builds
 packages/protocol        Shared REST/WS DTOs and zod inputs
@@ -78,7 +83,7 @@ Requirements: Node 22.12+, npm 10+, and PostgreSQL + Valkey reachable from the A
 ```bash
 npm install
 cp .env.example .env
-# fill DATABASE_URL, JWT_SECRET, and optionally VALKEY_URL / Telegram / B2 / SFU / TURN
+# fill DATABASE_URL, JWT_SECRET, and optionally VALKEY_URL / Telegram / media / SFU / TURN
 npm run migrate
 npm run seed
 npm run dev
@@ -164,7 +169,7 @@ Message sends are idempotent on `(conversation_id, sender_id, clientId)`. The We
 
 ## Telegram cold storage
 
-When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` are set, the archive worker gzips older message ranges into versioned JSON documents and uploads them with `sendDocument`. Bodies are replaced by tombstones; reads hydrate them back transparently. Attachments can be mirrored immediately (up to 20 MB) and/or moved during archival. See [docs/TELEGRAM_ARCHIVE.md](docs/TELEGRAM_ARCHIVE.md).
+When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` are set, the archive worker gzips older message ranges into versioned JSON documents and uploads them with `sendDocument`. Bodies are replaced by tombstones; reads hydrate them back transparently. Live media uses a separate MTProto gateway so files up to 2 GB can be stored and streamed without an Oracle cache; see [docs/MEDIA_STORAGE.md](docs/MEDIA_STORAGE.md).
 
 ## Calls
 
@@ -191,7 +196,7 @@ The API suite covers auth, messaging, idempotency, media, realtime, calls, archi
 ## Known limitations
 
 - Screen sharing is still pending on all native clients. iOS screen sharing will also need a Broadcast Upload Extension.
-- Telegram downloads are capped at 20 MB; larger media stays local.
+- The legacy Bot API archive is capped at 20 MB per segment. Live media goes through the MTProto gateway and supports up to 2 GB.
 - There is no message editing UI, though the API supports edits.
 - The browser client retains the server/channel workspace; the native apps are DM-only by design.
 
@@ -199,4 +204,5 @@ The API suite covers auth, messaging, idempotency, media, realtime, calls, archi
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Telegram cold storage](docs/TELEGRAM_ARCHIVE.md)
+- [Media storage and delivery](docs/MEDIA_STORAGE.md)
 - [Calls](docs/CALLS.md)

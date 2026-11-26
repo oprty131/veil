@@ -2,6 +2,8 @@
 
 Veil uses Telegram as cheap, durable object storage for old chat history. Postgres keeps the relational skeleton; Telegram keeps the payloads.
 
+> Live attachment storage and delivery use a separate MTProto gateway; see [MEDIA_STORAGE.md](MEDIA_STORAGE.md). This document covers the Bot API history archive and its legacy media mirror.
+
 ## Why
 
 Chat tables grow monotonically, and managed Postgres storage is the expensive part. Telegram channels allow large documents, keep them indefinitely, and expose them back to the bot by `file_id` without re-uploading. Archiving compressed segments moves most of the bytes out of Postgres while preserving history, ordering and search-by-pagination in the database.
@@ -68,16 +70,16 @@ The `v` field exists so the reader can evolve. The writer stops adding messages 
 
 The tombstone update and segment insert are separate statements; a crash between them can leave a segment with no tombstones (harmless, the next sweep re-uploads a duplicate range) or tombstones without bytes (bad). Run sweeps on a single instance; the code takes a Postgres advisory lock to prevent concurrent sweeps.
 
-## Instant media mirror
+## Legacy instant media mirror
 
-Media does not have to wait for the retention cutoff. When a bot is configured, `POST /v1/media` mirrors new image, video and audio uploads up to 20 MB with `sendDocument` in the background and stores the returned `file_id` on the attachment. The upload response never waits on Telegram: if Telegram is slow, down, or rejects the file, the local attachment is still usable and the archive worker can retry later.
+This Bot API mirror is only active when the MTProto gateway is not configured. It does not have to wait for the retention cutoff. When a bot is configured, `POST /v1/media` mirrors new image, video and audio uploads up to 20 MB with `sendDocument` in the background and stores the returned `file_id` on the attachment. The upload response never waits on Telegram: if Telegram is slow, down, or rejects the file, the local attachment is still usable and the archive worker can retry later.
 
 ```text
 TELEGRAM_MEDIA_OFFLOAD=true   # mirror new image/video/audio uploads (default)
 TELEGRAM_MEDIA_STORE=false    # keep the local copy as a cache (default)
 ```
 
-With `TELEGRAM_MEDIA_STORE=false` the local file remains the fast path and Telegram is an off-site copy. With `true` the local file is deleted after a successful mirror, so Telegram becomes the only copy. Reads prefer local storage, fall back to `getFile`, and write the downloaded bytes back to the local media cache. Files above 20 MB are never mirrored because `getFile` cannot return them.
+With `TELEGRAM_MEDIA_STORE=false` the local file remains the fast path and Telegram is an off-site copy. With `true` the local file is deleted after a successful mirror, so Telegram becomes the only copy. Reads prefer local storage, fall back to `getFile`, and write the downloaded bytes back to the local media cache. Files above 20 MB are never mirrored because `getFile` cannot return them. Prefer the MTProto gateway for new deployments; it avoids this 20 MB ceiling and the Oracle cache.
 
 This path is independent of `ARCHIVE_MEDIA`. The mirror handles new media; the archival worker handles old attachments that predate the mirror or were too large at upload time. Both share the same bot upload budget (~20 documents/minute per channel), so a media-heavy deployment should shard bots/channels or use object storage.
 

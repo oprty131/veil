@@ -80,8 +80,14 @@ export const config = {
 
   mediaPublic: {
     base: str("MEDIA_PUBLIC_BASE").replace(/\/$/, ""),
+    streamBase: str("MEDIA_STREAM_BASE").replace(/\/$/, ""),
     signingSecret: str("MEDIA_SIGNING_SECRET"),
     urlTtlSec: int("MEDIA_URL_TTL_SEC", 24 * 60 * 60),
+  },
+
+  telegramGateway: {
+    url: str("TELEGRAM_GATEWAY_URL").replace(/\/$/, ""),
+    secret: str("TELEGRAM_GATEWAY_SECRET"),
   },
 
   b2: {
@@ -163,6 +169,10 @@ export function b2Enabled(): boolean {
 
 export function telegramEnabled(): boolean {
   return Boolean(config.telegram.botToken && config.telegram.chatId);
+}
+
+export function telegramGatewayEnabled(): boolean {
+  return Boolean(config.telegramGateway.url && config.telegramGateway.secret);
 }
 
 export function iceServers(): Array<Record<string, unknown>> {

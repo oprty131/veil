@@ -1,0 +1,24 @@
+[Unit]
+Description=Veil Telegram Media Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=veil
+Group=veil
+EnvironmentFile=/etc/veil/telegram.env
+WorkingDirectory=/opt/veil-telegram
+ExecStart=/opt/veil-telegram/venv/bin/uvicorn gateway:app --host 127.0.0.1 --port 8787 --workers 1 --proxy-headers
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/tmp
+LimitNOFILE=65536
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

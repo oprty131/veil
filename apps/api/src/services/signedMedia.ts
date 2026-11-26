@@ -6,16 +6,20 @@ export type SignableAttachment = {
   storageKey: string;
   mime: string;
   filename: string;
+  kind?: "image" | "video" | "audio" | "file";
 };
 
 /**
  * Build a signed, expiring URL for the Cloudflare media Worker. The Worker
- * fetches B2 directly, so the bytes never transit the API origin. URLs are
- * rounded to the hour so clients reloading a message get the same URL and hit
- * the same Cloudflare cache entry.
+ * fetches the Oracle gateway directly, so the bytes never transit the API
+ * origin. URLs are rounded to the hour so clients reloading a message get the
+ * same URL and hit the same Cloudflare cache entry.
  */
 export function signedMediaUrl(attachment: SignableAttachment, ttlSeconds = config.mediaPublic.urlTtlSec): string {
-  const base = config.mediaPublic.base.replace(/\/$/, "");
+  const publicBase = config.mediaPublic.base.replace(/\/$/, "");
+  const streamBase = config.mediaPublic.streamBase.replace(/\/$/, "");
+  const telegramBacked = attachment.storageKey.startsWith("tg:");
+  const base = attachment.kind === "video" && telegramBacked && streamBase ? streamBase : publicBase;
   const secret = config.mediaPublic.signingSecret || config.jwtSecret;
   if (!base || !secret) return "/v1/media/" + attachment.id;
 

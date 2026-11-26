@@ -131,8 +131,11 @@ before(async () => {
   const addr = srv.app.server.address() as AddressInfo;
   base = "http://127.0.0.1:" + addr.port;
 
-  // Tests use the fake Telegram sink and local spool, not live B2.
+  // Tests use the fake Telegram sink and local spool, not live B2 or the
+  // production Cloudflare/Telegram media gateway.
   (config as any).b2 = { ...config.b2, keyId: "", applicationKey: "", bucket: "" };
+  (config as any).mediaPublic = { ...config.mediaPublic, base: "", streamBase: "" };
+  (config as any).telegramGateway = { ...config.telegramGateway, url: "", secret: "" };
   (config as any).telegram.botToken = "123456:TEST";
   (config as any).telegram.chatId = "-100123";
   (config as any).telegram.apiBase = fakeTelegram.url;

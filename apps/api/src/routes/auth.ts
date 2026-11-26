@@ -104,6 +104,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
           storageKey: attachment.storage_key,
           mime: attachment.mime,
           filename: attachment.filename,
+          kind: attachment.kind,
         },
         365 * 24 * 60 * 60,
       );

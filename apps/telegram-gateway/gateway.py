@@ -1,0 +1,382 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import tempfile
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import AsyncIterator, Optional
+from urllib.parse import unquote
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+from telethon import TelegramClient
+from telethon.errors import FileReferenceExpiredError, FloodWaitError
+from telethon.sessions import StringSession
+from telethon.tl.types import DocumentAttributeFilename, MessageMediaDocument, MessageMediaPhoto
+
+log = logging.getLogger("veil-telegram")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+ENV_PATH = Path(os.environ.get("TELEGRAM_ENV", "/etc/veil/telegram.env"))
+MAX_UPLOAD = int(os.environ.get("TELEGRAM_GATEWAY_MAX_UPLOAD", str(2 * 1024 * 1024 * 1024)))
+CHUNK = 512 * 1024
+META_TTL = 120.0
+SESSION_DIR = Path(os.environ.get("TELEGRAM_SESSION_DIR", "/var/lib/veil-telegram"))
+SESSION_DIR.mkdir(parents=True, exist_ok=True)
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+KEY_RE = re.compile(r"^tg:(-?[0-9]+):([0-9]+)$")
+
+
+def load_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"')
+    return values
+
+
+ENV = load_env(ENV_PATH)
+API_ID = int(ENV["TELEGRAM_API_ID"])
+API_HASH = ENV["TELEGRAM_API_HASH"]
+CHAT_ID = int(ENV["TELEGRAM_CHANNEL_ID"])
+TOKENS = [part for part in re.split(r"[,\s]+", ENV.get("TELEGRAM_BOT_TOKENS", "")) if part]
+MEDIA_SECRET = ENV["MEDIA_SIGNING_SECRET"]
+ORIGIN_SECRET = ENV["TELEGRAM_ORIGIN_SECRET"]
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def check_signed(attachment_id: str, query: dict[str, str]) -> bool:
+    key = query.get("k", "")
+    mime = query.get("t", "application/octet-stream")
+    filename = query.get("n", "file")
+    raw_exp = query.get("e", "")
+    signature = query.get("s", "")
+    if not key or not raw_exp or not signature:
+        return False
+    try:
+        exp = int(raw_exp)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    payload = json.dumps([attachment_id, key, mime, filename, exp], separators=(",", ":"), ensure_ascii=False)
+    expected = b64url(hmac.new(MEDIA_SECRET.encode(), payload.encode(), hashlib.sha256).digest())
+    return hmac.compare_digest(expected, signature)
+
+
+@dataclass
+class Bot:
+    token: str
+    bot_id: int
+    username: str
+    client: TelegramClient
+    entity: object
+    sem: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(4))
+    active_uploads: int = 0
+    healthy: bool = True
+
+
+@dataclass
+class Meta:
+    message_id: int
+    size: int
+    mime: str
+    filename: str
+    media: object
+    fetched_at: float
+
+
+bots: list[Bot] = []
+bots_by_id: dict[int, Bot] = {}
+meta_cache: dict[tuple[int, int], Meta] = {}
+upload_index = 0
+
+
+def filename_for(message) -> str:
+    document = getattr(message, "document", None)
+    if document is not None:
+        for attr in document.attributes:
+            if isinstance(attr, DocumentAttributeFilename):
+                return attr.file_name
+    return "file"
+
+
+async def start_bots() -> None:
+    for token in TOKENS:
+        token_id = hashlib.sha256(token.encode()).hexdigest()[:24]
+        session_path = SESSION_DIR / (token_id + ".session")
+        session = StringSession(session_path.read_text().strip()) if session_path.exists() and session_path.read_text().strip() else StringSession()
+        client = TelegramClient(
+            session,
+            API_ID,
+            API_HASH,
+            device_model="Veil Media",
+            system_version="1.0",
+            app_version="1.0",
+            lang_code="en",
+            system_lang_code="en",
+            connection_retries=5,
+            retry_delay=2,
+            timeout=30,
+            flood_sleep_threshold=30,
+        )
+        try:
+            await client.start(bot_token=token)
+            me = await client.get_me()
+            entity = await client.get_entity(CHAT_ID)
+            bot = Bot(token=token, bot_id=int(me.id), username=me.username or str(me.id), client=client, entity=entity)
+            bots.append(bot)
+            bots_by_id[bot.bot_id] = bot
+            try:
+                session_path.write_text(client.session.save())
+                session_path.chmod(0o600)
+            except Exception:
+                log.exception("could not persist bot session")
+            log.info("bot ready id=%s username=%s channel=%s", bot.bot_id, bot.username, getattr(entity, "title", CHAT_ID))
+        except Exception:
+            log.exception("bot startup failed")
+            await client.disconnect()
+    if not bots:
+        raise RuntimeError("no Telegram bot could connect")
+
+
+async def stop_bots() -> None:
+    for bot in bots:
+        await bot.client.disconnect()
+
+
+def require_origin(request: Request) -> None:
+    supplied = request.headers.get("x-veil-origin-secret", "")
+    if not hmac.compare_digest(supplied, ORIGIN_SECRET):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def choose_upload_bot() -> Bot:
+    global upload_index
+    if not bots:
+        raise HTTPException(status_code=503, detail="no bots")
+    ordered = [bots[(upload_index + i) % len(bots)] for i in range(len(bots))]
+    upload_index = (upload_index + 1) % len(bots)
+    return min(ordered, key=lambda b: b.active_uploads)
+
+
+async def resolve_meta(bot: Bot, message_id: int, force: bool = False) -> Meta:
+    cache_key = (bot.bot_id, message_id)
+    existing = meta_cache.get(cache_key)
+    now = time.time()
+    if existing and not force and now - existing.fetched_at < META_TTL:
+        return existing
+    message = await bot.client.get_messages(bot.entity, ids=message_id)
+    if not message or not message.media:
+        raise HTTPException(status_code=404, detail="media not found")
+    document = getattr(message, "document", None)
+    if document is not None:
+        size = int(document.size or 0)
+        mime = document.mime_type or "application/octet-stream"
+    elif isinstance(message.media, MessageMediaPhoto):
+        sizes = [s for s in (message.photo.sizes if message.photo else []) if getattr(s, "size", None)]
+        size = max((int(s.size) for s in sizes), default=0)
+        mime = "image/jpeg"
+    else:
+        raise HTTPException(status_code=404, detail="unsupported media")
+    if size <= 0:
+        raise HTTPException(status_code=404, detail="empty media")
+    meta = Meta(message_id=message_id, size=size, mime=mime, filename=filename_for(message), media=message.media, fetched_at=now)
+    meta_cache[cache_key] = meta
+    return meta
+
+
+def range_for(value: str | None, size: int) -> tuple[int, int] | None:
+    if not value:
+        return None
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", value.strip())
+    if not match or (not match.group(1) and not match.group(2)):
+        raise HTTPException(status_code=416, detail="invalid range", headers={"content-range": f"bytes */{size}"})
+    start_s, end_s = match.group(1), match.group(2)
+    if not start_s:
+        suffix = int(end_s)
+        if suffix <= 0:
+            raise HTTPException(status_code=416, detail="invalid range", headers={"content-range": f"bytes */{size}"})
+        start = max(0, size - suffix)
+        end = size - 1
+    else:
+        start = int(start_s)
+        end = int(end_s) if end_s else size - 1
+        end = min(end, size - 1)
+    if start >= size or end < start:
+        raise HTTPException(status_code=416, detail="invalid range", headers={"content-range": f"bytes */{size}"})
+    return start, end
+
+
+def response_headers(meta: Meta, start: int, end: int, ranged: bool) -> dict[str, str]:
+    safe_name = re.sub(r'[\r\n"\\]', "_", meta.filename).strip() or "file"
+    cache = "public, max-age=604800, immutable" if meta.mime.startswith("image/") or meta.mime.startswith("audio/") or meta.mime.startswith("text/") else "private, no-store"
+    headers = {
+        "content-type": meta.mime,
+        "content-length": str(end - start + 1),
+        "content-disposition": f'inline; filename="{safe_name}"',
+        "accept-ranges": "bytes",
+        "cache-control": cache,
+    }
+    if ranged:
+        headers["content-range"] = f"bytes {start}-{end}/{meta.size}"
+    return headers
+
+
+async def stream_range(bot: Bot, meta: Meta, start: int, length: int) -> AsyncIterator[bytes]:
+    async with bot.sem:
+        remaining = length
+        async for chunk in bot.client.iter_download(meta.media, offset=start, file_size=meta.size, chunk_size=CHUNK, request_size=CHUNK):
+            if not chunk:
+                continue
+            if len(chunk) > remaining:
+                chunk = chunk[:remaining]
+            remaining -= len(chunk)
+            if chunk:
+                yield chunk
+            if remaining <= 0:
+                break
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await start_bots()
+    yield
+    await stop_bots()
+
+
+app = FastAPI(title="Veil Telegram Media Gateway", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    return {
+        "ok": bool(bots),
+        "bots": [{"id": b.bot_id, "username": b.username, "healthy": b.healthy} for b in bots],
+        "cachedMetadata": len(meta_cache),
+        "channel": getattr(bots[0].entity, "title", None) if bots else None,
+    }
+
+
+@app.post("/internal/upload")
+async def upload(request: Request):
+    require_origin(request)
+    raw_length = request.headers.get("content-length")
+    try:
+        expected = int(raw_length) if raw_length else 0
+    except ValueError:
+        raise HTTPException(status_code=400, detail="bad content-length")
+    if expected <= 0 or expected > MAX_UPLOAD:
+        raise HTTPException(status_code=413, detail="upload too large")
+    raw_filename = request.headers.get("x-veil-filename-b64", "")
+    try:
+        filename = base64.urlsafe_b64decode(raw_filename + "=" * (-len(raw_filename) % 4)).decode() or "file"
+    except Exception:
+        filename = "file"
+    mime = request.headers.get("x-veil-mime", "application/octet-stream")
+    attachment_id = request.headers.get("x-veil-attachment-id", "")
+
+    tmp = tempfile.NamedTemporaryFile(prefix="veil-upload-", suffix=".bin", delete=False)
+    tmp_path = tmp.name
+    total = 0
+    try:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_UPLOAD:
+                raise HTTPException(status_code=413, detail="upload too large")
+            await asyncio.to_thread(tmp.write, chunk)
+        tmp.close()
+        if total != expected:
+            raise HTTPException(status_code=400, detail="incomplete upload")
+        bot = choose_upload_bot()
+        bot.active_uploads += 1
+        try:
+            caption = "Veil media" + ((" · " + attachment_id) if attachment_id else "")
+            message = await bot.client.send_file(
+                bot.entity,
+                tmp_path,
+                caption=caption,
+                force_document=True,
+                mime_type=mime,
+                attributes=[DocumentAttributeFilename(filename)],
+                supports_streaming=mime.startswith("video/"),
+            )
+        finally:
+            bot.active_uploads -= 1
+        return {"botId": bot.bot_id, "messageId": int(message.id), "botUsername": bot.username}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("upload failed")
+        raise HTTPException(status_code=502, detail="telegram upload failed: " + type(exc).__name__)
+    finally:
+        try:
+            tmp.close()
+        except Exception:
+            pass
+        try:
+            os.unlink(tmp_path)
+        except FileNotFoundError:
+            pass
+
+
+@app.api_route("/m/{attachment_id}", methods=["GET", "HEAD"])
+async def media(attachment_id: str, request: Request):
+    # The signed URL is the authorization for reads. Requiring the origin
+    # shared secret here would break the direct stream host, where the client
+    # cannot send a server-side header.
+    if not UUID.match(attachment_id):
+        raise HTTPException(status_code=404, detail="not found")
+    query = dict(request.query_params)
+    if not check_signed(attachment_id, query):
+        raise HTTPException(status_code=403, detail="forbidden")
+    match = KEY_RE.fullmatch(query.get("k", ""))
+    if not match:
+        raise HTTPException(status_code=404, detail="not found")
+    bot_id, message_id = int(match.group(1)), int(match.group(2))
+    bot = bots_by_id.get(bot_id)
+    if not bot:
+        raise HTTPException(status_code=404, detail="bot unavailable")
+    meta = await resolve_meta(bot, message_id)
+    selected = range_for(request.headers.get("range"), meta.size)
+    start, end = selected if selected else (0, meta.size - 1)
+    headers = response_headers(meta, start, end, selected is not None)
+    if request.method == "HEAD":
+        return Response(status_code=206 if selected else 200, headers=headers)
+    return StreamingResponse(
+        stream_range(bot, meta, start, end - start + 1),
+        status_code=206 if selected else 200,
+        headers=headers,
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException):
+    headers = dict(exc.headers or {})
+    headers.setdefault("cache-control", "no-store")
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code, headers=headers)
+
+
+def main() -> None:
+    import uvicorn
+
+    uvicorn.run(app, host=os.environ.get("TELEGRAM_GATEWAY_HOST", "127.0.0.1"), port=int(os.environ.get("TELEGRAM_GATEWAY_PORT", "8787")), log_level="info")
+
+
+if __name__ == "__main__":
+    main()

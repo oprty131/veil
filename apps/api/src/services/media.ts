@@ -4,11 +4,12 @@ import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { MultipartFile } from "@fastify/multipart";
-import { b2Enabled, config, telegramEnabled } from "../config.js";
+import { b2Enabled, config, telegramEnabled, telegramGatewayEnabled } from "../config.js";
 import { one, q } from "../db/index.js";
 import { badRequest, notFound, unavailable } from "../errors.js";
 import { b2Delete, b2Put } from "../storage/b2.js";
 import { sendDocument } from "./telegram.js";
+import { uploadToTelegramGateway } from "./telegramGateway.js";
 
 /** Telegram's Bot API refuses getFile above this size, so only mirror files it can return. */
 const MAX_TELEGRAM_BYTES = 20 * 1024 * 1024;
@@ -60,7 +61,7 @@ export async function storeUpload(
   const dir = path.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, "0"));
   const filename = safeName(part.filename || "upload.bin");
   const ext = path.extname(filename).slice(0, 12);
-  const key = path.posix.join(dir, randomUUID() + ext);
+  let key = path.posix.join(dir, randomUUID() + ext);
   const absolute = storagePath(key);
   mkdirSync(path.dirname(absolute), { recursive: true });
 
@@ -90,7 +91,26 @@ export async function storeUpload(
   const digest = hash.digest("hex");
 
   let storage = "local";
-  if (b2Enabled()) {
+  if (telegramGatewayEnabled()) {
+    try {
+      const sent = await uploadToTelegramGateway({
+        path: absolute,
+        filename,
+        mime,
+        bytes,
+        attachmentId: path.basename(key, ext),
+      });
+      storage = "telegram";
+      key = "tg:" + sent.botId + ":" + sent.messageId;
+      // Telegram is the only durable copy. Never keep an Oracle-side media
+      // cache: the gateway streams directly from the channel on read.
+      await unlink(absolute).catch(() => undefined);
+    } catch (err) {
+      console.error("[media] Telegram gateway upload failed; rejecting upload", err);
+      await unlink(absolute).catch(() => undefined);
+      throw unavailable("Media storage is temporarily unavailable");
+    }
+  } else if (b2Enabled()) {
     try {
       await b2Put(key, createReadStream(absolute), mime, bytes);
       storage = "b2";

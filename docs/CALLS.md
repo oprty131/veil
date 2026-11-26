@@ -7,9 +7,11 @@ The split is deliberate:
 
 - **Instabox** hosts the API, the only public WebSocket, PostgreSQL/Valkey
   clients, and call lifecycle signaling.
-- **Oracle** hosts only the Pion SFU plus a TURN/TLS fallback. It never accepts
-  a public WebSocket.
-- **Backblaze B2** stores media. Postgres and Valkey remain third-party.
+- **Oracle** hosts the Pion SFU, a TURN/TLS fallback, and the Telegram media
+  gateway. It never accepts a public WebSocket; the media gateway serves only
+  HTTP uploads and signed reads.
+- **Telegram** stores media, and Cloudflare caches image/audio reads. Postgres
+  and Valkey remain third-party.
 
 Because the Instabox sandbox proxies HTTP and WebSocket only, raw WebRTC media
 cannot terminate there. Oracle is the smallest possible media component, not a

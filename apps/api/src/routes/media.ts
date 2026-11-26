@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Cache } from "../cache.js";
+import { config } from "../config.js";
 import { one } from "../db/index.js";
 import { forbidden, notFound } from "../errors.js";
 import { makeAuthenticate } from "../http/auth.js";
@@ -11,12 +12,11 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
   const authenticate = makeAuthenticate({ cache: deps.cache });
 
   app.post("/v1/media", { preHandler: authenticate }, async (req) => {
-    const part = await req.file({ limits: { fileSize: 1024 * 1024 * 1024 } });
+    const part = await req.file({ limits: { fileSize: config.maxUploadBytes } });
     if (!part) throw notFound("No file uploaded (expected multipart field 'file')");
     const uploaded = await storeUpload(part, req.auth!.sub);
-    // Mirror in the background: a slow or unavailable Telegram must not delay
-    // the upload response. The local file remains the source of truth, and the
-    // archive worker will retry old attachments later if this attempt fails.
+    // Legacy Bot API mirror. The MTProto gateway path returns a Telegram-backed
+    // row immediately, so this is a no-op there; keep it for local-only installs.
     void mirrorAttachmentToTelegram(uploaded.id).catch((err) => {
       req.log.warn({ err, attachmentId: uploaded.id }, "telegram media mirror failed");
     });

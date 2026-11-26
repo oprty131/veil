@@ -50,8 +50,14 @@ export function mapAttachment(row: AttachmentRow): AttachmentDto {
     width: row.width,
     height: row.height,
     durationMs: row.duration_ms,
-    url: row.storage === "b2" && row.storage_key
-      ? signedMediaUrl({ id: row.id, storageKey: row.storage_key, mime: row.mime, filename: row.filename })
+    url: (row.storage === "b2" || row.storage === "telegram") && row.storage_key
+      ? signedMediaUrl({
+          id: row.id,
+          storageKey: row.storage_key,
+          mime: row.mime,
+          filename: row.filename,
+          kind: row.kind,
+        })
       : "/v1/media/" + row.id,
     sha256: row.sha256,
   };
