@@ -271,7 +271,7 @@ class CallManager(
     private fun startCamera(created: PeerConnectionFactory, egl: EglBase) {
         val enumerators = buildList {
             if (runCatching { Camera2Enumerator.isSupported(context) }.getOrDefault(false)) {
-                add(Camera2Enumerator(context))
+                runCatching { Camera2Enumerator(context) }.getOrNull()?.let { add(it) }
             }
             // Camera2 is unavailable or broken on some devices and in some
             // emulators. Camera1 is the only capture path left there, so keep
@@ -294,7 +294,7 @@ class CallManager(
         created: PeerConnectionFactory,
         egl: EglBase,
     ): Boolean {
-        val names = enumerator.deviceNames
+        val names = enumerator.deviceNames?.toList().orEmpty()
         val name = names.firstOrNull { enumerator.isFrontFacing(it) }
             ?: names.firstOrNull()
             ?: return false
