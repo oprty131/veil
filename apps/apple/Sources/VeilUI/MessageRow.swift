@@ -52,7 +52,6 @@ struct MessageRow: View {
                         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .stroke(mine ? VeilTheme.violet.opacity(0.20) : VeilTheme.border, lineWidth: 1))
-                        .frame(maxWidth: 560, alignment: mine ? .trailing : .leading)
                 }
 
                 HStack(spacing: 5) {
@@ -73,7 +72,7 @@ struct MessageRow: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .frame(maxWidth: 580, alignment: mine ? .trailing : .leading)
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             if mine {
                 AvatarView(name: name, url: sender?.avatarUrl, size: 30)
             }

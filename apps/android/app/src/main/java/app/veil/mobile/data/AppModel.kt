@@ -766,6 +766,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 realtimeConnected = false
             }
             "realtime.error" -> {
+                onlineUserIds = emptySet()
                 realtimeConnected = false
                 if (data.optString("message").isNotBlank()) error = data.optString("message")
             }

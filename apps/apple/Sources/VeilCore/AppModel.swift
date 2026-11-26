@@ -686,6 +686,7 @@ public final class AppModel: ObservableObject {
             onlineUserIds = []
             realtimeConnected = false
         case .realtimeError(let message):
+            onlineUserIds = []
             realtimeConnected = false
             if phase == .ready { errorMessage = message }
         default:

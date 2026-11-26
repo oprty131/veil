@@ -84,9 +84,15 @@ private struct VideoPlayerBody: View {
                 VStack(spacing: 0) {
                     HStack {
                         if engine.failed {
-                            Label("Could not play this video", systemImage: "exclamationmark.triangle")
-                                .font(.system(.caption2, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.8))
+                            Button { engine.retry() } label: {
+                                Label("Retry video", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(.black.opacity(0.4), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
                         Spacer()
                         Button(action: onExpand) {
@@ -181,7 +187,7 @@ private struct VideoPlayerBody: View {
     }
 }
 
-private struct PlayerLayerView: UIViewRepresentable {
+private struct PlayerLayerView: PlatformViewRepresentable {
     let player: AVPlayer
 
     #if os(iOS)
@@ -235,6 +241,7 @@ final class VeilPlayerEngine: ObservableObject {
     @Published var failed = false
 
     private var loadedURL: URL?
+    private var source: URL?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
 
@@ -246,6 +253,7 @@ final class VeilPlayerEngine: ObservableObject {
     func load(_ url: URL) {
         guard loadedURL != url else { return }
         loadedURL = url
+        source = url
         failed = false
         ready = false
         configureAudioSession()
@@ -259,6 +267,7 @@ final class VeilPlayerEngine: ObservableObject {
         ) { [weak self] time in
             Task { @MainActor in self?.tick() }
         }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
@@ -293,6 +302,14 @@ final class VeilPlayerEngine: ObservableObject {
 
     func pause() { player.pause(); playing = false }
 
+    func retry() {
+        guard let source else { return }
+        player.pause()
+        playing = false
+        loadedURL = nil
+        load(source)
+    }
+
     func seek(_ seconds: Double) {
         let clamped = max(0, min(seconds, max(duration, seconds)))
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
@@ -324,8 +341,10 @@ private struct WebVideoSurface: PlatformViewRepresentable {
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
+        #if os(iOS)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        #endif
         let view = WKWebView(frame: .zero, configuration: config)
         #if os(macOS)
         view.setValue(false, forKey: "drawsBackground")

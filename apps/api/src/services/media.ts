@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MultipartFile } from "@fastify/multipart";
 import { b2Enabled, config, telegramEnabled, telegramGatewayEnabled } from "../config.js";
@@ -65,8 +66,17 @@ export async function storeUpload(
   const absolute = storagePath(key);
   mkdirSync(path.dirname(absolute), { recursive: true });
 
+  const hash = createHash("sha256");
+  const hasher = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      hash.update(chunk);
+      callback(null, chunk);
+    },
+  });
   try {
-    await pipeline(part.file, createWriteStream(absolute));
+    // Hash while the upload is being written. Re-reading a multi-GB video just
+    // to compute its digest added a pointless full-disk pass before Telegram.
+    await pipeline(part.file, hasher, createWriteStream(absolute));
   } catch (err) {
     await unlink(absolute).catch(() => undefined);
     throw err;
@@ -81,13 +91,6 @@ export async function storeUpload(
     throw badRequest("Empty upload");
   }
   const bytes = written.size;
-  const hash = createHash("sha256");
-  await new Promise<void>((resolve, reject) => {
-    const reader = createReadStream(absolute);
-    reader.on("data", (chunk) => hash.update(chunk));
-    reader.on("end", () => resolve());
-    reader.on("error", reject);
-  });
   const digest = hash.digest("hex");
 
   let storage = "local";

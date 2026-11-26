@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -32,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import app.veil.mobile.core.Attachment
 import app.veil.mobile.core.Conversation
@@ -186,11 +191,12 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
     val context = LocalContext.current
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
+    var viewer by remember(attachment.id) { mutableStateOf(false) }
 
     LaunchedEffect(attachment.id) {
         // Play videos directly from the signed, range-capable URL. Downloading
         // the whole file first made large videos look broken and delayed playback.
-        if (attachment.isVideo && attachment.url.startsWith("http")) {
+        if ((attachment.isVideo || attachment.isImage) && attachment.url.startsWith("http")) {
             path = attachment.url
             failed = false
         } else {
@@ -212,17 +218,47 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilMuted)
         }
         localPath == null -> Text("Attachment unavailable", color = VeilMuted, fontSize = 11.sp)
-        attachment.isImage -> AsyncImage(
-            model = File(localPath),
-            contentDescription = attachment.filename,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .heightIn(max = 280.dp)
-                .clip(RoundedCornerShape(10.dp)),
-        )
+        attachment.isImage -> {
+            val imageModel: Any = if (localPath.startsWith("http")) localPath else File(localPath)
+            AsyncImage(
+                model = imageModel,
+                contentDescription = attachment.filename,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .heightIn(max = 280.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { viewer = true },
+            )
+            if (viewer) {
+                ImageViewerDialog(model = imageModel, filename = attachment.filename) { viewer = false }
+            }
+        }
         attachment.isVideo -> key(localPath) { VideoAttachment(localPath) }
         else -> FileCard(attachment, localPath, context)
+    }
+}
+
+@Composable
+private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AsyncImage(
+                model = model,
+                contentDescription = filename,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(12.dp),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = "Close image", tint = Color.White)
+            }
+        }
     }
 }
 

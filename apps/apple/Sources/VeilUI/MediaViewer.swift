@@ -16,7 +16,7 @@ extension View {
         #if os(iOS)
         fullScreenCover(isPresented: isPresented, content: content)
         #else
-        sheet(isPresented: isPresented, content: content)
+        sheet(isPresented: isPresented) { content().frame(minWidth: 560, minHeight: 480) }
         #endif
     }
 
@@ -26,7 +26,7 @@ extension View {
         #if os(iOS)
         fullScreenCover(isPresented: isPresented, content: content)
         #else
-        sheet(isPresented: isPresented, content: content)
+        sheet(isPresented: isPresented) { content().frame(minWidth: 560, minHeight: 420) }
         #endif
     }
 }

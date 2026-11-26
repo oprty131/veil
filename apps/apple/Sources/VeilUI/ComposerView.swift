@@ -189,10 +189,10 @@ struct ComposerView: View {
 
     private var attachmentMenu: some View {
         Menu {
-            Button { showPhotoPicker = true } label: {
+            Button { presentPhotoPicker() } label: {
                 Label("Photo or video", systemImage: "photo.on.rectangle")
             }
-            Button { showFileImporter = true } label: {
+            Button { presentFileImporter() } label: {
                 Label("File", systemImage: "doc")
             }
         } label: {
@@ -205,6 +205,16 @@ struct ComposerView: View {
         }
         .fixedSize()
         .veilHelp("Attach a photo, video or file")
+    }
+
+    private func presentPhotoPicker() {
+        // Let the Menu finish dismissing before PhotosPicker asks UIKit for a
+        // presentation context; presenting from a closing Menu can silently fail.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { showPhotoPicker = true }
+    }
+
+    private func presentFileImporter() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { showFileImporter = true }
     }
 
     private func send() {
@@ -227,7 +237,9 @@ struct ComposerView: View {
             guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            stageFile(picked.url, kind: picked.kind, owned: true)
+            let normalized = normalizeImage(picked.url, kind: picked.kind)
+            stageFile(normalized, kind: picked.kind, owned: true)
+            if normalized != picked.url { try? FileManager.default.removeItem(at: picked.url) }
             photoItem = nil
         } catch {
             // Some iCloud photos have no file representation until they are
@@ -241,12 +253,39 @@ struct ComposerView: View {
                     .appendingPathComponent(UUID().uuidString + "." + ext)
                 do {
                     try data.write(to: temp, options: .atomic)
-                    stageFile(temp, kind: "image", owned: true)
+                    let normalized = normalizeImage(temp, kind: "image")
+                    stageFile(normalized, kind: "image", owned: true)
+                    if normalized != temp { try? FileManager.default.removeItem(at: temp) }
                     photoItem = nil
                     return
                 } catch { /* fall through to the readable error below */ }
             }
             model.errorMessage = "That photo or video could not be read. Try picking it again."
+        }
+    }
+
+    /// iOS often returns HEIC/HEIF, which Android and Windows cannot display.
+    /// Convert only those formats to JPEG so every client can open the photo.
+    private func normalizeImage(_ url: URL, kind: String) -> URL {
+        guard kind == "image" else { return url }
+        let ext = url.pathExtension.lowercased()
+        guard ext == "heic" || ext == "heif" else { return url }
+        let target = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString + ".jpg")
+        #if os(macOS)
+        guard let image = NSImage(contentsOf: url),
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { return url }
+        #else
+        guard let image = UIImage(contentsOfFile: url.path),
+              let data = image.jpegData(compressionQuality: 0.9) else { return url }
+        #endif
+        do {
+            try data.write(to: target, options: .atomic)
+            return target
+        } catch {
+            return url
         }
     }
 
