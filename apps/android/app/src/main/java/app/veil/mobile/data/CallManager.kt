@@ -5,7 +5,9 @@ import android.content.Intent
 import android.media.AudioManager
 import livekit.org.webrtc.AudioSource
 import livekit.org.webrtc.AudioTrack
+import livekit.org.webrtc.Camera1Enumerator
 import livekit.org.webrtc.Camera2Enumerator
+import livekit.org.webrtc.CameraEnumerator
 import livekit.org.webrtc.CameraVideoCapturer
 import livekit.org.webrtc.DataChannel
 import livekit.org.webrtc.DefaultVideoDecoderFactory
@@ -267,42 +269,77 @@ class CallManager(
     }
 
     private fun startCamera(created: PeerConnectionFactory, egl: EglBase) {
-        try {
-            val enumerator = Camera2Enumerator(context)
-            val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
-                ?: enumerator.deviceNames.firstOrNull()
-                ?: return
-            val camera = enumerator.createCapturer(name, null) ?: return
-            val formats = enumerator.getSupportedFormats(name) ?: emptyList()
-            val preferred = formats
-                .filter { it.width <= 1280 && it.height <= 720 }
-                .maxByOrNull { it.width * it.height }
-                ?: formats.minByOrNull { it.width * it.height }
-            val width = preferred?.width ?: 640
-            val height = preferred?.height ?: 480
-            val fps = preferred?.framerate?.max?.coerceIn(15, 30) ?: 30
+        val enumerators = buildList {
+            if (runCatching { Camera2Enumerator.isSupported(context) }.getOrDefault(false)) {
+                add(Camera2Enumerator(context))
+            }
+            // Camera2 is unavailable or broken on some devices and in some
+            // emulators. Camera1 is the only capture path left there, so keep
+            // it as a real fallback instead of silently continuing with voice.
+            add(Camera1Enumerator(false))
+        }
+        var failure: Throwable? = null
+        for (enumerator in enumerators) {
+            try {
+                if (startCamera(enumerator, created, egl)) return
+            } catch (error: Throwable) {
+                failure = error
+            }
+        }
+        status("connecting", failure?.message ?: "The camera could not start; continuing with voice.")
+    }
 
-            capturer = camera
-            val source = created.createVideoSource(false)
-            videoSource = source
-            val helper = SurfaceTextureHelper.create("VeilCapture", egl.eglBaseContext)
-            textureHelper = helper
+    private fun startCamera(
+        enumerator: CameraEnumerator,
+        created: PeerConnectionFactory,
+        egl: EglBase,
+    ): Boolean {
+        val names = enumerator.deviceNames
+        val name = names.firstOrNull { enumerator.isFrontFacing(it) }
+            ?: names.firstOrNull()
+            ?: return false
+        val camera = enumerator.createCapturer(name, null) ?: return false
+        val formats = runCatching { enumerator.getSupportedFormats(name) }.getOrNull() ?: emptyList()
+        val preferred = formats
+            .filter { it.width <= 1280 && it.height <= 720 }
+            .maxByOrNull { it.width * it.height }
+            ?: formats.minByOrNull { it.width * it.height }
+        val width = preferred?.width ?: 640
+        val height = preferred?.height ?: 480
+        val fps = preferred?.framerate?.max?.coerceIn(15, 30) ?: 30
+
+        val source = created.createVideoSource(false)
+        val helper = SurfaceTextureHelper.create("VeilCapture", egl.eglBaseContext)
+        try {
             camera.initialize(helper, context, source.capturerObserver)
             try {
                 camera.startCapture(width, height, fps)
             } catch (first: Throwable) {
                 // Some devices reject a negotiated size even though it is listed.
-                // Keep the audio call alive and retry with the conservative size.
+                // Retry conservatively before giving up on this enumerator.
                 runCatching { camera.stopCapture() }
                 camera.startCapture(640, 480, 24)
             }
             val track = created.createVideoTrack("veil-video", source)
+            try {
+                pub?.addTrack(track)
+            } catch (error: Throwable) {
+                runCatching { track.dispose() }
+                throw error
+            }
+            capturer = camera
+            textureHelper = helper
+            videoSource = source
             videoTrack = track
             localVideo = track
-            pub?.addTrack(track)
             onTracksChanged()
+            return true
         } catch (error: Throwable) {
-            status("connecting", error.message ?: "The camera could not start; continuing with voice.")
+            runCatching { camera.stopCapture() }
+            runCatching { camera.dispose() }
+            runCatching { helper.dispose() }
+            runCatching { source.dispose() }
+            throw error
         }
     }
 
