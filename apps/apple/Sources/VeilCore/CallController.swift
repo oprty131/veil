@@ -58,7 +58,7 @@ public final class CallController {
             self.sub = sub
             pub.add(audio, streamIds: ["veil"])
             if videoMode {
-                startCamera(factory: factory, pub: pub)
+                await startCamera(factory: factory, pub: pub)
             }
             send(["type": "join"])
             joinTimeout = Task { [weak self] in
@@ -113,7 +113,7 @@ public final class CallController {
     public func switchCamera() async {
         guard capturer != nil else { return }
         cameraPosition = cameraPosition == .front ? .back : .front
-        startCapture()
+        await startCapture()
     }
 
     public func disconnect() async {
@@ -263,7 +263,7 @@ public final class CallController {
         model?.bumpCallRevision()
     }
 
-    private func startCamera(factory: LKRTCPeerConnectionFactory, pub: LKRTCPeerConnection) {
+    private func startCamera(factory: LKRTCPeerConnectionFactory, pub: LKRTCPeerConnection) async {
         let source = factory.videoSource()
         let track = factory.videoTrack(with: source, trackId: "veil-video")
         videoSource = source
@@ -271,11 +271,11 @@ public final class CallController {
         localCameraTrack = track
         pub.add(track, streamIds: ["veil"])
         capturer = LKRTCCameraVideoCapturer(delegate: source)
-        startCapture()
+        await startCapture()
         model?.bumpCallRevision()
     }
 
-    private func startCapture() {
+    private func startCapture() async {
         guard let capturer else { return }
         let devices = LKRTCCameraVideoCapturer.captureDevices()
         guard !devices.isEmpty else { return }
@@ -293,7 +293,7 @@ public final class CallController {
             } ?? formats.first
         guard let format else { return }
         let fps = min(30, Int(format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30))
-        capturer.stopCapture()
+        await capturer.stopCapture()
         capturer.startCapture(with: device, format: format, fps: fps) { [weak self] error in
             if let error {
                 Task { @MainActor in self?.model?.failCall(error.localizedDescription) }
