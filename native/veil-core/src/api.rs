@@ -359,6 +359,13 @@ impl Api {
             if let Some(body) = &body { request = request.json(body); }
             let response = request.send().await.map_err(network_error)?;
             if response.status() == StatusCode::UNAUTHORIZED && attempt == 1 && self.refresh().await { continue; }
+            // A rolling API restart briefly returns 502/503 from the edge proxy.
+            // GETs are safe to retry once; POSTs are not (they could duplicate a message).
+            if method == Method::GET && attempt == 1
+                && matches!(response.status(), StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT) {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                continue;
+            }
             if !response.status().is_success() { return Err(parse_error(response).await); }
             return response.json::<T>().await.map_err(|e| CoreError::Decode(e.to_string()));
         }

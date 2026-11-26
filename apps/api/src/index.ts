@@ -27,6 +27,12 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
+process.on("unhandledRejection", (reason) => {
+  // A single failed background promise (telegram mirror, cache publish, …)
+  // must not take the whole API down and turn every request into a proxy 502.
+  console.error("[api] unhandled rejection", reason);
+});
+
 main().catch(async (err) => {
   console.error("[api] fatal", err);
   await closeDb().catch(() => undefined);

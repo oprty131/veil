@@ -70,6 +70,11 @@ public final class AppModel: ObservableObject {
     }
 
     public init() {
+        // Signed media URLs are stable for an hour; a real disk cache keeps
+        // photos instant when a conversation is reopened or the app relaunches.
+        URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024,
+                                   diskCapacity: 512 * 1024 * 1024,
+                                   diskPath: "VeilHTTP")
         Task { await bootstrap() }
     }
 

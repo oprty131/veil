@@ -242,11 +242,9 @@ final class VeilPlayerEngine: ObservableObject {
 
     private var loadedURL: URL?
     private var source: URL?
-    private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
 
     deinit {
-        if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     }
 
@@ -260,13 +258,6 @@ final class VeilPlayerEngine: ObservableObject {
         let item = AVPlayerItem(url: url)
         player.replaceCurrentItem(with: item)
         player.isMuted = muted
-        if let timeObserver { player.removeTimeObserver(timeObserver) }
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            Task { @MainActor in self?.tick() }
-        }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
@@ -276,7 +267,6 @@ final class VeilPlayerEngine: ObservableObject {
                 self?.current = self?.duration ?? 0
             }
         }
-        ready = true
     }
 
     func tick() {
@@ -288,6 +278,7 @@ final class VeilPlayerEngine: ObservableObject {
         let now = player.currentTime().seconds
         if now.isFinite, now >= 0 { current = min(now, max(duration, now)) }
         playing = player.timeControlStatus == .playing
+        if item.status == .readyToPlay { ready = true }
         if item.status == .failed { failed = true; playing = false }
     }
 
