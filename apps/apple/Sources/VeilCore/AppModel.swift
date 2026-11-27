@@ -289,6 +289,7 @@ public final class AppModel: ObservableObject {
         isUploading = true
         defer { isUploading = false }
         var copies: [URL] = []
+        defer { for copy in copies { try? FileManager.default.removeItem(at: copy) } }
         do {
             var payload: [[String: String]] = []
             for item in items {
@@ -324,8 +325,6 @@ public final class AppModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return false
-        } finally {
-            for copy in copies { try? FileManager.default.removeItem(at: copy) }
         }
     }
 
