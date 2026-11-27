@@ -10,6 +10,7 @@ routes = [
 # of the Worker script avoids the 10 MB script limit for mobile.mov.
 [assets]
 directory = "./public"
+binding = "ASSETS"
 
 [[rules]]
 type = "Text"

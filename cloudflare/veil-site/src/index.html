@@ -123,14 +123,14 @@
     .scene-disc { position: absolute; top: 86px; right: 12%; width: 170px; height: 170px; border: 1px solid rgba(193,169,251,.28); border-radius: 50%; background: radial-gradient(circle, rgba(167,132,249,.36) 0%, rgba(89,59,138,.17) 43%, rgba(23,17,35,0) 72%); box-shadow: 0 0 75px rgba(143,100,227,.16); }
 
     .phone {
-      position: relative; z-index: 2; width: min(278px, 65%); aspect-ratio: 9 / 18.8;
-      padding: 7px; border: 2px solid #393345; border-radius: 38px;
+      position: relative; z-index: 2; width: min(246px, 58%); aspect-ratio: 886 / 1920;
+      padding: 5px; border: 2px solid #393345; border-radius: 34px;
       background: #211d2a; box-shadow: 0 24px 55px -24px rgba(0, 0, 0, .9), 0 0 34px rgba(167,132,249,.12);
       transform: rotate(-2deg) translateY(-1px);
     }
     .phone::before { position: absolute; top: 110px; left: -5px; width: 3px; height: 40px; border-radius: 3px 0 0 3px; background: #5d5667; content: ""; }
     .phone::after { position: absolute; top: 137px; right: -5px; width: 3px; height: 60px; border-radius: 0 3px 3px 0; background: #5d5667; content: ""; }
-    .phone-screen { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 31px; background: #100e18; color: #f2eef9; }
+    .phone-screen { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 28px; background: #100e18; color: #f2eef9; }
     .screen-fallback { position: absolute; inset: 0; }
     .dynamic-island { position: absolute; z-index: 5; top: 8px; left: 50%; width: 78px; height: 22px; border-radius: 18px; background: #050507; transform: translateX(-50%); }
     .status { position: absolute; z-index: 4; top: 9px; right: 16px; left: 16px; display: flex; justify-content: space-between; font-size: 8px; font-weight: 800; pointer-events: none; }
@@ -152,7 +152,8 @@
     .compose { position: absolute; right: 9px; bottom: 10px; left: 9px; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; border: 1px solid #3a3049; border-radius: 18px; background: #171320; color: #9487a4; font-size: 8px; }
     .compose-plus { color: #c3a8f7; font-size: 14px; }
     .compose-smile { margin-left: auto; color: #b5a7c8; font-size: 12px; }
-    .screen-recording { position: absolute; z-index: 6; inset: 0; display: none; width: 100%; height: 100%; border: 0; border-radius: inherit; background: #100e18; object-fit: contain; object-position: center; }
+    .screen-recording { position: absolute; z-index: 6; inset: 0; display: none; width: 100%; height: 100%; border: 0; border-radius: inherit; background: #100e18; object-fit: cover; object-position: center; pointer-events: none; user-select: none; -webkit-user-select: none; }
+    .screen-recording::-webkit-media-controls, .screen-recording::-webkit-media-controls-panel, .screen-recording::-webkit-media-controls-play-button { display: none !important; -webkit-appearance: none !important; }
     .phone-screen.has-recording .screen-recording { display: block; }
 
     .reasons { padding-block: 76px 84px; border-top: 1px solid var(--rule); }
@@ -189,7 +190,7 @@
       h1 { max-width: 700px; font-size: clamp(62px, 8.4vw, 82px); }
       .intro { max-width: 510px; }
       .scene { min-height: 530px; }
-      .phone { width: min(260px, 48%); }
+      .phone { width: min(226px, 46%); }
       .scene-disc { right: 23%; }
       .platforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .platform-heading { align-items: start; flex-direction: column; gap: 12px; }
@@ -216,7 +217,7 @@
       .platform-title p { min-height: 0; }
       .platform-heading h2 { font-size: 38px; }
       .scene { min-height: 500px; }
-      .phone { width: min(252px, 59%); }
+      .phone { width: min(214px, 56%); }
       .scene-disc { right: 20%; }
       .reasons { padding-block: 58px 64px; }
       .section-intro { grid-template-columns: 1fr; gap: 12px; }
@@ -240,7 +241,7 @@
       .intro { font-size: 13px; }
       .scene { min-height: 450px; }
       .scene-disc { display: none; }
-      .phone { width: min(230px, 66%); }
+      .phone { width: min(196px, 64%); }
       .section-intro h2 { font-size: 39px; }
       .footer-links { gap: 11px; }
     }
@@ -299,7 +300,7 @@
                 <div class="compose"><span class="compose-plus">＋</span><span>Message Jamie</span><span class="compose-smile">☺</span></div>
               </div>
             </div>
-            <video class="screen-recording" src="mobile.mov" autoplay muted loop playsinline preload="metadata" aria-label="Veil iPhone screen recording"></video>
+            <video class="screen-recording" src="/mobile/cdn" autoplay muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback controlslist="nodownload noplaybackrate noremoteplayback" tabindex="-1" aria-hidden="true"></video>
           </div>
         </div>
       </div>
@@ -399,8 +400,18 @@
       const revealRecording = () => {
         if (recording.videoWidth && recording.videoHeight) recording.closest('.phone-screen').classList.add('has-recording');
       };
+      const playRecording = () => {
+        recording.muted = true;
+        const attempt = recording.play();
+        if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
+      };
       recording.addEventListener('loadeddata', revealRecording, { once: true });
+      recording.addEventListener('canplay', playRecording);
+      recording.addEventListener('pause', () => { if (!document.hidden) playRecording(); });
+      recording.addEventListener('contextmenu', (event) => event.preventDefault());
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) playRecording(); });
       revealRecording();
+      playRecording();
       let noticeTimer;
       const notify = (text) => {
         notice.textContent = text;
