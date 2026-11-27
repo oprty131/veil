@@ -236,11 +236,11 @@ final class VideoPlaybackCenter {
     func activate(_ engine: VeilPlayerEngine) {
         if active !== engine { active?.pause() }
         active = engine
-        NotificationCenter.default.post(name: Self.pauseWebVideos, object: nil)
+        NotificationCenter.default.post(name: veilPauseWebVideos, object: nil)
     }
     func pause() {
         active?.pause()
-        NotificationCenter.default.post(name: Self.pauseWebVideos, object: nil)
+        NotificationCenter.default.post(name: veilPauseWebVideos, object: nil)
     }
 }
 
