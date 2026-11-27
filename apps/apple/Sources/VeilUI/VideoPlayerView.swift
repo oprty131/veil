@@ -226,6 +226,8 @@ private struct PlayerLayerView: PlatformViewRepresentable {
     #endif
 }
 
+private let veilPauseWebVideos = Notification.Name("VeilPauseWebVideos")
+
 @MainActor
 final class VideoPlaybackCenter {
     static let shared = VideoPlaybackCenter()
@@ -234,6 +236,11 @@ final class VideoPlaybackCenter {
     func activate(_ engine: VeilPlayerEngine) {
         if active !== engine { active?.pause() }
         active = engine
+        NotificationCenter.default.post(name: Self.pauseWebVideos, object: nil)
+    }
+    func pause() {
+        active?.pause()
+        NotificationCenter.default.post(name: Self.pauseWebVideos, object: nil)
     }
 }
 
@@ -336,16 +343,52 @@ final class VeilPlayerEngine: ObservableObject {
 private struct WebVideoSurface: PlatformViewRepresentable {
     let url: URL
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     #if os(iOS)
-    func makeUIView(context: Context) -> WKWebView { makeWebView() }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> WKWebView { makeWebView(coordinator: context.coordinator) }
+    func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.webView = view
+    }
     #else
-    func makeNSView(context: Context) -> WKWebView { makeWebView() }
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    func makeNSView(context: Context) -> WKWebView { makeWebView(coordinator: context.coordinator) }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.webView = view
+    }
     #endif
 
-    private func makeWebView() -> WKWebView {
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        let id = UUID().uuidString
+        weak var webView: WKWebView?
+        private var observer: NSObjectProtocol?
+
+        override init() {
+            super.init()
+            observer = NotificationCenter.default.addObserver(
+                forName: veilPauseWebVideos,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self else { return }
+                if let source = note.object as? String, source == self.id { return }
+                self.webView?.evaluateJavaScript("document.getElementById('v')?.pause()")
+            }
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "veilPlay" else { return }
+            NotificationCenter.default.post(name: veilPauseWebVideos, object: id)
+            Task { @MainActor in VideoPlaybackCenter.shared.pause() }
+        }
+    }
+
+    private func makeWebView(coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.userContentController.add(coordinator, name: "veilPlay")
         #if os(iOS)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -359,6 +402,7 @@ private struct WebVideoSurface: PlatformViewRepresentable {
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
         #endif
+        coordinator.webView = view
         view.loadHTMLString(html, baseURL: nil)
         return view
     }
@@ -386,7 +430,7 @@ private struct WebVideoSurface: PlatformViewRepresentable {
         const v=document.getElementById('v'),p=document.getElementById('play'),s=document.getElementById('seek'),t=document.getElementById('time'),m=document.getElementById('mute'),e=document.getElementById('err');
         const fmt=x=>{if(!isFinite(x)||x<0)return '0:00';let q=Math.round(x),h=Math.floor(q/3600),mm=Math.floor(q%3600/60),ss=q%60;return h?h+':'+String(mm).padStart(2,'0')+':'+String(ss).padStart(2,'0'):mm+':'+String(ss).padStart(2,'0')};
         function sync(){if(v.duration&&isFinite(v.duration)){s.max=v.duration;s.value=v.currentTime}t.textContent=fmt(v.currentTime)+' / '+fmt(v.duration)}
-        p.onclick=()=>{v.paused?v.play():v.pause()};v.onplay=()=>p.textContent='❚❚';v.onpause=()=>p.textContent='▶';v.ontimeupdate=sync;v.onloadedmetadata=sync;v.onerror=()=>{e.textContent='This clip could not be decoded on this device.'};
+        p.onclick=()=>{ if(v.paused){ window.webkit.messageHandlers.veilPlay.postMessage(1); v.play() } else { v.pause() } };v.onplay=()=>p.textContent='❚❚';v.onpause=()=>p.textContent='▶';v.ontimeupdate=sync;v.onloadedmetadata=sync;v.onerror=()=>{e.textContent='This clip could not be decoded on this device.'};
         s.oninput=()=>{v.currentTime=Number(s.value)};m.onclick=()=>{v.muted=!v.muted;m.textContent=v.muted?'🔇':'🔊'};
         </script></body></html>
         """
