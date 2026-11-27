@@ -18,7 +18,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var messages: [String: [Message]] = [:]
     @Published public private(set) var hasMore: [String: Bool] = [:]
     @Published public private(set) var loadingConversation: String?
-    @Published public private(set) var isSending = false
+    @Published public private(set) var sendingCount = 0
+    public var isSending: Bool { sendingCount > 0 }
     @Published public private(set) var isUploading = false
     @Published public private(set) var realtimeConnected = false
     @Published public private(set) var onlineUserIds: Set<String> = []
@@ -229,18 +230,35 @@ public final class AppModel: ObservableObject {
     public func sendDraft() async {
         guard let id = selectedId else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        guard !text.isEmpty else { return }
+        let clientId = UUID().uuidString.lowercased()
+        let optimistic = Message(
+            id: "local-" + clientId,
+            seq: String(Int64.max),
+            conversationId: id,
+            senderId: me,
+            clientId: clientId,
+            type: "text",
+            body: MessageBody(text: text),
+            createdAt: ISO8601DateFormatter().string(from: Date())
+        )
         draft = ""
-        await sendText(text, conversationId: id)
+        insert(optimistic)
+        await sendText(text, conversationId: id, clientId: clientId, optimistic: optimistic)
     }
 
-    public func sendText(_ text: String, conversationId: String) async {
+    public func sendText(
+        _ text: String,
+        conversationId: String,
+        clientId: String = UUID().uuidString.lowercased(),
+        optimistic: Message? = nil
+    ) async {
         guard let core else { return }
-        isSending = true
-        defer { isSending = false }
+        sendingCount += 1
+        defer { sendingCount = max(0, sendingCount - 1) }
         do {
             let message = try await core.sendDecodable(Message.self, command: "message.send", [
-                "clientId": UUID().uuidString.lowercased(),
+                "clientId": clientId,
                 "conversationId": conversationId,
                 "type": "text",
                 "body": ["text": text],
@@ -248,7 +266,8 @@ public final class AppModel: ObservableObject {
             insert(message)
             await markRead(conversationId)
         } catch {
-            draft = text
+            if let optimistic { removeMessage(optimistic) }
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = text }
             errorMessage = error.localizedDescription
         }
     }
@@ -711,10 +730,21 @@ public final class AppModel: ObservableObject {
         }
         let conversation = conversations[index]
         let mine = message.senderId == me
+        let local = message.id.hasPrefix("local-")
         let unread = selectedId == id || mine ? 0 : conversation.unreadCount + 1
-        let latest = maxSeq(conversation.latestSeq, message.seq)
+        let latest = local ? conversation.latestSeq : maxSeq(conversation.latestSeq, message.seq)
         conversations[index] = conversation.with(lastMessage: message, unreadCount: unread, latestSeq: latest)
         if selectedId == id { Task { await markRead(id) } }
+    }
+
+    private func removeMessage(_ message: Message) {
+        guard var list = messages[message.conversationId] else { return }
+        list.removeAll { $0.id == message.id }
+        messages[message.conversationId] = list
+        if let index = conversations.firstIndex(where: { $0.id == message.conversationId }),
+           conversations[index].lastMessage?.id == message.id {
+            conversations[index] = conversations[index].with(lastMessage: list.last)
+        }
     }
 
     private func replaceMessage(_ message: Message) {

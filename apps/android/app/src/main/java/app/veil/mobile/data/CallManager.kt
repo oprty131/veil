@@ -67,6 +67,9 @@ class CallManager(
     private var joinTimeout: Job? = null
     private var videoMode = false
     private var iceServers: List<PeerConnection.IceServer> = emptyList()
+    @Volatile private var pubRemoteSet = false
+    @Volatile private var subRemoteSet = false
+    private val pendingCandidates = mutableMapOf<String, MutableList<IceCandidate>>()
 
     var localVideo: VideoTrack? = null
         private set
@@ -81,12 +84,17 @@ class CallManager(
         videoMode = video
         this.iceServers = iceServers
         joined = false
+        pubRemoteSet = false
+        subRemoteSet = false
+        synchronized(pendingCandidates) { pendingCandidates.clear() }
         try {
             initialize(video)
             status("connecting", null)
             send(JSONObject().put("type", "join"))
             joinTimeout = scope.launch {
-                delay(12_000)
+                // Mobile networks and TURN/TLS setup can take longer than the
+                // old 12 seconds; failing early made calls look broken.
+                delay(20_000)
                 if (!joined && callId == id) {
                     status("failed", "The media server did not answer.")
                     disconnect()
@@ -114,23 +122,35 @@ class CallManager(
                 if (data.optString("pc") == "pub") {
                     val sdp = data.optString("sdp")
                     if (sdp.isNotBlank()) {
-                        pub?.setRemoteDescription(simpleSdp(), SessionDescription(SessionDescription.Type.ANSWER, sdp))
+                        pub?.setRemoteDescription(object : SdpObserver {
+                            override fun onSetSuccess() {
+                                pubRemoteSet = true
+                                flushCandidates("pub")
+                            }
+                            override fun onCreateSuccess(sdp: SessionDescription?) = Unit
+                            override fun onCreateFailure(error: String?) = fail("SDP error: $error")
+                            override fun onSetFailure(error: String?) = fail("SDP error: $error")
+                        }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
                     }
                 }
             }
             "candidate" -> {
                 val candidate = data.optJSONObject("candidate") ?: return
-                val pc = if (data.optString("pc") == "sub") sub else pub
-                pc?.let {
-                    runCatching {
-                        it.addIceCandidate(
-                            IceCandidate(
-                                candidate.optString("sdpMid"),
-                                candidate.optInt("sdpMLineIndex"),
-                                candidate.optString("candidate"),
-                            ),
-                        )
+                val kind = if (data.optString("pc") == "sub") "sub" else "pub"
+                val value = IceCandidate(
+                    candidate.optString("sdpMid"),
+                    candidate.optInt("sdpMLineIndex"),
+                    candidate.optString("candidate"),
+                )
+                // The SFU posts candidates and its offer over separate HTTP
+                // callbacks, so an ICE candidate can arrive before the remote
+                // description. Android drops those unless they are queued.
+                if (!remoteDescriptionSet(kind)) {
+                    synchronized(pendingCandidates) {
+                        pendingCandidates.getOrPut(kind) { mutableListOf() }.add(value)
                     }
+                } else {
+                    addCandidate(kind, value)
                 }
             }
         }
@@ -152,6 +172,9 @@ class CallManager(
             val created = factory ?: throw IllegalStateException("The call is not ready yet.")
             val egl = eglBase ?: throw IllegalStateException("The call is not ready yet.")
             startCamera(created, egl)
+            // A track added after the initial offer needs a new offer before
+            // the other side can see it.
+            if (joined) publish()
         }
         val track = videoTrack ?: throw IllegalStateException("This device has no usable camera.")
         track.setEnabled(enabled)
@@ -187,6 +210,9 @@ class CallManager(
         }
         callId = null
         joined = false
+        pubRemoteSet = false
+        subRemoteSet = false
+        synchronized(pendingCandidates) { pendingCandidates.clear() }
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
         capturer = null
@@ -368,6 +394,8 @@ class CallManager(
         val pc = sub ?: return
         pc.setRemoteDescription(object : SdpObserver {
             override fun onSetSuccess() {
+                subRemoteSet = true
+                flushCandidates("sub")
                 pc.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(answer: SessionDescription) {
                         pc.setLocalDescription(object : SdpObserver {
@@ -406,6 +434,21 @@ class CallManager(
 
     private fun fail(message: String) {
         status("failed", message)
+    }
+
+    private fun remoteDescriptionSet(kind: String): Boolean =
+        if (kind == "sub") subRemoteSet else pubRemoteSet
+
+    private fun addCandidate(kind: String, candidate: IceCandidate) {
+        val pc = (if (kind == "sub") sub else pub) ?: return
+        runCatching { pc.addIceCandidate(candidate) }
+    }
+
+    private fun flushCandidates(kind: String) {
+        val queued = synchronized(pendingCandidates) {
+            pendingCandidates.remove(kind)?.toList().orEmpty()
+        }
+        for (candidate in queued) addCandidate(kind, candidate)
     }
 
     private fun simpleSdp(): SdpObserver = object : SdpObserver {

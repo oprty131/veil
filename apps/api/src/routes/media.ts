@@ -1,15 +1,71 @@
+import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Cache } from "../cache.js";
 import { config } from "../config.js";
 import { one } from "../db/index.js";
-import { forbidden, notFound } from "../errors.js";
+import { forbidden, notFound, unavailable } from "../errors.js";
 import { makeAuthenticate } from "../http/auth.js";
-import { attachmentForDownload, mirrorAttachmentToTelegram, storeUpload } from "../services/media.js";
+import { mirrorAttachmentToTelegram, storeUpload, type DownloadAttachment } from "../services/media.js";
 import { deliverAttachment } from "../services/mediaDelivery.js";
+import { verifySignedMediaUrl } from "../services/signedMedia.js";
 
 export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });
+
+  // Public signed-read proxy. The media Worker and Telegram gateway share the
+  // same HMAC query signature. Proxying through the API host uses the local
+  // gateway (on the same machine); the Oracle fallback is slow for video seek.
+  app.route({
+    method: ["GET", "HEAD"],
+    url: "/m/:id",
+    handler: async (req, reply: FastifyReply) => {
+      const { id } = z.object({ id: z.string() }).parse(req.params);
+      const url = new URL(req.url, "http://localhost");
+      const signed = verifySignedMediaUrl(id, url.searchParams);
+      if (!signed || !signed.storageKey.startsWith("tg:")) throw notFound("Attachment not found");
+      const bases = [config.telegramGateway.url, config.telegramGateway.fallbackUrl].filter(Boolean);
+      if (!bases.length) throw unavailable("Media gateway is not configured");
+      let lastStatus = 0;
+      for (const base of bases) {
+        try {
+          const headers: Record<string, string> = {};
+          if (config.telegramGateway.secret) headers["x-veil-origin-secret"] = config.telegramGateway.secret;
+          const range = req.headers.range;
+          if (typeof range === "string" && range) headers.range = range;
+          const upstream = await fetch(base.replace(/\/+$/, "") + "/m/" + encodeURIComponent(id) + url.search, {
+            method: req.method,
+            headers,
+          });
+          lastStatus = upstream.status;
+          if (upstream.status >= 500) {
+            await upstream.body?.cancel().catch(() => undefined);
+            continue;
+          }
+          for (const name of [
+            "content-type",
+            "content-length",
+            "content-range",
+            "accept-ranges",
+            "content-disposition",
+            "etag",
+            "last-modified",
+            "cache-control",
+            "x-content-type-options",
+          ]) {
+            const value = upstream.headers.get(name);
+            if (value) reply.header(name, value);
+          }
+          reply.code(upstream.status);
+          if (req.method === "HEAD" || !upstream.body) return reply.send();
+          return reply.send(Readable.fromWeb(upstream.body as never));
+        } catch {
+          continue;
+        }
+      }
+      throw unavailable("Media is temporarily unavailable" + (lastStatus ? " (" + lastStatus + ")" : ""));
+    },
+  });
 
   app.post("/v1/media", { preHandler: authenticate }, async (req) => {
     const part = await req.file({ limits: { fileSize: config.maxUploadBytes } });
@@ -25,21 +81,40 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
 
   app.get("/v1/media/:id", { preHandler: authenticate }, async (req, reply: FastifyReply) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
-    const attachment = await attachmentForDownload(id);
-    if (attachment.message_id) {
-      const message = await one<{ conversation_id: string }>("select conversation_id from messages where id = $1", [
-        attachment.message_id,
-      ]);
-      if (!message) throw notFound("Attachment not found");
-      const member = await one<{ user_id: string }>(
-        "select user_id from conversation_members where conversation_id = $1 and user_id = $2",
-        [message.conversation_id, req.auth!.sub],
-      );
-      if (!member) throw forbidden("You cannot access this file");
-    } else if (attachment.uploader_id !== req.auth!.sub) {
+    // Single query: fetch attachment + message conversation + membership.
+    // Saves 2 round trips vs the sequential attachment->message->member lookups.
+    const row = await one<
+      DownloadAttachment & { conversation_id: string | null; is_member: string | null }
+    >(
+      "select a.id, a.message_id, a.uploader_id, a.kind, a.storage, a.storage_key, a.bytes, a.mime, a.filename, a.telegram_file_id, " +
+        "m.conversation_id, cm.user_id as is_member " +
+        "from attachments a " +
+        "left join messages m on m.id = a.message_id " +
+        "left join conversation_members cm on cm.conversation_id = m.conversation_id and cm.user_id = $2 " +
+        "where a.id = $1",
+      [id, req.auth!.sub],
+    );
+    if (!row) throw notFound("Attachment not found");
+
+    if (row.message_id) {
+      if (!row.conversation_id) throw notFound("Attachment not found");
+      if (!row.is_member) throw forbidden("You cannot access this file");
+    } else if (row.uploader_id !== req.auth!.sub) {
       throw forbidden("You cannot access this file");
     }
 
+    const attachment: DownloadAttachment = {
+      id: row.id,
+      message_id: row.message_id,
+      uploader_id: row.uploader_id,
+      kind: row.kind,
+      storage: row.storage,
+      storage_key: row.storage_key,
+      bytes: row.bytes,
+      mime: row.mime,
+      filename: row.filename,
+      telegram_file_id: row.telegram_file_id,
+    };
     return deliverAttachment(reply, attachment, req.log);
   });
 }

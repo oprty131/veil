@@ -1,8 +1,14 @@
+import { randomUUID } from "node:crypto";
 import type { CallDto } from "@veil/protocol";
 import { sfuEnabled } from "../config.js";
-import { one, q, tx } from "../db/index.js";
+import { one, q } from "../db/index.js";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { memberIds } from "./conversations.js";
+
+type ParticipantRow = {
+  user_id: string;
+  state: CallDto["participants"][number]["state"];
+};
 
 type CallRow = {
   id: string;
@@ -15,13 +21,26 @@ type CallRow = {
   created_at: Date;
   started_at: Date | null;
   ended_at: Date | null;
+  participants?: ParticipantRow[];
 };
 
-async function callDto(row: CallRow): Promise<CallDto> {
-  const parts = await q<{ user_id: string; state: CallDto["participants"][number]["state"] }>(
-    "select user_id, state from call_participants where call_id = $1",
-    [row.id],
-  );
+/** Both callers and the SFU callback need a fast, single-query view of a call. */
+const CALL_SELECT =
+  "select c.*, coalesce((" +
+  "  select json_agg(json_build_object('user_id', cp.user_id, 'state', cp.state) order by cp.user_id)" +
+  "  from call_participants cp where cp.call_id = c.id" +
+  "), '[]'::json) as participants " +
+  "from calls c ";
+
+// Used after an UPDATE ... RETURNING CTE, where the base table alias is `c`.
+const CALL_PARTICIPANTS_SELECT =
+  " select c.*, coalesce((" +
+  "  select json_agg(json_build_object('user_id', cp.user_id, 'state', cp.state) order by cp.user_id)" +
+  "  from call_participants cp where cp.call_id = c.id" +
+  "), '[]'::json) as participants";
+
+function callDto(row: CallRow): CallDto {
+  const parts = row.participants ?? [];
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -37,87 +56,137 @@ async function callDto(row: CallRow): Promise<CallDto> {
   };
 }
 
+async function fetchCall(callId: string): Promise<CallRow | null> {
+  return one<CallRow>(CALL_SELECT + "where c.id = $1", [callId]);
+}
+
+type Routing = { provider: string; participants: string[] };
+const routingCache = new Map<string, { value: Routing; expires: number }>();
+const ROUTING_TTL_MS = 10_000;
+
+/**
+ * Resolve the minimal routing facts for one signaling frame. `getCall` was
+ * doing three round trips per ICE candidate; signaling is latency sensitive and
+ * the database is remote, so cache the result briefly.
+ */
+export async function callRouting(callId: string, userId: string): Promise<Routing | null> {
+  const key = callId + ":" + userId;
+  const cached = routingCache.get(key);
+  if (cached && cached.expires > Date.now()) return cached.value;
+  const row = await one<{ provider: string; participants: string[] }>(
+    "select c.provider, array_agg(cp.user_id)::text[] as participants " +
+      "from calls c join call_participants cp on cp.call_id = c.id " +
+      "where c.id = $1 and exists (" +
+      "  select 1 from call_participants me where me.call_id = c.id and me.user_id = $2" +
+      ") group by c.provider",
+    [callId, userId],
+  );
+  if (!row) return null;
+  const value = { provider: row.provider, participants: row.participants ?? [] };
+  routingCache.set(key, { value, expires: Date.now() + ROUTING_TTL_MS });
+  return value;
+}
+
+export function invalidateCallRouting(callId: string): void {
+  const prefix = callId + ":";
+  for (const key of routingCache.keys()) if (key.startsWith(prefix)) routingCache.delete(key);
+}
+
 export async function startCall(userId: string, conversationId: string, mode: "audio" | "video"): Promise<CallDto> {
   const members = await memberIds(conversationId);
   if (!members.includes(userId)) throw forbidden("You are not a member of this conversation");
 
   const open = await one<CallRow>(
-    "select * from calls where conversation_id = $1 and status in ('ringing','active') order by created_at desc limit 1",
+    CALL_SELECT + "where c.conversation_id = $1 and c.status in ('ringing','active') order by c.created_at desc limit 1",
     [conversationId],
   );
   if (open) {
-    const dto = await callDto(open);
+    const dto = callDto(open);
     const mine = dto.participants.find((p) => p.userId === userId);
-    if (mine && mine.state !== "declined" && mine.state !== "left") return dto;
+    if (mine && mine.state !== "declined" && mine.state !== "left") {
+      invalidateCallRouting(open.id);
+      return dto;
+    }
   }
 
-  const created = await tx(async (t) => {
-    await t.exec(
-      "update calls set status = 'ended', ended_at = now() where conversation_id = $1 and status in ('ringing','active')",
-      [conversationId],
-    );
-    const row = await t.one<CallRow>(
-      "insert into calls (conversation_id, initiator_id, mode, provider, room_name) values ($1,$2,$3,$4,$5) returning *",
-      [conversationId, userId, mode, sfuEnabled() ? "sfu" : "mesh", null],
-    );
-    if (!row) throw new Error("failed to create call");
-    if (sfuEnabled()) {
-      await t.exec("update calls set room_name = $1 where id = $2", ["veil_call_" + row.id.replace(/-/g, ""), row.id]);
-    }
-    for (const member of members) {
-      await t.exec("insert into call_participants (call_id, user_id, state) values ($1,$2,$3) on conflict do nothing", [
-        row.id,
-        member,
-        member === userId ? "joined" : "invited",
-      ]);
-    }
-    return row;
-  });
+  const callId = randomUUID();
+  const provider = sfuEnabled() ? "sfu" : "mesh";
+  const roomName = provider === "sfu" ? "veil_call_" + callId.replace(/-/g, "") : null;
 
-  const fresh = await one<CallRow>("select * from calls where id = $1", [created.id]);
-  return callDto(fresh!);
+  // One statement replaces update-old-call, insert-call, and insert-participants
+  // plus the extra BEGIN/COMMIT round trips a transaction would add.
+  const created = await one<CallRow>(
+    "with ended as (" +
+      "  update calls set status = 'ended', ended_at = now()" +
+      "  where conversation_id = $1 and status in ('ringing','active')" +
+      "), inserted as (" +
+      "  insert into calls (id, conversation_id, initiator_id, mode, provider, room_name)" +
+      "  values ($2,$1,$3,$4,$5,$6) returning *" +
+      "), participants as (" +
+      "  insert into call_participants (call_id, user_id, state)" +
+      "  select $2, member, case when member = $3 then 'joined' else 'invited' end" +
+      "  from unnest($7::uuid[]) as member on conflict do nothing" +
+      ") select * from inserted",
+    [conversationId, callId, userId, mode, provider, roomName, members],
+  );
+  if (!created) throw new Error("failed to create call");
+
+  invalidateCallRouting(created.id);
+  return callDto({
+    ...created,
+    participants: members.map((member) => ({ user_id: member, state: member === userId ? "joined" : "invited" })),
+  });
 }
 
 export async function getCall(callId: string, userId: string): Promise<CallDto> {
-  const row = await one<CallRow>("select * from calls where id = $1", [callId]);
+  const row = await fetchCall(callId);
   if (!row) throw notFound("Call not found");
-  const member = await one<{ user_id: string }>(
-    "select user_id from call_participants where call_id = $1 and user_id = $2",
-    [callId, userId],
-  );
-  if (!member) throw forbidden("You are not part of this call");
+  if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
   return callDto(row);
 }
 
 export async function acceptCall(callId: string, userId: string): Promise<CallDto> {
-  const row = await one<CallRow>("select * from calls where id = $1", [callId]);
+  const row = await fetchCall(callId);
   if (!row) throw notFound("Call not found");
   if (row.status === "ended" || row.status === "declined") throw badRequest("Call has already ended");
-  await tx(async (t) => {
-    await t.exec(
-      "update call_participants set state = 'joined', joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2",
-      [callId, userId],
-    );
-    await t.exec(
-      "update calls set status = 'active', started_at = coalesce(started_at, now()) where id = $1 and status = 'ringing'",
-      [callId],
-    );
-  });
-  return getCall(callId, userId);
+  if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
+  const active = await one<CallRow>(
+    "with joined as (" +
+      "  update call_participants set state = 'joined', joined_at = coalesce(joined_at, now())" +
+      "  where call_id = $1 and user_id = $2 returning 1" +
+      "), activated as (" +
+      "  update calls set status = 'active', started_at = coalesce(started_at, now())" +
+      "  where id = $1 and status = 'ringing' and exists (select 1 from joined) returning *" +
+      ")" + CALL_PARTICIPANTS_SELECT + " from activated c",
+    [callId, userId],
+  );
+  invalidateCallRouting(callId);
+  return active ? callDto(active) : getCall(callId, userId);
 }
 
 export async function rejectCall(callId: string, userId: string): Promise<CallDto> {
   await q("update call_participants set state = 'declined' where call_id = $1 and user_id = $2", [callId, userId]);
   await maybeFinish(callId);
+  invalidateCallRouting(callId);
   return getCall(callId, userId);
 }
 
 export async function endCall(callId: string, userId: string): Promise<CallDto> {
-  const row = await one<CallRow>("select * from calls where id = $1", [callId]);
+  const row = await fetchCall(callId);
   if (!row) throw notFound("Call not found");
-  await q("update call_participants set state = 'left', left_at = now() where call_id = $1 and state = 'joined'", [callId]);
-  await q("update calls set status = 'ended', ended_at = now() where id = $1 and status <> 'ended'", [callId]);
-  return callDto({ ...row, status: "ended", ended_at: new Date() });
+  if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
+  const ended = await one<CallRow>(
+    "with left_participants as (" +
+      "  update call_participants set state = 'left', left_at = now()" +
+      "  where call_id = $1 and state = 'joined' returning 1" +
+      "), finished as (" +
+      "  update calls set status = 'ended', ended_at = now()" +
+      "  where id = $1 and status <> 'ended' returning *" +
+      ")" + CALL_PARTICIPANTS_SELECT + " from finished c",
+    [callId],
+  );
+  invalidateCallRouting(callId);
+  return ended ? callDto(ended) : getCall(callId, userId);
 }
 
 async function maybeFinish(callId: string): Promise<void> {
@@ -138,5 +207,6 @@ export async function leaveCall(callId: string, userId: string): Promise<CallDto
     [callId, userId],
   );
   await maybeFinish(callId);
+  invalidateCallRouting(callId);
   return getCall(callId, userId);
 }

@@ -146,7 +146,7 @@ struct ComposerView: View {
 
     private var canSend: Bool {
         (pending != nil || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && !model.isSending && !model.isUploading
+            && !model.isUploading
     }
 
     @ViewBuilder
@@ -214,7 +214,7 @@ struct ComposerView: View {
         HStack(spacing: 8) {
             PhotosPicker(selection: $photoItem,
                          matching: .any(of: [.images, .videos]),
-                         preferredItemEncoding: .automatic) {
+                         preferredItemEncoding: .current) {
                 trayLabel("Photo or video", icon: "photo.on.rectangle")
             }
             Button {
@@ -259,9 +259,8 @@ struct ComposerView: View {
             guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            let normalized = normalizeImage(picked.url, kind: picked.kind)
-            stageFile(normalized, kind: picked.kind, owned: true)
-            if normalized != picked.url { try? FileManager.default.removeItem(at: picked.url) }
+            // Send the original bytes. Do not transcode or re-compress here.
+            stageFile(picked.url, kind: picked.kind, owned: true)
             photoItem = nil
         } catch {
             // Some iCloud photos have no file representation until they are
@@ -275,39 +274,12 @@ struct ComposerView: View {
                     .appendingPathComponent(UUID().uuidString + "." + ext)
                 do {
                     try data.write(to: temp, options: .atomic)
-                    let normalized = normalizeImage(temp, kind: "image")
-                    stageFile(normalized, kind: "image", owned: true)
-                    if normalized != temp { try? FileManager.default.removeItem(at: temp) }
+                    stageFile(temp, kind: "image", owned: true)
                     photoItem = nil
                     return
                 } catch { /* fall through to the readable error below */ }
             }
             model.errorMessage = "That photo or video could not be read. Try picking it again."
-        }
-    }
-
-    /// iOS often returns HEIC/HEIF, which Android and Windows cannot display.
-    /// Convert only those formats to JPEG so every client can open the photo.
-    private func normalizeImage(_ url: URL, kind: String) -> URL {
-        guard kind == "image" else { return url }
-        let ext = url.pathExtension.lowercased()
-        guard ext == "heic" || ext == "heif" else { return url }
-        let target = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString + ".jpg")
-        #if os(macOS)
-        guard let image = NSImage(contentsOf: url),
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { return url }
-        #else
-        guard let image = UIImage(contentsOfFile: url.path),
-              let data = image.jpegData(compressionQuality: 0.9) else { return url }
-        #endif
-        do {
-            try data.write(to: target, options: .atomic)
-            return target
-        } catch {
-            return url
         }
     }
 

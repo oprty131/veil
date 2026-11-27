@@ -12,7 +12,7 @@ import {
   revokeSession,
 } from "../auth/service.js";
 import { badRequest, notFound, parse } from "../errors.js";
-import { clientIp, makeAuthenticate, rateLimit } from "../http/auth.js";
+import { clearRevocationCache, clientIp, makeAuthenticate, rateLimit } from "../http/auth.js";
 import { one, q } from "../db/index.js";
 import { searchUsers } from "../services/conversations.js";
 import { attachmentForDownload, storeUpload } from "../services/media.js";
@@ -61,6 +61,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
     await deps.cache
       .set("revoked-session:" + auth.sid, true, config.accessTokenTtlSec + 60)
       .catch(() => undefined);
+    clearRevocationCache(auth.sid);
     return { ok: true };
   });
 

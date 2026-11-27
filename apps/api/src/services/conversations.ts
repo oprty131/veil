@@ -1,9 +1,9 @@
 import type { ConversationDto, CreateConversationInput, UserDto } from "@veil/protocol";
 import type { Cache } from "../cache.js";
-import { one, q, tx } from "../db/index.js";
+import { one, q } from "../db/index.js";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { toPublicUser } from "../auth/service.js";
-import { loadAttachments, mapMessage, type MessageRow } from "./messages.js";
+import { mapAttachment, mapMessage, type AttachmentRow, type MessageRow } from "./messages.js";
 
 type ConvRow = {
   id: string;
@@ -37,88 +37,78 @@ function mapConvBase(row: ConvRow, members: UserDto[], lastMessage: Conversation
   };
 }
 
-async function membersFor(conversationIds: string[]): Promise<Map<string, UserDto[]>> {
-  const map = new Map<string, UserDto[]>();
-  if (!conversationIds.length) return map;
-  const rows = await q<{
-    conversation_id: string;
+type ConvJsonRow = ConvRow & {
+  members: Array<{
     id: string;
     username: string;
     display_name: string;
     avatar_url: string | null;
     last_seen_at: Date | null;
-  }>(
-    "select cm.conversation_id, u.id, u.username, u.display_name, u.avatar_url, u.last_seen_at " +
-      "from conversation_members cm join users u on u.id = cm.user_id where cm.conversation_id = any($1::uuid[])",
-    [conversationIds],
-  );
-  for (const row of rows) {
-    const list = map.get(row.conversation_id) ?? [];
-    list.push({
-      ...toPublicUser(row),
-      lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
-    });
-    map.set(row.conversation_id, list);
-  }
-  return map;
-}
+  }> | null;
+  last_message: MessageRow | null;
+  last_attachments: AttachmentRow[] | null;
+};
 
-async function lastMessagesFor(seqs: string[]): Promise<Map<string, MessageRow>> {
-  if (!seqs.length) return new Map();
-  const rows = await q<MessageRow>("select * from messages where seq = any($1::bigint[])", [seqs]);
-  return new Map(rows.map((r) => [String(r.seq), r]));
+const CONVERSATION_COLUMNS =
+  "c.id, c.kind, c.title, c.avatar_url, c.created_at, c.retention_days, c.last_message_seq, c.last_message_at, " +
+  "cm.last_read_seq, cm.muted_until, " +
+  "(select count(*) from messages m where m.conversation_id = c.id and m.seq > cm.last_read_seq " +
+  " and m.sender_id is distinct from $1 and m.deleted_at is null) as unread, " +
+  "0::bigint as member_count, " +
+  "coalesce((" +
+  "  select json_agg(json_build_object(" +
+  "    'id', u.id, 'username', u.username, 'display_name', u.display_name," +
+  "    'avatar_url', u.avatar_url, 'last_seen_at', u.last_seen_at" +
+  "  ) order by u.username)" +
+  "  from conversation_members m join users u on u.id = m.user_id" +
+  "  where m.conversation_id = c.id" +
+  "), '[]'::json) as members, " +
+  "(select row_to_json(m) from messages m where m.seq = c.last_message_seq) as last_message, " +
+  "coalesce((" +
+  "  select json_agg(json_build_object(" +
+  "    'id', a.id, 'message_id', a.message_id, 'kind', a.kind, 'filename', a.filename," +
+  "    'mime', a.mime, 'bytes', a.bytes, 'width', a.width, 'height', a.height," +
+  "    'duration_ms', a.duration_ms, 'sha256', a.sha256, 'storage', a.storage, 'storage_key', a.storage_key" +
+  "  ) order by a.created_at)" +
+  "  from attachments a" +
+  "  where a.message_id = (select m.id from messages m where m.seq = c.last_message_seq)" +
+  "), '[]'::json) as last_attachments ";
+
+function conversationDto(row: ConvJsonRow): ConversationDto {
+  const members = (row.members ?? []).map((member) => ({
+    ...toPublicUser(member),
+    lastSeenAt: member.last_seen_at ? new Date(member.last_seen_at).toISOString() : null,
+  }));
+  return mapConvBase(
+    row,
+    members,
+    row.last_message ? mapMessage(row.last_message, (row.last_attachments ?? []).map(mapAttachment)) : null,
+  );
 }
 
 export async function listConversations(userId: string): Promise<ConversationDto[]> {
-  const rows = await q<ConvRow>(
-    "select c.id, c.kind, c.title, c.avatar_url, c.created_at, c.retention_days, c.last_message_seq, c.last_message_at, " +
-      "cm.last_read_seq, cm.muted_until, " +
-      "(select count(*) from messages m where m.conversation_id = c.id and m.seq > cm.last_read_seq " +
-      " and m.sender_id is distinct from $1 and m.deleted_at is null) as unread, " +
-      "(select count(*) from conversation_members x where x.conversation_id = c.id) as member_count " +
+  // One round trip for the rail: conversations, members, the last message and
+  // its attachments. The database is remote in this deployment, so the old
+  // three-step fetch added roughly half a second to every list refresh.
+  const rows = await q<ConvJsonRow>(
+    "select " + CONVERSATION_COLUMNS +
       "from conversation_members cm join conversations c on c.id = cm.conversation_id " +
       "where cm.user_id = $1 order by coalesce(c.last_message_at, c.created_at) desc limit 200",
     [userId],
   );
-  if (!rows.length) return [];
-  const [members, last] = await Promise.all([
-    membersFor(rows.map((r) => r.id)),
-    lastMessagesFor(rows.map((r) => r.last_message_seq).filter((v): v is string => Boolean(v))),
-  ]);
-  const lastIds = [...last.values()].map((m) => m.id);
-  const attachments = await loadAttachments(lastIds);
-  return rows.map((row) => {
-    const rowLast = row.last_message_seq ? last.get(String(row.last_message_seq)) : undefined;
-    return mapConvBase(
-      row,
-      members.get(row.id) ?? [],
-      rowLast ? mapMessage(rowLast, attachments.get(rowLast.id) ?? []) : null,
-    );
-  });
+  return rows.map(conversationDto);
 }
 
 export async function getConversation(userId: string, conversationId: string): Promise<ConversationDto> {
-  const row = await q<ConvRow>(
-    "select c.id, c.kind, c.title, c.avatar_url, c.created_at, c.retention_days, c.last_message_seq, c.last_message_at, " +
-      "cm.last_read_seq, cm.muted_until, " +
-      "(select count(*) from messages m where m.conversation_id = c.id and m.seq > cm.last_read_seq " +
-      " and m.sender_id is distinct from $1 and m.deleted_at is null) as unread, " +
-      "(select count(*) from conversation_members x where x.conversation_id = c.id) as member_count " +
+  const rows = await q<ConvJsonRow>(
+    "select " + CONVERSATION_COLUMNS +
       "from conversation_members cm join conversations c on c.id = cm.conversation_id " +
       "where cm.user_id = $1 and c.id = $2",
     [userId, conversationId],
   );
-  const conv = row[0];
-  if (!conv) throw notFound("Conversation not found");
-  const members = await membersFor([conversationId]);
-  const last = conv.last_message_seq ? await lastMessagesFor([String(conv.last_message_seq)]) : new Map();
-  const rowLast = last.get(String(conv.last_message_seq));
-  const attachments = rowLast ? await loadAttachments([rowLast.id]) : new Map();
-  return mapConvBase(
-    conv,
-    members.get(conversationId) ?? [],
-    rowLast ? mapMessage(rowLast, attachments.get(rowLast.id) ?? []) : null,
-  );
+  const row = rows[0];
+  if (!row) throw notFound("Conversation not found");
+  return conversationDto(row);
 }
 
 export async function cachedMemberIds(cache: Cache, conversationId: string): Promise<string[]> {
@@ -189,33 +179,34 @@ export async function createConversation(userId: string, input: CreateConversati
   const users = await q<{ id: string }>("select id from users where id = any($1::uuid[])", [uniqueMembers]);
   if (users.length !== uniqueMembers.length) throw badRequest("One or more members do not exist");
 
-  if (input.kind === "direct") {
-    const directKey = [...uniqueMembers].sort().join(":");
-    const existing = await one<{ id: string }>("select id from conversations where direct_key = $1", [directKey]);
-    if (existing) return getConversation(userId, existing.id);
-  }
-
-  const conversationId = await tx(async (t) => {
-    const conv = await t.one<{ id: string }>(
-      "insert into conversations (kind, title, created_by, direct_key, retention_days) values ($1,$2,$3,$4,$5) returning id",
-      [
-        input.kind,
-        input.kind === "group" ? (input.title ?? "New group") : null,
-        userId,
-        input.kind === "direct" ? [...uniqueMembers].sort().join(":") : null,
-        input.retentionDays ?? null,
-      ],
-    );
-    if (!conv) throw new Error("failed to create conversation");
-    for (const memberId of uniqueMembers) {
-      await t.exec(
-        "insert into conversation_members (conversation_id, user_id, role) values ($1,$2,$3)",
-        [conv.id, memberId, memberId === userId ? "owner" : "member"],
-      );
-    }
-    return conv.id;
-  });
-  return getConversation(userId, conversationId);
+  const directKey = input.kind === "direct" ? [...uniqueMembers].sort().join(":") : null;
+  // Insert the conversation and every member in one statement. For direct
+  // chats the unique direct_key makes this idempotent; an existing chat is
+  // returned instead of creating a duplicate.
+  const row = await one<{ id: string }>(
+    "with conversation as (" +
+      "  insert into conversations (kind, title, created_by, direct_key, retention_days)" +
+      "  values ($1,$2,$3,$4,$5)" +
+      "  on conflict (direct_key) do update set updated_at = conversations.updated_at" +
+      "  returning id" +
+      "), members as (" +
+      "  insert into conversation_members (conversation_id, user_id, role)" +
+      "  select conversation.id, member, case when member = $6 then 'owner' else 'member' end" +
+      "  from conversation, unnest($7::uuid[]) as member" +
+      "  on conflict do nothing" +
+      ") select id from conversation",
+    [
+      input.kind,
+      input.kind === "group" ? (input.title ?? "New group") : null,
+      userId,
+      directKey,
+      input.retentionDays ?? null,
+      userId,
+      uniqueMembers,
+    ],
+  );
+  if (!row) throw new Error("failed to create conversation");
+  return getConversation(userId, row.id);
 }
 
 export async function addMembers(userId: string, conversationId: string, ids: string[]): Promise<ConversationDto> {

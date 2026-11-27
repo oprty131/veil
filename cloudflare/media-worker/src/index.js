@@ -1,213 +1,93 @@
 import { AwsClient } from "aws4fetch";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TELEGRAM_KEY = /^tg:-?\d+:\d+$/;
-const encoder = new TextEncoder();
+const DEFAULT_MAX_CACHE_BYTES = 512 * 1024 * 1024;
 
-let cachedHmacKey = null;
-let cachedHmacSecret = "";
-
-function base64url(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function maxCacheBytes(env) {
+  const value = Number(env.MEDIA_CACHE_MAX_BYTES);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_MAX_CACHE_BYTES;
 }
 
-function equal(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-async function hmacKey(secret) {
-  if (cachedHmacKey && cachedHmacSecret === secret) return cachedHmacKey;
-  cachedHmacKey = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  cachedHmacSecret = secret;
-  return cachedHmacKey;
-}
-
-async function verify(url, id, env) {
-  const key = url.searchParams.get("k") || "";
-  const mime = url.searchParams.get("t") || "application/octet-stream";
-  const filename = url.searchParams.get("n") || "file";
-  const exp = Number(url.searchParams.get("e"));
-  const signature = url.searchParams.get("s") || "";
-  if (!key || key.startsWith("/") || key.includes("..") || key.length > 1024) return null;
-  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return null;
-  const payload = JSON.stringify([id, key, mime, filename, exp]);
-  const keyHandle = await hmacKey(env.MEDIA_SIGNING_SECRET);
-  const expected = base64url(new Uint8Array(await crypto.subtle.sign("HMAC", keyHandle, encoder.encode(payload))));
-  return equal(expected, signature) ? { key, mime, filename, exp } : null;
-}
-
-function b2Url(env, key) {
-  const prefix = (env.B2_PREFIX || "").replace(/^\/+|\/+$/g, "");
-  const objectKey = prefix ? prefix + "/" + key.replace(/^\/+/, "") : key.replace(/^\/+/, "");
-  const encodedKey = objectKey.split("/").map(encodeURIComponent).join("/");
-  return env.B2_ENDPOINT.replace(/\/+$/, "") + "/" + encodeURIComponent(env.B2_BUCKET) + "/" + encodedKey;
-}
-
-function originUrl(env, id, search) {
-  const base = (env.ORIGIN_BASE || "https://media-origin.peeky.cc").replace(/\/+$/, "");
-  const target = new URL(base + "/m/" + encodeURIComponent(id));
-  target.search = search || "";
-  return target;
-}
-
-function responseHeaders(upstream, signed) {
-  const headers = new Headers();
-  for (const name of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
-    const value = upstream.headers.get(name);
-    if (value) headers.set(name, value);
-  }
-  if (!headers.has("content-type")) headers.set("content-type", signed.mime);
-  if (!headers.has("accept-ranges")) headers.set("accept-ranges", "bytes");
-  const safeName = signed.filename.replace(/[\r\n"\\]/g, "_").slice(-180) || "file";
-  headers.set("content-disposition", "inline; filename=\"" + safeName + "\"");
-  return headers;
-}
-
-async function fetchOrigin(request, url, env, id, range) {
-  if (!env.ORIGIN_SECRET) throw new Error("ORIGIN_SECRET is not configured");
-  const headers = new Headers();
-  headers.set("x-veil-origin-secret", env.ORIGIN_SECRET);
-  if (range) headers.set("range", range);
-  const target = originUrl(env, id, url.search);
-  let lastError = null;
-  // A gateway restart or a transient Telegram read error should not surface as
-  // a 502 in the app. Retry once before giving up; 4xx responses are final.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      // Do not use a fixed AbortSignal timeout here: it would also abort the
-      // response body of a long video stream after that many seconds.
-      const response = await fetch(target, { method: request.method, headers });
-      if (response.status < 500 || attempt === 1) return response;
-      try { await response.body?.cancel(); } catch { /* ignore */ }
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 180));
-  }
-  if (lastError) throw lastError;
-  throw new Error("Media origin unavailable");
-}
-
-
-const MAX_CACHE_BYTES = 50 * 1024 * 1024;
-const warming = new Set();
-
-function parseRange(value, total) {
-  if (!value || total <= 0) return null;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
-  if (!match) return null;
-  let start;
-  let end;
-  if (match[1] === "") {
-    const suffix = Number(match[2]);
-    if (!Number.isFinite(suffix) || suffix <= 0) return { invalid: true };
-    start = Math.max(0, total - suffix);
-    end = total - 1;
-  } else {
-    start = Number(match[1]);
-    end = match[2] === "" ? total - 1 : Number(match[2]);
-  }
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return { invalid: true };
-  if (start >= total || end < start) return { invalid: true };
-  return { start, end: Math.min(end, total - 1) };
-}
-
-function totalFromContentRange(value) {
-  const match = /\/(\d+)$/.exec(value || "");
-  return match ? Number(match[1]) : 0;
-}
-
-function cacheRequest(id, key) {
-  return new Request("https://media.peeky.cc/m/" + encodeURIComponent(id) + "?k=" + encodeURIComponent(key), { method: "GET" });
-}
-
-/** Slice a cached stream without buffering a whole video for every range. */
-function sliceBody(body, start, end) {
-  const reader = body.getReader();
-  let offset = 0;
-  return new ReadableStream({
-    async pull(controller) {
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            controller.close();
-            return;
-          }
-          const chunkStart = offset;
-          offset += value.byteLength;
-          if (offset <= start) continue;
-          const from = Math.max(0, start - chunkStart);
-          const to = Math.min(value.byteLength, end - chunkStart + 1);
-          if (to > from) controller.enqueue(value.subarray(from, to));
-          if (offset > end) {
-            await reader.cancel();
-            controller.close();
-            return;
-          }
-          return;
-        }
-      } catch (error) {
-        controller.error(error);
-      }
-    },
-    cancel() {
-      reader.cancel().catch(() => {});
+function json(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
     },
   });
 }
 
-async function cachedRange(hit, range) {
-  if (hit.status !== 200) return null;
-  const total = Number(hit.headers.get("content-length") || "0");
-  if (total <= 0 || total > MAX_CACHE_BYTES) return null;
-  const parsed = parseRange(range, total);
-  if (!parsed) return null;
-  if (parsed.invalid) {
-    return new Response(null, {
-      status: 416,
-      headers: { "content-range": "bytes */" + total, "cache-control": "no-store" },
-    });
-  }
-  const headers = new Headers(hit.headers);
-  headers.set("content-range", "bytes " + parsed.start + "-" + parsed.end + "/" + total);
-  headers.set("content-length", String(parsed.end - parsed.start + 1));
-  headers.set("accept-ranges", "bytes");
-  headers.set("cache-control", "public, max-age=604800, immutable");
-  headers.set("x-veil-cache", "HIT-RANGE");
-  return new Response(sliceBody(hit.body, parsed.start, parsed.end), { status: 206, headers });
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i += 1) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
 }
 
-async function warmVideo(request, url, env, id, cacheKey, signed) {
-  if (warming.has(cacheKey.url)) return;
-  warming.add(cacheKey.url);
-  try {
-    const fresh = await fetchOrigin({ method: "GET" }, url, env, id, null);
-    if (!fresh.ok) return;
-    const length = Number(fresh.headers.get("content-length") || "0");
-    if (length <= 0 || length > MAX_CACHE_BYTES) return;
-    const headers = responseHeaders(fresh, signed);
-    headers.set("cache-control", "public, max-age=604800, immutable");
-    await caches.default.put(cacheKey, new Response(fresh.body, { status: 200, headers }));
-  } catch {
-    // A failed warm is harmless; playback already has its range response.
-  } finally {
-    warming.delete(cacheKey.url);
-  }
+function toHex(bytes) {
+  let out = "";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
 }
 
-async function fetchB2(request, env, signed, range) {
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return toHex(new Uint8Array(sig));
+}
+
+function toBase64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function hmacBase64Url(secret, value) {
+  const cryptoKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(value));
+  return toBase64Url(new Uint8Array(sig));
+}
+
+async function verify(request, env, id) {
+  const url = new URL(request.url);
+  const k = url.searchParams.get("k") ?? "";
+  const t = url.searchParams.get("t") ?? "";
+  const n = url.searchParams.get("n") ?? "";
+  const e = Number(url.searchParams.get("e") || "0");
+  const sParam = url.searchParams.get("s") || "";
+  if (!url.searchParams.has("k") || !url.searchParams.has("t") || !url.searchParams.has("n") || !sParam) return null;
+  if (!Number.isFinite(e) || e <= Math.floor(Date.now() / 1000)) return null;
+  // Accept both names: the API and docs use MEDIA_SIGNING_SECRET, while an
+  // earlier Worker revision was deployed with MEDIA_PUBLIC_SIGNING_SECRET.
+  const secret = String(env.MEDIA_SIGNING_SECRET || env.MEDIA_PUBLIC_SIGNING_SECRET || "");
+  if (!secret) return null;
+  const payload = JSON.stringify([id, k, t, n, e]);
+  const expected = await hmacBase64Url(secret, payload);
+  if (!timingSafeEqual(expected, sParam)) return null;
+  const storage = k.startsWith("tg:") ? "telegram" : "unknown";
+  return { exp: e, storage, key: k, mime: t, filename: n, signed: url.search };
+}
+
+function originBase(env) {
+  const base = String(env.GATEWAY_BASE || env.ORIGIN_BASE || "").replace(/\/+$/, "");
+  if (!base) throw new Error("gateway base not configured");
+  return base;
+}
+
+function b2Url(env, key) {
+  const prefix = String(env.B2_PREFIX || "").replace(/^\/+|\/+$/g, "");
+  const objectKey = prefix ? prefix + "/" + key.replace(/^\/+/, "") : key.replace(/^\/+/, "");
+  const encodedKey = objectKey.split("/").map(encodeURIComponent).join("/");
+  return String(env.B2_ENDPOINT || "").replace(/\/+$/, "") + "/" + encodeURIComponent(env.B2_BUCKET) + "/" + encodedKey;
+}
+
+async function fetchB2(request, env, key, range) {
   const aws = new AwsClient({
     accessKeyId: env.B2_KEY_ID,
     secretAccessKey: env.B2_APPLICATION_KEY,
@@ -216,88 +96,222 @@ async function fetchB2(request, env, signed, range) {
   });
   const headers = {};
   if (range) headers.range = range;
-  return aws.fetch(b2Url(env, signed.key), { method: request.method, headers });
+  return aws.fetch(b2Url(env, key), { method: request.method, headers });
+}
+
+function cacheRequest(id, verified) {
+  // Stable cache key: ignore exp/sig/disposition so refreshed signed URLs hit edge cache.
+  const stable = new URLSearchParams();
+  stable.set("storage", verified.storage);
+  stable.set("key", verified.key);
+  return new Request("https://cache.veil.media/m/" + encodeURIComponent(id) + "?" + stable.toString());
+}
+
+function mediaKind(contentType) {
+  const type = String(contentType || "").toLowerCase();
+  if (type.startsWith("image/")) return "image";
+  if (type.startsWith("audio/")) return "audio";
+  if (type.startsWith("video/")) return "video";
+  if (type === "application/pdf") return "document";
+  return "other";
+}
+
+function parseRange(header, total) {
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(String(header || "").trim());
+  if (!m) return null;
+  if (m[1] === "" && m[2] === "") return null;
+  let start;
+  let end;
+  if (m[1] === "") {
+    const suffix = Number(m[2]);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    start = Math.max(total - suffix, 0);
+    end = total - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === "" ? total - 1 : Number(m[2]);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= total) {
+    return null;
+  }
+  end = Math.min(end, total - 1);
+  return { start, end, length: end - start + 1 };
+}
+
+function sliceBody(body, start, length) {
+  if (!body) return body;
+  let offset = 0;
+  let remaining = length;
+  return body.pipeThrough(
+    new TransformStream({
+      transform(chunk, controller) {
+        if (remaining <= 0) return;
+        const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        const chunkStart = offset;
+        const chunkEnd = offset + bytes.byteLength;
+        offset = chunkEnd;
+        if (chunkEnd <= start) return;
+        const from = Math.max(start - chunkStart, 0);
+        const to = Math.min(from + remaining, bytes.byteLength);
+        if (to > from) {
+          controller.enqueue(bytes.subarray(from, to));
+          remaining -= to - from;
+        }
+      },
+    }),
+  );
+}
+
+function totalFromContentRange(value) {
+  const m = /\/(\d+)\s*$/.exec(String(value || ""));
+  if (!m) return 0;
+  const total = Number(m[1]);
+  return Number.isFinite(total) && total > 0 ? total : 0;
+}
+
+function passthroughHeaders(upstream, cacheState) {
+  const headers = new Headers(upstream.headers);
+  headers.set("x-veil-cache", cacheState || "BYPASS");
+  return new Response(upstream.body, { status: upstream.status, headers });
+}
+
+function responseHeaders(upstream, cacheState) {
+  const headers = new Headers();
+  const contentType = upstream.headers.get("content-type");
+  const contentLength = upstream.headers.get("content-length");
+  const disposition = upstream.headers.get("content-disposition");
+  const etag = upstream.headers.get("etag");
+  const lastModified = upstream.headers.get("last-modified");
+  if (contentType) headers.set("content-type", contentType);
+  if (contentLength) headers.set("content-length", contentLength);
+  if (disposition) headers.set("content-disposition", disposition);
+  if (etag) headers.set("etag", etag);
+  if (lastModified) headers.set("last-modified", lastModified);
+  headers.set("accept-ranges", "bytes");
+  headers.set("cache-control", "public, max-age=604800, immutable");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("x-veil-cache", cacheState);
+  return headers;
+}
+
+async function fetchOrigin(request, url, env, id, range) {
+  const headers = new Headers();
+  if (range) headers.set("range", range);
+  const target = originBase(env) + "/m/" + encodeURIComponent(id) + url.search;
+  const init = { method: request.method, headers };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const upstream = await fetch(target, init);
+      if (upstream.status >= 500 && upstream.status < 600 && attempt === 0) continue;
+      return upstream;
+    } catch (error) {
+      if (attempt === 0) continue;
+      throw error;
+    }
+  }
+  return fetch(target, init);
+}
+
+async function warmFullCache(cacheKey, url, env, id) {
+  const fresh = await fetchOrigin({ method: "GET" }, url, env, id, null);
+  if (!fresh.ok || fresh.status !== 200) return;
+  const headers = responseHeaders(fresh, "MISS");
+  const len = fresh.headers.get("content-length");
+  if (len) headers.set("content-length", len);
+  await caches.default.put(cacheKey, new Response(fresh.body, { status: 200, headers }));
+}
+
+async function handleM(request, env, ctx) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return json(405, { ok: false, error: "method not allowed" });
+  }
+
+  const url = new URL(request.url);
+  const id = url.pathname.split("/").pop() || "";
+  if (!id) return json(400, { ok: false, error: "missing id" });
+
+  const verified = await verify(request, env, id);
+  if (!verified) return json(403, { ok: false, error: "invalid or expired signature" });
+
+  const isTelegram = verified.storage === "telegram";
+  const limit = maxCacheBytes(env);
+  const range = request.headers.get("range");
+  const cacheKey = isTelegram ? cacheRequest(id, verified) : null;
+  // Telegram-backed objects come from the gateway; legacy rows still live in
+  // B2 and are signed with their original storage key.
+  const fetchUpstream = (req, rng) =>
+    isTelegram ? fetchOrigin(req, url, env, id, rng) : fetchB2(req, env, verified.key, rng);
+
+  // Edge cache hit: serve full object or slice range from cached 200.
+  if (cacheKey && request.method === "GET") {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) {
+      const total = Number(cached.headers.get("content-length") || 0);
+      if (range && total > 0) {
+        const parsed = parseRange(range, total);
+        if (!parsed) {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              "content-range": "bytes */" + total,
+              "accept-ranges": "bytes",
+              "cache-control": "public, max-age=604800, immutable",
+              "x-veil-cache": "HIT",
+            },
+          });
+        }
+        const headers = responseHeaders(cached, "HIT");
+        headers.set("content-range", "bytes " + parsed.start + "-" + parsed.end + "/" + total);
+        headers.set("content-length", String(parsed.length));
+        return new Response(sliceBody(cached.body, parsed.start, parsed.length), { status: 206, headers });
+      }
+      const headers = responseHeaders(cached, "HIT");
+      return new Response(cached.body, { status: 200, headers });
+    }
+  }
+
+  if (request.method === "HEAD") {
+    const upstream = await fetchUpstream(request, range);
+    const headers = responseHeaders(upstream, "BYPASS");
+    return new Response(null, { status: upstream.status, headers });
+  }
+
+  // Range miss: proxy the exact range immediately, then warm the full object
+  // in the background so later seeks hit the edge cache.
+  if (range && cacheKey) {
+    const upstream = await fetchUpstream(request, range);
+    if (!upstream.ok) return passthroughHeaders(upstream, "BYPASS");
+    const headers = responseHeaders(upstream, "RANGE");
+    headers.set("cache-control", "private, no-store");
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) headers.set("content-range", contentRange);
+    const total = totalFromContentRange(contentRange);
+    if (total > 0 && total <= limit) {
+      ctx.waitUntil(warmFullCache(cacheKey, url, env, id).catch(() => {}));
+    }
+    return new Response(upstream.body, { status: upstream.status, headers });
+  }
+
+  // Full GET: fetch and cache when possible.
+  const upstream = await fetchUpstream(request, null);
+  if (!upstream.ok) return passthroughHeaders(upstream, "BYPASS");
+  const headers = responseHeaders(upstream, "BYPASS");
+  const length = Number(upstream.headers.get("content-length") || 0);
+  const kind = mediaKind(upstream.headers.get("content-type"));
+  const shouldCache = Boolean(cacheKey && length > 0 && length <= limit && kind !== "other");
+  headers.set("x-veil-cache", shouldCache ? "MISS" : "BYPASS");
+  const response = new Response(upstream.body, { status: upstream.status, headers });
+  if (shouldCache && response.body) {
+    ctx.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => {}));
+  }
+  return response;
 }
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const match = url.pathname.match(/^\/m\/([^/]+)$/);
-    if (!match) return new Response("Not found", { status: 404 });
-
-    const id = decodeURIComponent(match[1]);
-    if (!UUID.test(id)) return new Response("Not found", { status: 404 });
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
-    }
-
-    const signed = await verify(url, id, env);
-    if (!signed) return new Response("Forbidden", { status: 403, headers: { "cache-control": "no-store" } });
-
-    const range = request.headers.get("range");
-    const telegram = TELEGRAM_KEY.test(signed.key);
-    const mediaType = signed.mime.startsWith("image/") || signed.mime.startsWith("audio/") || signed.mime.startsWith("video/");
-    const cacheKey = request.method === "GET" && telegram && mediaType
-      ? cacheRequest(id, signed.key)
-      : null;
-
-    if (cacheKey) {
-      const hit = await caches.default.match(cacheKey);
-      if (hit) {
-        if (range) {
-          const sliced = await cachedRange(hit, range);
-          if (sliced) return sliced;
-        } else {
-          const headers = new Headers(hit.headers);
-          headers.set("cache-control", "public, max-age=604800, immutable");
-          headers.set("x-veil-cache", "HIT");
-          return new Response(hit.body, { status: hit.status, headers });
-        }
-      }
-    }
-
-    let upstream;
-    try {
-      upstream = telegram
-        ? await fetchOrigin(request, url, env, id, range)
-        : await fetchB2(request, env, signed, range);
-    } catch {
-      return new Response("Media origin unavailable", { status: 502, headers: { "cache-control": "no-store", "retry-after": "2" } });
-    }
-
-    const headers = responseHeaders(upstream, signed);
-    if (request.method === "HEAD") {
-      headers.set("cache-control", "no-store");
-      return new Response(null, { status: upstream.status, headers });
-    }
-
-    if (range) {
-      headers.set("cache-control", "private, no-store");
-      headers.set("x-veil-cache", "RANGE");
-      // Range playback should start immediately. In parallel, warm the full
-      // object only when it is small enough to serve later ranges from cache.
-      const total = totalFromContentRange(upstream.headers.get("content-range"));
-      if (cacheKey && upstream.ok && total > 0 && total <= MAX_CACHE_BYTES) {
-        ctx.waitUntil(warmVideo(request, url, env, id, cacheKey, signed));
-      }
-      return new Response(upstream.body, { status: upstream.status, headers });
-    }
-
-    if (!upstream.ok) {
-      headers.set("cache-control", "no-store");
-      headers.set("x-veil-cache", "ERROR");
-      return new Response(upstream.body, { status: upstream.status, headers });
-    }
-
-    headers.set("cache-control", "public, max-age=604800, immutable");
-    const length = Number(upstream.headers.get("content-length") || "0");
-    const stored = Boolean(cacheKey && length > 0 && length <= MAX_CACHE_BYTES);
-    headers.set("x-veil-cache", stored ? "MISS" : "BYPASS");
-    const response = new Response(upstream.body, { status: 200, headers });
-
-    if (stored) {
-      ctx.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => {}));
-    }
-    return response;
+    if (url.pathname === "/health") return json(200, { ok: true });
+    if (url.pathname.startsWith("/m/")) return handleM(request, env, ctx);
+    return json(404, { ok: false, error: "not found" });
   },
 };

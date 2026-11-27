@@ -20,6 +20,7 @@ import app.veil.mobile.core.CallToken
 import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.MediaPath
 import app.veil.mobile.core.Message
+import app.veil.mobile.core.MessageBody
 import app.veil.mobile.core.MessageFrame
 import app.veil.mobile.core.MessagePage
 import app.veil.mobile.core.OpenResult
@@ -45,6 +46,7 @@ import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.VideoTrack
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import java.util.UUID
 
 sealed class Phase {
@@ -80,8 +82,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var loadingConversation by mutableStateOf<String?>(null)
         private set
-    var isSending by mutableStateOf(false)
+    var sendingCount by mutableStateOf(0)
         private set
+    val isSending: Boolean get() = sendingCount > 0
     var isUploading by mutableStateOf(false)
         private set
     var realtimeConnected by mutableStateOf(false)
@@ -152,7 +155,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 },
-                onTracksChanged = { callRevision++ },
+                // WebRTC calls this from its signaling thread; Compose state
+                // must be written on the main thread.
+                onTracksChanged = { viewModelScope.launch { callRevision++ } },
             )
         } catch (failure: Throwable) {
             phase = Phase.Failed(failure.message ?: "The native core could not start")
@@ -316,18 +321,38 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun sendDraft() {
         val id = selectedId ?: return
         val text = draft.trim()
-        if (text.isEmpty() || isSending) return
+        if (text.isEmpty()) return
+        val clientId = UUID.randomUUID().toString()
+        // Show the bubble immediately; the server response replaces this
+        // temporary row by clientId. This makes sending feel instant even on a
+        // slow mobile connection and allows several messages in a row.
+        val optimistic = Message(
+            id = "local-" + clientId,
+            seq = Long.MAX_VALUE.toString(),
+            conversationId = id,
+            senderId = me,
+            clientId = clientId,
+            type = "text",
+            body = MessageBody(text = text),
+            createdAt = Instant.now().toString(),
+        )
         draft = ""
-        viewModelScope.launch { sendText(text, id) }
+        insert(optimistic)
+        viewModelScope.launch { sendText(text, id, clientId, optimistic) }
     }
 
-    private suspend fun sendText(text: String, conversationId: String) {
-        isSending = true
+    private suspend fun sendText(
+        text: String,
+        conversationId: String,
+        clientId: String = UUID.randomUUID().toString(),
+        optimistic: Message? = null,
+    ) {
+        sendingCount += 1
         try {
             val message = call<Message>(
                 "message.send",
                 mapOf(
-                    "clientId" to UUID.randomUUID().toString(),
+                    "clientId" to clientId,
                     "conversationId" to conversationId,
                     "type" to "text",
                     "body" to mapOf("text" to text),
@@ -336,10 +361,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             insert(message)
             markRead(conversationId)
         } catch (failure: Throwable) {
-            draft = text
+            optimistic?.let { removeMessage(it) }
+            if (draft.isBlank()) draft = text
             error = messageOf(failure)
         } finally {
-            isSending = false
+            sendingCount = (sendingCount - 1).coerceAtLeast(0)
         }
     }
 
@@ -538,7 +564,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 screenSharing = false
                 callStatus = "connecting"
                 val servers = iceServersFor(call.id)
-                callManager?.connect(call.id, call.mode == "video", servers)
+                // PeerConnectionFactory, EglBase and camera setup are heavy;
+                // doing them on the main thread froze the call screen.
+                withContext(Dispatchers.Default) {
+                    callManager?.connect(call.id, call.mode == "video", servers)
+                }
             }.onFailure { failure ->
                 callError = messageOf(failure)
                 callStatus = "failed"
@@ -564,7 +594,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 cameraEnabled = accepted.mode == "video"
                 screenSharing = false
                 val servers = iceServersFor(accepted.id)
-                callManager?.connect(accepted.id, accepted.mode == "video", servers)
+                withContext(Dispatchers.Default) {
+                    callManager?.connect(accepted.id, accepted.mode == "video", servers)
+                }
             }.onFailure { failure ->
                 callError = messageOf(failure)
                 callStatus = "failed"
@@ -599,7 +631,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun toggleCamera() {
         val next = !cameraEnabled
         cameraEnabled = next
-        viewModelScope.launch { runCatching { callManager?.setCamera(next) }.onFailure { callError = messageOf(it) } }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.Default) { callManager?.setCamera(next) } }
+                .onFailure { callError = messageOf(it) }
+        }
     }
 
     fun switchCamera() {
@@ -661,7 +696,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         searchJob?.cancel()
         searchJob = null
         isSearching = false
-        isSending = false
+        sendingCount = 0
         isUploading = false
         mediaCache.clear()
         lastTypingSent = 0L
@@ -805,12 +840,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
         val conversation = conversations[index]
         val mine = message.senderId == me
+        val local = message.id.startsWith("local-")
         val unread = if (selectedId == id || mine) 0 else conversation.unreadCount + 1
-        val latest = maxOf(conversation.latestSeq.toLongOrNull() ?: 0L, message.seq.toLongOrNull() ?: 0L).toString()
+        val latest = if (local) conversation.latestSeq
+            else maxOf(conversation.latestSeq.toLongOrNull() ?: 0L, message.seq.toLongOrNull() ?: 0L).toString()
         conversations = conversations.toMutableList().also {
             it[index] = conversation.with(lastMessage = message, unreadCount = unread, latestSeq = latest)
         }
         if (selectedId == id) viewModelScope.launch { markRead(id) }
+    }
+
+    private fun removeMessage(message: Message) {
+        val list = messages[message.conversationId] ?: return
+        val remaining = list.filterNot { it.id == message.id }
+        messages = messages + (message.conversationId to remaining)
+        val index = conversations.indexOfFirst { it.id == message.conversationId }
+        if (index >= 0 && conversations[index].lastMessage?.id == message.id) {
+            conversations = conversations.toMutableList().also {
+                it[index] = it[index].with(lastMessage = remaining.lastOrNull())
+            }
+        }
     }
 
     private fun replaceMessage(message: Message) {
@@ -856,6 +905,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun messageOf(failure: Throwable): String = failure.message ?: "Something went wrong"
 
     override fun onCleared() {
+        callManager?.disconnect()
         core?.close()
         core = null
         super.onCleared()

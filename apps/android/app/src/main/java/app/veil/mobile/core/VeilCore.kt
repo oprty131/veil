@@ -7,12 +7,20 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import org.json.JSONObject
 import java.io.Closeable
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 class CoreException(val code: String, override val message: String) : Exception(message)
 
 /** Thin JNI wrapper around the shared Rust core. Commands block; call them off the main thread. */
 class VeilCore private constructor(private var handle: Long) : Closeable {
     private var callback: Callback? = null
+    // Commands used to be serialized by @Synchronized. A long upload or media
+    // download therefore blocked message sends and call signaling for minutes.
+    // The Rust core is internally synchronized, so allow commands to overlap;
+    // only close() takes the exclusive side of the lock.
+    private val commandLock = ReentrantReadWriteLock()
 
     companion object {
         init { System.loadLibrary("veil_core") }
@@ -43,8 +51,7 @@ class VeilCore private constructor(private var handle: Long) : Closeable {
         }
     }
 
-    @Synchronized
-    fun commandJson(command: String, args: JSONObject): String {
+    fun commandJson(command: String, args: JSONObject): String = commandLock.read {
         check(handle != 0L) { "Veil core is closed" }
         val request = JSONObject()
             .put("id", UUID.randomUUID().toString())
@@ -60,7 +67,7 @@ class VeilCore private constructor(private var handle: Long) : Closeable {
                 error?.optString("message").orEmpty().ifEmpty { "Something went wrong" },
             )
         }
-        return response.opt("data")?.toString() ?: "null"
+        response.opt("data")?.toString() ?: "null"
     }
 
     fun raw(command: String, args: Map<String, Any?> = emptyMap()): String {
@@ -80,8 +87,7 @@ class VeilCore private constructor(private var handle: Long) : Closeable {
     }
 
 
-    @Synchronized
-    override fun close() {
+    override fun close() = commandLock.write {
         if (handle != 0L) {
             nativeDestroy(handle)
             handle = 0L

@@ -1,217 +1,478 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0b0d12">
-<title>Download Veil</title>
-<meta name="description" content="Download Veil for Android, iOS, macOS, and Windows. Private, end-to-end conversations.">
-<style>
-  :root {
-    color-scheme: dark;
-    --bg: #0b0d12;
-    --panel: #121620;
-    --panel-2: #171c28;
-    --line: #262d3a;
-    --text: #f4f6fb;
-    --muted: #9ba5b5;
-    --muted-2: #748093;
-    --accent: #8b5cf6;
-    --accent-2: #22d3ee;
-    --ok: #34d399;
-    --warn: #fbbf24;
-    --radius: 18px;
-  }
-  * { box-sizing: border-box; }
-  html { background: var(--bg); }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    color: var(--text);
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background:
-      radial-gradient(900px 480px at 15% -10%, rgba(139, 92, 246, .20), transparent 65%),
-      radial-gradient(700px 420px at 95% 8%, rgba(34, 211, 238, .13), transparent 65%),
-      var(--bg);
-    -webkit-font-smoothing: antialiased;
-  }
-  a { color: inherit; }
-  .wrap { width: min(1040px, calc(100% - 40px)); margin: 0 auto; padding: 42px 0 58px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-  .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; font-weight: 750; letter-spacing: -.02em; }
-  .mark {
-    width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
-    background: linear-gradient(135deg, var(--accent), var(--accent-2));
-    color: #0b0d12; font-weight: 900; font-size: 19px;
-    box-shadow: 0 8px 26px rgba(139, 92, 246, .30);
-  }
-  .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 7px 11px; border-radius: 999px; background: rgba(18,22,32,.7); }
-  .hero { padding: 76px 0 36px; max-width: 760px; }
-  .eyebrow { margin: 0 0 14px; color: var(--accent-2); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
-  h1 { margin: 0; font-size: clamp(38px, 7vw, 68px); line-height: .98; letter-spacing: -.055em; }
-  h1 span { background: linear-gradient(100deg, #fff 10%, #c4b5fd 52%, #67e8f9 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .lede { margin: 22px 0 0; color: var(--muted); font-size: clamp(16px, 2.2vw, 19px); line-height: 1.6; max-width: 620px; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
-  .card {
-    position: relative; overflow: hidden; padding: 24px;
-    background: linear-gradient(180deg, rgba(23,28,40,.98), rgba(16,20,29,.98));
-    border: 1px solid var(--line); border-radius: var(--radius);
-    box-shadow: 0 20px 50px rgba(0,0,0,.18);
-  }
-  .card::after { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.13), transparent); }
-  .card.soon { background: linear-gradient(180deg, rgba(18,22,31,.9), rgba(14,17,24,.9)); }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-  .platform { display: flex; align-items: center; gap: 12px; }
-  .icon {
-    width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
-    font-weight: 800; font-size: 17px; color: #dbeafe;
-    background: #182131; border: 1px solid #2a3950;
-  }
-  .icon.android { color: #86efac; background: #12241c; border-color: #1e4636; }
-  .icon.windows { color: #93c5fd; background: #142033; border-color: #223a5e; }
-  .icon.apple { color: #d8b4fe; background: #24162f; border-color: #4a2a62; }
-  .icon svg { width: 23px; height: 23px; display: block; }
-  h2 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
-  .meta { margin: 4px 0 0; color: var(--muted-2); font-size: 12px; }
-  .badge { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 6px 9px; border-radius: 7px; white-space: nowrap; }
-  .badge.ok { color: #a7f3d0; background: rgba(52,211,153,.10); border: 1px solid rgba(52,211,153,.22); }
-  .badge.soon { color: #fde68a; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.20); }
-  .desc { margin: 17px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; min-height: 44px; }
-  .btn {
-    display: flex; align-items: center; justify-content: center; gap: 9px;
-    width: 100%; margin-top: 20px; padding: 13px 16px; border-radius: 11px;
-    text-decoration: none; font-size: 14px; font-weight: 750; letter-spacing: -.01em;
-    color: #0b0d12; background: linear-gradient(135deg, #a78bfa, #67e8f9);
-    border: 0; transition: transform .15s ease, filter .15s ease;
-  }
-  .btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
-  .btn.secondary { color: var(--text); background: #1b2230; border: 1px solid #303a4c; }
-  .btn.disabled { color: var(--muted-2); background: #161b24; border: 1px dashed #333c4d; cursor: default; }
-  .btn.disabled:hover { transform: none; filter: none; }
-  .sub { display: flex; justify-content: space-between; gap: 8px; margin-top: 13px; color: var(--muted-2); font-size: 11px; }
-  .sub a { color: var(--muted); text-decoration: none; border-bottom: 1px dotted #4b5567; }
-  .sub a:hover { color: var(--text); }
-  .notice {
-    margin-top: 18px; padding: 15px 17px; border-radius: 13px;
-    border: 1px solid #2b3342; background: rgba(18,22,31,.72);
-    color: var(--muted); font-size: 13px; line-height: 1.55;
-  }
-  .notice strong { color: var(--text); }
-  .checks { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 28px; }
-  .check { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(18,22,31,.58); }
-  .check b { display: block; font-size: 13px; margin-bottom: 5px; }
-  .check span { color: var(--muted-2); font-size: 12px; line-height: 1.45; }
-  footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted-2); font-size: 12px; }
-  footer a { color: var(--muted); text-decoration: none; }
-  footer a:hover { color: var(--text); }
-  @media (max-width: 720px) {
-    .wrap { width: min(100% - 28px, 1040px); padding-top: 26px; }
-    .hero { padding: 54px 0 26px; }
-    .grid, .checks { grid-template-columns: 1fr; }
-    .tag { display: none; }
-    .desc { min-height: 0; }
-  }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080711">
+  <meta name="description" content="Fuck social media. Veil is fast, unfiltered DMs without feeds, follower counts, or public timelines.">
+  <title>Veil — Fuck social media.</title>
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --app-background: #080711;
+      --paper: var(--app-background);
+      --ink: #f8f5ff;
+      --muted: #c8bfd9;
+      --quiet: #9287a6;
+      --rule: rgba(193,169,251,.18);
+      --violet: #A784F9;
+      --violet-light: #C1A9FB;
+      --surface: #100e1a;
+      --surface-raised: #151220;
+      --line: #2b2539;
+      --display: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+      --body: "Plus Jakarta Sans", Arial, sans-serif;
+      --width: 1168px;
+      --gutter: 28px;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      background-image: radial-gradient(ellipse at 79% 4%, rgba(75, 48, 119, .18), transparent 34%), radial-gradient(ellipse at 12% 42%, rgba(43, 29, 70, .12), transparent 38%);
+      font-family: var(--body);
+      font-size: 14px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    ::selection { color: #100b1d; background: #c1a9fb; }
+    a { color: inherit; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--violet-light); outline-offset: 4px; border-radius: 4px; }
+    img, svg { display: block; }
+    .wrap { width: min(var(--width), calc(100% - var(--gutter) * 2)); margin-inline: auto; }
+    .eyebrow { margin: 0; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+
+    .site-header { display: flex; align-items: center; justify-content: space-between; padding-block: 16px; }
+    .brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+    .brand-mark { width: 42px; height: 42px; border-radius: 11px; object-fit: cover; box-shadow: 0 0 22px rgba(167,132,249,.24); }
+    .brand-word { font-family: var(--display); font-size: 25px; font-weight: 700; letter-spacing: -.065em; line-height: 1; }
+    .nav { display: flex; align-items: center; gap: 27px; color: #d6cde5; font-size: 11px; font-weight: 600; }
+    .nav a { text-decoration: none; }
+    .nav a:not(.nav-download):hover, .footer-links a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+    .nav-download { display: inline-flex; align-items: center; gap: 5px; padding: 8px 13px; border: 1px solid #45365f; border-radius: 999px; background: #14101f; color: #f2edff; }
+    .nav-download:hover { border-color: var(--violet); background: #1b1529; }
+    .external-arrow { display: inline-block; width: 12px; height: 12px; flex: 0 0 auto; fill: currentColor; vertical-align: -2px; }
+
+    /* An editorial opening: copy and one product scene, not a collection of widgets. */
+    .opening { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(38px, 5vw, 60px); padding-block: 54px 72px; }
+    .opening-copy { position: relative; z-index: 2; padding-bottom: 10px; }
+    .opening .eyebrow { display: flex; align-items: center; gap: 9px; margin-bottom: 22px; }
+    .eyebrow-slash { width: 17px; height: 1px; background: var(--violet); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 {
+      max-width: 720px; margin-bottom: 20px; font-family: var(--display);
+      font-size: clamp(62px, 7vw, 88px); font-weight: 600;
+      letter-spacing: -.075em; line-height: .99; text-wrap: balance;
+    }
+    h1 span { white-space: nowrap; }
+    .intro { max-width: 490px; margin-bottom: 25px; color: #c8bfd9; font-size: 14px; line-height: 1.85; }
+    .intro strong { color: var(--ink); font-weight: 700; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .hero-primary, .hero-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 11px; min-height: 51px; text-decoration: none; }
+    .hero-primary { padding: 8px 15px; border: 1px solid #d8c9ff; border-radius: 9px; background: #c1a9fb; color: #160f25; box-shadow: 0 0 28px -18px rgba(193,169,251,.85); cursor: pointer; font: inherit; transition: transform .16s ease, background .16s ease, box-shadow .16s ease; }
+    .hero-primary:hover { transform: translateY(-2px); background: #d2c1ff; box-shadow: 0 0 32px -14px rgba(193,169,251,.9); }
+    .hero-primary-icon { display: grid; width: 27px; height: 27px; place-items: center; }
+    .hero-primary-icon svg { width: 24px; height: 24px; fill: currentColor; }
+    .hero-primary-copy { display: grid; text-align: left; line-height: 1.28; }
+    .hero-primary-copy strong { font-size: 11px; }
+    .hero-primary-copy small { color: #594b72; font-size: 8px; }
+    .hero-primary .hero-arrow { display: grid; width: 16px; height: 16px; margin-left: 7px; place-items: center; color: #584477; }
+    .hero-primary .hero-arrow .external-arrow { width: 14px; height: 14px; }
+    .hero-secondary { padding-inline: 11px; color: #d3c8e4; font-size: 10px; font-weight: 700; }
+    .hero-secondary:hover { text-decoration: underline; text-underline-offset: 4px; }
+    .download-notice { position: fixed; right: 20px; bottom: 20px; z-index: 20; max-width: min(390px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid #59457c; border-radius: 10px; background: #1a1426; color: #f8f5ff; box-shadow: 0 12px 35px rgba(0,0,0,.4), 0 0 28px rgba(167,132,249,.12); font-size: 12px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .2s, transform .2s; }
+    .download-notice.is-visible { opacity: 1; transform: translateY(0); }
+
+    .platform-section { padding-block: 46px 82px; border-top: 1px solid var(--rule); }
+    .platform-heading { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 25px; }
+    .platform-heading h2 { max-width: 650px; margin: 0; font-family: var(--display); font-size: clamp(36px, 4vw, 48px); font-weight: 600; letter-spacing: -.065em; line-height: 1.04; }
+    .platform-heading p { max-width: 300px; margin: 0 0 3px; color: #b8adc9; font-size: 10px; line-height: 1.75; }
+    .platforms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .platform-card { display: flex; min-width: 0; min-height: 290px; flex-direction: column; padding: 17px 16px 15px; border: 1px solid #292338; border-radius: 12px; background: linear-gradient(155deg, #151220 0%, #100e18 100%); color: #f3effb; box-shadow: 0 15px 36px -28px rgba(0,0,0,.9); }
+    .platform-card.is-rec { border-color: #7056a0; box-shadow: inset 0 1px rgba(193,169,251,.24), 0 14px 36px -25px rgba(167,132,249,.26); }
+    .platform-top { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+    .platform-icon { display: grid; width: 27px; height: 27px; place-items: center; color: #c1a9fb; }
+    .platform-icon svg, .hero-primary-icon svg { display: block; width: 24px; height: 24px; fill: currentColor; }
+    .platform-tag { padding: 4px 7px; border: 1px solid #493765; border-radius: 999px; background: #21192f; color: #d5c4ff; font-size: 7px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+    .platform-title { margin: 15px 0 12px; }
+    .platform-title h3 { margin: 0 0 3px; font-family: var(--display); font-size: 23px; font-weight: 600; letter-spacing: -.045em; line-height: 1.1; }
+    .platform-title p { min-height: 28px; margin: 0; color: #a99eb9; font-size: 8px; line-height: 1.55; }
+    .platform-variants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-bottom: 11px; padding: 3px; border: 1px solid #302a3e; border-radius: 7px; background: #0b0a12; }
+    .platform-variants button { min-width: 0; padding: 6px 4px; border: 0; border-radius: 5px; background: transparent; color: #a69bb6; cursor: pointer; font: 600 8px var(--body); }
+    .platform-variants button[aria-pressed="true"] { background: #302343; color: #f2eaff; box-shadow: inset 0 0 0 1px #55406f; }
+    .platform-file { display: grid; gap: 6px; margin: 0 0 13px; }
+    .platform-file div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .platform-file dt { flex: 0 0 auto; color: #958aa5; font-size: 8px; }
+    .platform-file dd { overflow: hidden; margin: 0; color: #d1c9dc; font-size: 8px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+    .platform-spacer { flex: 1; }
+    .platform-cta { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 39px; padding: 8px 9px; border: 1px solid #bda4fa; border-radius: 7px; background: linear-gradient(135deg, #b99af7, #9f7ae8); color: #160f22; cursor: pointer; font: 800 9px var(--body); text-decoration: none; transition: background .16s, transform .16s, box-shadow .16s; }
+    .platform-cta:hover { transform: translateY(-1px); background: linear-gradient(135deg, #cbb6ff, #ad8bf0); box-shadow: 0 5px 16px -10px rgba(193,169,251,.8); }
+    .platform-cta svg { width: 14px; height: 14px; fill: currentColor; }
+    .platform-version { margin: 10px 0 0; color: #81768f; font-size: 7px; text-align: center; }
+    .scene {
+      position: relative; display: grid; min-height: 560px; place-items: center;
+      overflow: hidden; isolation: isolate; border: 1px solid #292238; border-radius: 14px; background: radial-gradient(ellipse at 73% 34%, #241839 0%, #151121 29%, #0d0b14 70%);
+    }
+    .scene-disc { position: absolute; top: 86px; right: 12%; width: 170px; height: 170px; border: 1px solid rgba(193,169,251,.28); border-radius: 50%; background: radial-gradient(circle, rgba(167,132,249,.36) 0%, rgba(89,59,138,.17) 43%, rgba(23,17,35,0) 72%); box-shadow: 0 0 75px rgba(143,100,227,.16); }
+
+    .phone {
+      position: relative; z-index: 2; width: min(278px, 65%); aspect-ratio: 9 / 18.8;
+      padding: 7px; border: 2px solid #393345; border-radius: 38px;
+      background: #211d2a; box-shadow: 0 24px 55px -24px rgba(0, 0, 0, .9), 0 0 34px rgba(167,132,249,.12);
+      transform: rotate(-2deg) translateY(-1px);
+    }
+    .phone::before { position: absolute; top: 110px; left: -5px; width: 3px; height: 40px; border-radius: 3px 0 0 3px; background: #5d5667; content: ""; }
+    .phone::after { position: absolute; top: 137px; right: -5px; width: 3px; height: 60px; border-radius: 0 3px 3px 0; background: #5d5667; content: ""; }
+    .phone-screen { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 31px; background: #100e18; color: #f2eef9; }
+    .screen-fallback { position: absolute; inset: 0; }
+    .dynamic-island { position: absolute; z-index: 5; top: 8px; left: 50%; width: 78px; height: 22px; border-radius: 18px; background: #050507; transform: translateX(-50%); }
+    .status { position: absolute; z-index: 4; top: 9px; right: 16px; left: 16px; display: flex; justify-content: space-between; font-size: 8px; font-weight: 800; pointer-events: none; }
+    .chat-head { position: absolute; z-index: 4; top: 43px; right: 12px; left: 12px; display: flex; align-items: center; gap: 8px; padding: 8px 9px; border-bottom: 1px solid #30283d; background: #100e18; pointer-events: none; }
+    .back-chevron { color: #c9bddb; font-size: 18px; }
+    .person { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid #8467ba; border-radius: 50%; background: #342344; color: #e6d8ff; font-family: var(--display); font-size: 13px; }
+    .person-copy { display: grid; line-height: 1.2; }
+    .person-copy strong { font-size: 9px; font-weight: 700; }
+    .person-copy small { color: #9a8dab; font-size: 7px; }
+    .chat-more { margin-left: auto; color: #a99cbb; font-size: 14px; letter-spacing: 1px; }
+    .screen-content { position: absolute; inset: 93px 0 0; overflow: hidden; background: #100e18; }
+    .day-label { margin: 12px 0 15px; color: #8f829f; font-size: 7px; font-weight: 700; letter-spacing: .11em; text-align: center; text-transform: uppercase; }
+    .message { width: fit-content; max-width: 79%; margin: 0 10px 9px; padding: 9px 10px 7px; border: 1px solid #342c42; border-radius: 13px 13px 13px 4px; background: #1b1725; color: #e8e1f0; font-size: 8px; line-height: 1.5; }
+    .message.mine { margin-left: auto; border-color: #594378; border-radius: 13px 13px 4px 13px; background: #302240; }
+    .message.warm { border-color: #4c3b68; background: #241b32; }
+    .message time { display: block; margin-top: 3px; color: #998eaa; font-size: 6px; text-align: right; }
+    .typing { display: flex; align-items: center; gap: 4px; width: 40px; height: 22px; margin: 2px 10px; padding: 0 9px; border: 1px solid #342c42; border-radius: 12px; background: #1b1725; }
+    .typing i { width: 3px; height: 3px; border-radius: 50%; background: #ab97d1; }
+    .compose { position: absolute; right: 9px; bottom: 10px; left: 9px; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; border: 1px solid #3a3049; border-radius: 18px; background: #171320; color: #9487a4; font-size: 8px; }
+    .compose-plus { color: #c3a8f7; font-size: 14px; }
+    .compose-smile { margin-left: auto; color: #b5a7c8; font-size: 12px; }
+    .screen-recording { position: absolute; z-index: 6; inset: 0; display: none; width: 100%; height: 100%; border: 0; border-radius: inherit; background: #100e18; object-fit: contain; object-position: center; }
+    .phone-screen.has-recording .screen-recording { display: block; }
+
+    .reasons { padding-block: 76px 84px; border-top: 1px solid var(--rule); }
+    .section-intro { display: grid; grid-template-columns: 1fr minmax(180px, 270px); align-items: end; gap: 36px; margin-bottom: 27px; }
+    .section-intro h2 { margin-bottom: 0; font-family: var(--display); font-size: clamp(38px, 4.4vw, 53px); font-weight: 600; letter-spacing: -.065em; line-height: 1.04; }
+    .section-intro p { margin: 0 0 3px; color: var(--muted); font-size: 11px; line-height: 1.8; }
+    .reason-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+    .reason {
+      position: relative; min-height: 204px; padding: 19px 18px 20px;
+      border-top: 1px solid rgba(193,169,251,.25);
+    }
+    .reason-index { color: #bca8df; font-size: 9px; font-weight: 700; letter-spacing: .11em; }
+    .reason-mark { position: absolute; top: 17px; right: 19px; width: 23px; height: 23px; color: #bca8df; }
+    .reason h3 { max-width: 230px; margin: 37px 0 8px; font-family: var(--display); font-size: 23px; font-weight: 600; letter-spacing: -.04em; line-height: 1.08; }
+    .reason p { max-width: 290px; margin-bottom: 0; color: #c8bfd9; font-size: 10px; line-height: 1.8; }
+
+    .site-footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-block: 18px 25px; border-top: 1px solid var(--rule); }
+    .footer-brand .brand-mark { width: 32px; height: 32px; }
+    .footer-brand .brand-word { font-size: 22px; }
+    .footer-note { margin: 0; color: #a99eb9; font-size: 9px; }
+    .footer-links { display: flex; gap: 18px; color: #c8bfd9; font-size: 9px; font-weight: 600; }
+    .footer-links a { text-decoration: none; }
+
+    .opening-copy { max-width: 610px; }
+
+    @media (min-width: 1200px) {
+      .scene { min-height: 550px; }
+      .opening { padding-top: 55px; }
+    }
+    @media (max-width: 820px) {
+      :root { --gutter: 24px; }
+      .opening { grid-template-columns: 1fr; gap: 32px; padding-block: 50px 72px; }
+      .opening-copy { max-width: 680px; }
+      h1 { max-width: 700px; font-size: clamp(62px, 8.4vw, 82px); }
+      .intro { max-width: 510px; }
+      .scene { min-height: 530px; }
+      .phone { width: min(260px, 48%); }
+      .scene-disc { right: 23%; }
+      .platforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .platform-heading { align-items: start; flex-direction: column; gap: 12px; }
+      .platform-heading p { max-width: 500px; }
+      .platform-card { min-height: 278px; }
+      .section-intro { grid-template-columns: 1fr 220px; gap: 25px; }
+      .reason { padding-inline: 17px; }
+      .reason h3 { font-size: 21px; }
+    }
+    @media (max-width: 700px) {
+      :root { --gutter: 20px; }
+      .site-header { padding-block: 17px; }
+      .nav { gap: 14px; }
+      .nav a:first-child { display: none; }
+      .opening { gap: 28px; padding-block: 45px 60px; }
+      h1 { max-width: 550px; font-size: clamp(62px, 11.4vw, 78px); }
+      .intro { max-width: 475px; }
+      .hero-actions { align-items: stretch; flex-direction: column; }
+      .hero-primary { justify-content: flex-start; width: min(100%, 330px); }
+      .hero-secondary { justify-content: flex-start; min-height: 35px; }
+      .platform-section { padding-block: 42px 58px; }
+      .platforms { grid-template-columns: 1fr; gap: 9px; }
+      .platform-card { min-height: 0; padding: 16px; }
+      .platform-title p { min-height: 0; }
+      .platform-heading h2 { font-size: 38px; }
+      .scene { min-height: 500px; }
+      .phone { width: min(252px, 59%); }
+      .scene-disc { right: 20%; }
+      .reasons { padding-block: 58px 64px; }
+      .section-intro { grid-template-columns: 1fr; gap: 12px; }
+      .section-intro h2 { max-width: 550px; font-size: 43px; }
+      .section-intro p { max-width: 430px; }
+      .reason-grid { grid-template-columns: 1fr; gap: 10px; }
+      .reason { min-height: 0; padding: 17px 19px 19px; }
+      .reason h3 { max-width: 360px; margin-top: 25px; font-size: 23px; }
+      .reason p { max-width: 480px; }
+      .site-footer { flex-wrap: wrap; gap: 13px; }
+      .footer-note { order: 3; width: 100%; }
+    }
+    @media (max-width: 420px) {
+      .wrap { width: calc(100% - 32px); }
+      .brand-mark { width: 34px; height: 34px; }
+      .brand-word { font-size: 23px; }
+      .nav { gap: 11px; font-size: 10px; }
+      .nav-download { padding: 7px 10px; }
+      .opening { padding-top: 36px; }
+      h1 { font-size: clamp(38px, 10vw, 41px); }
+      .intro { font-size: 13px; }
+      .scene { min-height: 450px; }
+      .scene-disc { display: none; }
+      .phone { width: min(230px, 66%); }
+      .section-intro h2 { font-size: 39px; }
+      .footer-links { gap: 11px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+    }
+  </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <a class="brand" href="/" aria-label="Veil download home">
-      <span class="mark">V</span>
-      <span>Veil</span>
+  <header class="site-header wrap">
+    <a class="brand" href="#top" aria-label="Veil home">
+      <img class="brand-mark" src="icon.png" alt="">
+      <span class="brand-word">Veil</span>
     </a>
-    <span class="tag">Private conversations</span>
+    <nav class="nav" aria-label="Main navigation">
+      <a href="#why">Why Veil</a>
+      <a class="nav-download" href="#downloads">Get the app <svg class="external-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 3h9v9h-2V6.414l-7.293 7.293-1.414-1.414L10.586 5H4V3Z"/></svg></a>
+    </nav>
   </header>
 
-  <main>
-    <section class="hero">
-      <p class="eyebrow">Download</p>
-      <h1><span>Take the quiet<br>path.</span></h1>
-      <p class="lede">Veil is a private, Discord-like chat app with direct messages, calls, and shared media. Pick your platform below.</p>
+  <main id="top">
+    <section class="opening wrap" aria-labelledby="opening-title">
+      <div class="opening-copy">
+        <h1 id="opening-title">Fuck social media.<br><span>No rules.</span></h1>
+        <p class="intro"><strong>Just fast, unfiltered DMs.</strong> No algorithmic feeds, follower counts, public timelines, or anybody policing your chats. Find your people. Say the thing.</p>
+        <div class="hero-actions">
+          <a class="hero-primary" id="hero-download" href="#downloads" data-download="mac">
+            <span class="hero-primary-icon" id="hero-download-icon" aria-hidden="true"></span>
+            <span class="hero-primary-copy"><strong id="hero-download-label">Download Veil</strong><small id="hero-download-meta">Choose your platform and build</small></span>
+            <span class="hero-arrow" aria-hidden="true"><svg class="external-arrow" viewBox="0 0 16 16" focusable="false"><path d="M4 3h9v9h-2V6.414l-7.293 7.293-1.414-1.414L10.586 5H4V3Z"/></svg></span>
+          </a>
+          <a class="hero-secondary" href="#downloads">All platforms <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+
+      <div class="scene" aria-label="Veil running on an iPhone">
+        <div class="scene-disc" aria-hidden="true"></div>
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="screen-fallback">
+              <div class="dynamic-island" aria-hidden="true"></div>
+              <div class="status" aria-hidden="true"><span>9:41</span><span>●●●　▰</span></div>
+              <div class="chat-head" aria-hidden="true">
+                <span class="back-chevron">‹</span><span class="person">J</span>
+                <span class="person-copy"><strong>Jamie</strong><small>around, probably</small></span><span class="chat-more">···</span>
+              </div>
+              <div class="screen-content">
+                <p class="day-label">Today · just now</p>
+                <div class="message">still on for the little bookshop? <time>10:42</time></div>
+                <div class="message mine">Already there. I got the window seat. <time>10:43</time></div>
+                <div class="message warm">The one with the wobbly table? <time>10:43</time></div>
+                <div class="message mine">The very same. Coffee's doing its best. <time>10:44</time></div>
+                <div class="message">Excellent. Save me the chair that doesn't squeak. <time>10:44</time></div>
+                <div class="typing"><i></i><i></i><i></i></div>
+                <div class="compose"><span class="compose-plus">＋</span><span>Message Jamie</span><span class="compose-smile">☺</span></div>
+              </div>
+            </div>
+            <video class="screen-recording" src="mobile.mov" autoplay muted loop playsinline preload="metadata" aria-label="Veil iPhone screen recording"></video>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section class="grid" aria-label="Veil downloads">
-      <article class="card">
-        <div class="card-head">
-          <div class="platform">
-            <span class="icon android" aria-hidden="true">A</span>
-            <div>
-              <h2>Android</h2>
-              <p class="meta">Android 8.0 or newer</p>
-            </div>
-          </div>
-          <span class="badge ok">Available</span>
-        </div>
-        <p class="desc">Android APK with native Compose UI, direct messages, media, and calls.</p>
-        <a class="btn" href="https://dl.peeky.cc/downloads/Veil-android.apk?v=1.2.0" download>Download APK <span aria-hidden="true">↓</span></a>
-        <div class="sub"><span>88 MB · version 1.0</span><a href="#checksums">Checksum</a></div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <div class="platform">
-            <span class="icon windows" aria-hidden="true">W</span>
-            <div>
-              <h2>Windows</h2>
-              <p class="meta">Windows 10 / 11 · x64</p>
-            </div>
-          </div>
-          <span class="badge ok">Available</span>
-        </div>
-        <p class="desc">Native WPF app with the WebView2 call surface. Unzip and run <strong>Veil.exe</strong>.</p>
-        <a class="btn" href="https://dl.peeky.cc/downloads/Veil-Windows.zip?v=1.2.0" download>Download ZIP <span aria-hidden="true">↓</span></a>
-        <div class="sub"><span>75 MB · version 1.0</span><a href="#checksums">Checksum</a></div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <div class="platform">
-            <span class="icon apple" aria-hidden="true"><svg viewBox="0 0 384 512" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5c0 26.2 4.8 53.3 14.4 81.2 12.8 37.5 59.1 129.4 107.3 127.9 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-83.3 102.5-120.8-65.5-30.9-61.7-90.5-61.7-93.1zM259.9 76.4c22.4-26.6 20.4-50.8 19.8-59.4-19.9 1.2-42.9 13.6-56 28.9-14.4 16.5-22.9 36.9-21.1 59.3 21.5 1.7 41.2-9.7 57.3-28.8z"/></svg></span>
-            <div>
-              <h2>iOS</h2>
-              <p class="meta">iPhone and iPad · iOS 16+</p>
-            </div>
-          </div>
-          <span class="badge soon">Unsigned</span>
-        </div>
-        <p class="desc">Native SwiftUI app. The IPA is unsigned, so sign it with AltStore, Sideloadly, or your own Apple developer account before installing.</p>
-        <a class="btn" href="https://dl.peeky.cc/downloads/Veil-iOS.ipa?v=1.2.0" download>Download IPA <span aria-hidden="true">↓</span></a>
-        <div class="sub"><span>10.5 MB · iOS 16+</span><a href="#apple">How to install</a></div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <div class="platform">
-            <span class="icon apple" aria-hidden="true"><svg viewBox="0 0 384 512" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5c0 26.2 4.8 53.3 14.4 81.2 12.8 37.5 59.1 129.4 107.3 127.9 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-83.3 102.5-120.8-65.5-30.9-61.7-90.5-61.7-93.1zM259.9 76.4c22.4-26.6 20.4-50.8 19.8-59.4-19.9 1.2-42.9 13.6-56 28.9-14.4 16.5-22.9 36.9-21.1 59.3 21.5 1.7 41.2-9.7 57.3-28.8z"/></svg></span>
-            <div>
-              <h2>macOS</h2>
-              <p class="meta">Apple silicon and Intel · macOS 14+</p>
-            </div>
-          </div>
-          <span class="badge soon">Not notarized</span>
-        </div>
-        <p class="desc">Native SwiftUI app. Ad-hoc signed; Control-click <strong>Veil.app</strong> and choose <strong>Open</strong> the first time.</p>
-        <a class="btn" href="https://dl.peeky.cc/downloads/Veil-macOS.zip?v=1.2.0" download>Download ZIP <span aria-hidden="true">↓</span></a>
-        <div class="sub"><span>21.8 MB · universal</span><a href="#apple">First launch</a></div>
-      </article>
+    <section class="platform-section wrap" id="downloads" aria-labelledby="download-title">
+      <div class="platform-heading">
+        <h2 id="download-title">One app. Pick your platform.</h2>
+        <p>Choose a build for your device. Architecture, file details and availability are shown before you download.</p>
+      </div>
+      <div class="platforms" id="platforms" aria-live="polite"></div>
     </section>
 
-    <div class="notice" id="apple">
-      <strong>Installing the Apple builds.</strong> The IPA is unsigned: AltStore or Sideloadly can sign it with your Apple ID (free accounts re-sign every 7 days). The macOS app is ad-hoc signed but not notarized: unzip it, move <strong>Veil.app</strong> to Applications, then Control-click and choose <strong>Open</strong> the first time. Both are built by the same GitHub Actions workflow as this release.
-    </div>
-
-    <section class="checks" id="checksums" aria-label="Verification">
-      <div class="check"><b>Android APK</b><span>Verify with <code>apksigner verify --print-certs Veil-android.apk</code>.</span></div>
-      <div class="check"><b>Updating Android</b><span>This is a debug APK; uninstall an older Veil build if Android refuses the update.</span></div>
-      <div class="check"><b>Check every download</b><span>Compare against the published <a href="https://dl.peeky.cc/downloads/SHA256SUMS.txt?v=1.2.0">SHA-256 checksums</a>.</span></div>
-      <div class="check"><b>Apple first launch</b><span>Sign the iOS IPA with AltStore or Sideloadly. On macOS, Control-click <strong>Veil.app</strong> and choose Open once.</span></div>
+    <section class="reasons wrap" id="why" aria-labelledby="why-title">
+      <div class="section-intro">
+        <h2 id="why-title">Made for real conversations.</h2>
+        <p>Open a chat, say what you mean, and leave the feeds behind.</p>
+      </div>
+      <div class="reason-grid">
+        <article class="reason">
+          <span class="reason-index">01 / YOUR WORDS</span>
+          <svg class="reason-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><path d="M5 5.5h14v10H11l-4.5 3v-3H5z"/><path d="M8.5 9h7M8.5 12h4"/></svg>
+          <h3>No rules. No shadowbans.</h3>
+          <p>Just a conversation between people. No reach to game, no public scorekeeping, no feed deciding who's worth hearing.</p>
+        </article>
+        <article class="reason">
+          <span class="reason-index">02 / NO AUDIENCE</span>
+          <svg class="reason-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M5.5 18.5 18.5 5.5"/></svg>
+          <h3>No feed. No follower math.</h3>
+          <p>No public timeline or clout counter. Open a chat because you want to talk, not because an algorithm rang a bell.</p>
+        </article>
+        <article class="reason">
+          <span class="reason-index">03 / YOUR DEVICE</span>
+          <svg class="reason-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M5 17v3h14v-3"/></svg>
+          <h3>Your chats, on your devices.</h3>
+          <p>Desktop or phone, it’s the same quiet place to talk. Start a chat where it suits you and pick it up on another screen.</p>
+        </article>
+      </div>
     </section>
+
+    <div class="download-notice" id="download-notice" role="status" aria-live="polite"></div>
+
   </main>
 
-  <footer>
-    <span>Veil · private messaging</span>
-    <span><a href="https://veil.peeky.cc/">veil.peeky.cc</a></span>
+  <footer class="site-footer wrap">
+    <a class="brand footer-brand" href="#top" aria-label="Veil, back to top">
+      <img class="brand-mark" src="icon.png" alt="">
+      <span class="brand-word">Veil</span>
+    </a>
+    <p class="footer-note">No feed to scroll. Go be somewhere.</p>
+    <nav class="footer-links" aria-label="Footer navigation">
+      <a href="#why">Why Veil</a><a href="#downloads">Downloads</a>
+    </nav>
   </footer>
-</div>
+  <script>
+    (() => {
+      const RELEASE = { version: '1.1', date: 'November 27, 2026' };
+      const DOWNLOADS = {
+        mac: {
+          name: 'macOS', brand: 'apple', requirement: 'macOS 12 Monterey or later', variantLabel: 'Chip',
+          variants: [
+            { id: 'arm64', label: 'Apple silicon', file: 'Veil-macOS.zip', size: '21.8 MB', url: 'https://dl.peeky.cc/downloads/Veil-macOS.zip?v=1.7.0' },
+            { id: 'x64', label: 'Intel', file: 'Veil-macOS.zip', size: '21.8 MB', url: 'https://dl.peeky.cc/downloads/Veil-macOS.zip?v=1.7.0' },
+          ],
+        },
+        windows: {
+          name: 'Windows', brand: 'windows', requirement: 'Windows 10 (1903) or later', variantLabel: 'Architecture',
+          variants: [
+            { id: 'x64', label: 'x64', file: 'Veil-Windows.zip', size: '75.3 MB', url: 'https://dl.peeky.cc/downloads/Veil-Windows.zip?v=1.7.0' },
+            { id: 'arm64', label: 'ARM64', file: 'Veil-Windows.zip', size: '75.3 MB', url: 'https://dl.peeky.cc/downloads/Veil-Windows.zip?v=1.7.0' },
+          ],
+        },
+        ios: {
+          name: 'iOS', brand: 'apple', requirement: 'iOS 16 or later · iPhone and iPad',
+          file: 'Veil-iOS.ipa', size: '10.5 MB', url: 'https://dl.peeky.cc/downloads/Veil-iOS.ipa?v=1.7.0',
+        },
+        android: {
+          name: 'Android', brand: 'android', requirement: 'Android 9 or later',
+          file: 'Veil-android.apk', size: '82.7 MB', url: 'https://dl.peeky.cc/downloads/Veil-android.apk?v=1.7.0',
+        },
+      };
+      const ICON = {
+        apple: '<path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09ZM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/>',
+        windows: '<path d="M2.5 2.5h9v9h-9zM12.5 2.5h9v9h-9zM2.5 12.5h9v9h-9zM12.5 12.5h9v9h-9z"/>',
+        android: '<path d="M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019l1.9473 3.3593c.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875l1.9649-3.3848c.2077-.3615.1886-.7956-.0079-1.1191a1.1001 1.1001 0 0 0-.8515-.5332c-.5225-.0536-.9392.3128-1.0488.5449zm-.0391 8.461c.3944.5926.324 1.3306-.1563 1.6503-.4799.3197-1.188.0985-1.582-.4941-.3944-.5927-.324-1.3307.1563-1.6504.4727-.315 1.1812-.1086 1.582.4941zM7.207 13.5273c.4803.3197.5506 1.0577.1563 1.6504-.394.5926-1.1038.8138-1.584.4941-.48-.3197-.5503-1.0577-.1563-1.6504.4008-.6021 1.1087-.8106 1.584-.4941z"/>',
+      };
+      const icon = (brand) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[brand]}</svg>`;
+      const ua = navigator.userAgent;
+      const platform = navigator.userAgentData?.platform || navigator.platform || '';
+      const os = /iPhone|iPad|iPod/.test(ua) || (platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+        ? 'ios' : /Android/i.test(ua) ? 'android' : /Win/i.test(platform) || /Windows/.test(ua) ? 'windows' : 'mac';
+      const variants = { mac: 'arm64', windows: 'x64' };
+      const cards = document.getElementById('platforms');
+      const hero = document.getElementById('hero-download');
+      const notice = document.getElementById('download-notice');
+      const recording = document.querySelector('.screen-recording');
+      const revealRecording = () => {
+        if (recording.videoWidth && recording.videoHeight) recording.closest('.phone-screen').classList.add('has-recording');
+      };
+      recording.addEventListener('loadeddata', revealRecording, { once: true });
+      revealRecording();
+      let noticeTimer;
+      const notify = (text) => {
+        notice.textContent = text;
+        notice.classList.add('is-visible');
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => notice.classList.remove('is-visible'), 3800);
+      };
+      const targetFor = (key) => {
+        if (key === 'ios' || key === 'android') return { label: `${DOWNLOADS[key].name} ${key === 'ios' ? 'IPA' : 'APK'}`, url: DOWNLOADS[key].url };
+        const entry = DOWNLOADS[key];
+        if (entry.variants) {
+          const v = entry.variants.find((item) => item.id === variants[key]);
+          return { label: v.file, url: v.url };
+        }
+        return { label: entry.file, url: entry.url };
+      };
+      const card = (key) => {
+        const p = DOWNLOADS[key];
+        const recommended = key === os;
+        const heading = `<div class="platform-top"><span class="platform-icon">${icon(p.brand)}</span>${recommended ? '<span class="platform-tag">This device</span>' : ''}</div><div class="platform-title"><h3>${p.name}</h3><p>${p.requirement}</p></div>`;
+        if (p.variants) {
+          const v = p.variants.find((item) => item.id === variants[key]);
+          const ext = v.file.split('.').pop();
+          return `<article class="platform-card${recommended ? ' is-rec' : ''}" data-platform="${key}">${heading}<div class="platform-variants" role="group" aria-label="${p.variantLabel}">${p.variants.map((item) => `<button type="button" data-variant="${item.id}" aria-pressed="${item.id === v.id}">${item.label}</button>`).join('')}</div><dl class="platform-file"><div><dt>File</dt><dd title="${v.file}">${v.file}</dd></div><div><dt>Size</dt><dd>${v.size}</dd></div></dl><span class="platform-spacer"></span><a class="platform-cta" href="${v.url || '#'}" data-download="${key}"${v.url ? ' download' : ''}><span aria-hidden="true">↓</span>Download .${ext}</a><p class="platform-version">Version ${RELEASE.version}</p></article>`;
+        }
+        const action = key === 'ios' ? 'Download IPA' : 'Download APK';
+        const details = `<dl class="platform-file"><div><dt>File</dt><dd title="${p.file || 'Not published'}">${p.file || 'Not published'}</dd></div><div><dt>Size</dt><dd>${p.size || 'Not published'}</dd></div></dl>`;
+        const version = `<p class="platform-version">Version ${RELEASE.version}</p>`;
+        return `<article class="platform-card${recommended ? ' is-rec' : ''}" data-platform="${key}">${heading}${details}<span class="platform-spacer"></span><a class="platform-cta" href="${p.url || '#'}" data-download="${key}"${p.url ? ' download' : ''}><span aria-hidden="true">↓</span>${action}</a>${version}</article>`;
+      };
+      const render = () => {
+        cards.innerHTML = ['mac', 'windows', 'ios', 'android'].map(card).join('');
+        const p = DOWNLOADS[os];
+        hero.dataset.download = os;
+        document.getElementById('hero-download-icon').innerHTML = icon(p.brand);
+        if (p.variants) {
+          const v = p.variants.find((item) => item.id === variants[os]);
+          hero.href = v.url || '#downloads';
+          if (v.url) hero.setAttribute('download', ''); else hero.removeAttribute('download');
+          document.getElementById('hero-download-label').textContent = `Download for ${p.name}`;
+          document.getElementById('hero-download-meta').textContent = `${v.label} · v${RELEASE.version} · ${v.size}`;
+        } else {
+          hero.href = p.url || '#downloads';
+          if (p.url) hero.setAttribute('download', ''); else hero.removeAttribute('download');
+          document.getElementById('hero-download-label').textContent = os === 'ios' ? 'Download IPA' : 'Download APK';
+          document.getElementById('hero-download-meta').textContent = p.file ? `${p.file} · ${p.size}` : 'IPA build not published yet';
+        }
+      };
+      cards.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-variant]');
+        if (!button) return;
+        const key = button.closest('[data-platform]').dataset.platform;
+        variants[key] = button.dataset.variant;
+        render();
+        cards.querySelector(`[data-platform="${key}"] [data-variant="${variants[key]}"]`)?.focus();
+      });
+      document.addEventListener('click', (event) => {
+        const link = event.target.closest('[data-download]');
+        if (!link) return;
+        const target = targetFor(link.dataset.download);
+        if (!target.url) {
+          event.preventDefault();
+          notify(`${target.label} isn’t available yet. Its download URL hasn’t been configured.`);
+        }
+      });
+      render();
+      navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then(({ architecture }) => {
+        if (os === 'mac' && architecture === 'x86') variants.mac = 'x64';
+        if (os === 'windows' && architecture === 'arm') variants.windows = 'arm64';
+        render();
+      }).catch(() => {});
+    })();
+  </script>
 </body>
 </html>

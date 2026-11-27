@@ -16,7 +16,6 @@ import {
   invalidateMembers,
   leaveConversation,
   listConversations,
-  memberIds,
   setMuted,
 } from "../services/conversations.js";
 import { invalidateMessagePageCache, listMessages, sendMessage } from "../services/messages.js";
@@ -121,7 +120,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
     const { id } = z.object({ id: z.string() }).parse(req.params);
     const input = parse(MessageInput, req.body);
     if (input.type === "text" && !input.body.text?.trim()) throw badRequest("Message text is empty");
-    const { message, created } = await sendMessage({
+    const { message, created, members } = await sendMessage({
       userId: req.auth!.sub,
       conversationId: id,
       clientId: input.clientId,
@@ -130,9 +129,12 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
       replyTo: input.replyTo ?? null,
     });
     if (created) {
-      await invalidateMessagePageCache(deps.cache, id);
-      const ids = await memberIds(id);
-      await deps.hub.deliver(ids.filter((uid) => uid !== req.auth!.sub), { t: "message.new", message });
+      // Cache invalidation and fan-out are independent; doing them together
+      // saves one remote round trip on every send.
+      await Promise.all([
+        invalidateMessagePageCache(deps.cache, id),
+        deps.hub.deliver(members.filter((uid) => uid !== req.auth!.sub), { t: "message.new", message }),
+      ]);
       deps.hub.sendToUser(req.auth!.sub, { t: "message.new", message });
     }
     return { message, created };

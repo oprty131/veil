@@ -85,7 +85,7 @@ fun Composer(model: AppModel) {
     }
 
     fun submit() {
-        if (model.isSending || model.isUploading) return
+        if (model.isUploading) return
         val selected = pending
         if (selected != null) {
             scope.launch {
@@ -219,7 +219,7 @@ fun Composer(model: AppModel) {
 
             FilledIconButton(
                 onClick = { submit() },
-                enabled = (pending != null || model.draft.isNotBlank()) && !model.isSending && !model.isUploading,
+                enabled = (pending != null || model.draft.isNotBlank()) && !model.isUploading,
                 modifier = Modifier.size(42.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = VeilViolet,

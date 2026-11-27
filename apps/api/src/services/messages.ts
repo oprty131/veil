@@ -116,64 +116,99 @@ export type SendArgs = {
   replyTo?: string | null;
 };
 
-export async function sendMessage(args: SendArgs): Promise<{ message: MessageDto; created: boolean }> {
-  await assertMember(args.userId, args.conversationId);
-
-  const existing = await one<MessageRow>(
-    "select * from messages where conversation_id = $1 and sender_id = $2 and client_id = $3",
-    [args.conversationId, args.userId, args.clientId],
-  );
-  if (existing) {
-    const atts = await loadAttachments([existing.id]);
-    return { message: mapMessage(existing, atts.get(existing.id) ?? []), created: false };
-  }
-
+export async function sendMessage(args: SendArgs): Promise<{ message: MessageDto; created: boolean; members: string[] }> {
+  const isUuid = (value: string): boolean =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const attachmentIds = Array.isArray(args.body.attachmentIds)
     ? (args.body.attachmentIds as string[]).filter((v) => typeof v === "string")
     : [];
-  if (attachmentIds.length) {
-    const owned = await q<{ id: string }>(
-      "select id from attachments where id = any($1::uuid[]) and uploader_id = $2 and message_id is null",
-      [attachmentIds, args.userId],
-    );
-    if (owned.length !== attachmentIds.length) throw badRequest("One or more attachments are invalid or already used");
-  }
-  if (args.replyTo) {
-    const replied = await one<{ id: string }>(
-      "select id from messages where id = $1 and conversation_id = $2",
-      [args.replyTo, args.conversationId],
-    );
-    if (!replied) throw badRequest("replyTo message is not in this conversation");
-  }
+  if (attachmentIds.some((id) => !isUuid(id))) throw badRequest("One or more attachments are invalid or already used");
+  const replyTo = args.replyTo ?? null;
+  if (replyTo && !isUuid(replyTo)) throw badRequest("replyTo message is not in this conversation");
 
-  const inserted = await one<MessageRow>(
-    "insert into messages (conversation_id, sender_id, client_id, type, body, reply_to) " +
-      "values ($1,$2,$3,$4,$5::jsonb,$6) returning *",
-    [args.conversationId, args.userId, args.clientId, args.type, JSON.stringify(args.body), args.replyTo ?? null],
-  );
-  if (!inserted) throw new Error("failed to insert message");
-
-  if (attachmentIds.length) {
-    await q("update attachments set message_id = $1 where id = any($2::uuid[]) and uploader_id = $3", [
-      inserted.id,
-      attachmentIds,
+  // One round trip for membership, idempotency, validation, insert, attachment
+  // linkage and both counter updates. The database is remote in this
+  // deployment, so each extra statement costs a full network round trip and
+  // used to make sending a message take well over a second.
+  const result = await one<{
+    member: boolean;
+    deduped: boolean;
+    created: boolean;
+    valid_count: number;
+    wanted_count: number;
+    reply_exists: boolean;
+    message: MessageRow | null;
+    members: string[] | null;
+  }>(
+    "with member as (" +
+      "  select 1 from conversation_members where conversation_id = $2 and user_id = $1" +
+      "), members as (" +
+      "  select array_agg(user_id)::text[] as ids from conversation_members where conversation_id = $2" +
+      "), existing as (" +
+      "  select * from messages where conversation_id = $2 and sender_id = $1 and client_id = $3 limit 1" +
+      "), valid_attachments as (" +
+      "  select count(*)::int as n from attachments" +
+      "  where id = any($7::uuid[]) and uploader_id = $1 and message_id is null" +
+      "), reply as (" +
+      "  select 1 from messages where id = $6::uuid and conversation_id = $2" +
+      "), ins as (" +
+      "  insert into messages (conversation_id, sender_id, client_id, type, body, reply_to)" +
+      "  select $2,$1,$3,$4,$5::jsonb,$6::uuid" +
+      "  where exists (select 1 from member)" +
+      "    and not exists (select 1 from existing)" +
+      "    and (cardinality($7::uuid[]) = 0 or (select n from valid_attachments) = cardinality($7::uuid[]))" +
+      "    and ($6::uuid is null or exists (select 1 from reply))" +
+      "  on conflict do nothing" +
+      "  returning *" +
+      "), linked as (" +
+      "  update attachments set message_id = ins.id from ins" +
+      "  where attachments.id = any($7::uuid[]) and attachments.uploader_id = $1 and attachments.message_id is null" +
+      "), conv as (" +
+      "  update conversations c set last_message_seq = ins.seq, last_message_at = ins.created_at" +
+      "  from ins where c.id = $2" +
+      "), sender_read as (" +
+      "  update conversation_members cm set last_read_seq = greatest(cm.last_read_seq, ins.seq)" +
+      "  from ins where cm.conversation_id = $2 and cm.user_id = $1" +
+      ") select" +
+      "  exists (select 1 from member) as member," +
+      "  exists (select 1 from existing) as deduped," +
+      "  exists (select 1 from ins) as created," +
+      "  coalesce((select n from valid_attachments), 0) as valid_count," +
+      "  cardinality($7::uuid[]) as wanted_count," +
+      "  exists (select 1 from reply) as reply_exists," +
+      "  coalesce((select row_to_json(e) from existing e), (select row_to_json(i) from ins i)) as message," +
+      "  (select ids from members) as members",
+    [
       args.userId,
-    ]);
-  }
-  await q("update conversations set last_message_seq = $1, last_message_at = $2 where id = $3", [
-    inserted.seq,
-    inserted.created_at,
-    args.conversationId,
-  ]);
-  // Sender has implicitly read their own message.
-  await q("update conversation_members set last_read_seq = greatest(last_read_seq, $1) where conversation_id = $2 and user_id = $3", [
-    inserted.seq,
-    args.conversationId,
-    args.userId,
-  ]);
+      args.conversationId,
+      args.clientId,
+      args.type,
+      JSON.stringify(args.body),
+      replyTo,
+      attachmentIds,
+    ],
+  );
 
-  const atts = await loadAttachments([inserted.id]);
-  return { message: mapMessage(inserted, atts.get(inserted.id) ?? []), created: true };
+  if (!result?.member) throw forbidden("You are not a member of this conversation");
+  if (!result.message) {
+    if (result.wanted_count > 0 && result.valid_count !== result.wanted_count) {
+      throw badRequest("One or more attachments are invalid or already used");
+    }
+    if (replyTo && !result.reply_exists) throw badRequest("replyTo message is not in this conversation");
+    throw new Error("failed to insert message");
+  }
+
+  // Text-only sends are the common path; skip a second round trip just to
+  // discover that there are no attachments. Deduped responses still load them
+  // because the existing message may have had media.
+  const atts = attachmentIds.length > 0 || !result.created
+    ? await loadAttachments([result.message.id])
+    : new Map();
+  return {
+    message: mapMessage(result.message, atts.get(result.message.id) ?? []),
+    created: result.created,
+    members: result.members ?? [],
+  };
 }
 
 export type ListArgs = {

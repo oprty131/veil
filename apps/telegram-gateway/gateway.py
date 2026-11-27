@@ -33,7 +33,9 @@ MAX_UPLOAD = int(os.environ.get("TELEGRAM_GATEWAY_MAX_UPLOAD", str(2 * 1024 * 10
 BOT_API_MAX = int(os.environ.get("TELEGRAM_BOT_API_UPLOAD_MAX", str(49 * 1024 * 1024)))
 BOT_API_DISABLED = os.environ.get("TELEGRAM_BOT_API_DISABLE", "").lower() in {"1", "true", "yes"}
 CHUNK = 512 * 1024
-META_TTL = 120.0
+META_TTL = 3600.0
+META_CACHE_MAX = 4096
+DOWNLOAD_CONCURRENCY = max(2, int(os.environ.get("TG_DOWNLOAD_CONCURRENCY", "16") or "16"))
 SESSION_DIR = Path(os.environ.get("TELEGRAM_SESSION_DIR", "/var/lib/veil-telegram"))
 SESSION_DIR.mkdir(parents=True, exist_ok=True)
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -90,7 +92,7 @@ class Bot:
     username: str
     client: TelegramClient
     entity: object
-    sem: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(4))
+    sem: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(DOWNLOAD_CONCURRENCY))
     active_uploads: int = 0
     healthy: bool = True
 
@@ -202,6 +204,10 @@ async def resolve_meta(bot: Bot, message_id: int, force: bool = False) -> Meta:
         raise HTTPException(status_code=404, detail="empty media")
     meta = Meta(message_id=message_id, size=size, mime=mime, filename=filename_for(message), media=message.media, fetched_at=now)
     meta_cache[cache_key] = meta
+    if len(meta_cache) > META_CACHE_MAX:
+        oldest = sorted(meta_cache, key=lambda k: meta_cache[k].fetched_at)[: len(meta_cache) - META_CACHE_MAX]
+        for k in oldest:
+            meta_cache.pop(k, None)
     return meta
 
 
@@ -229,13 +235,14 @@ def range_for(value: str | None, size: int) -> tuple[int, int] | None:
 
 def response_headers(meta: Meta, start: int, end: int, ranged: bool) -> dict[str, str]:
     safe_name = re.sub(r'[\r\n"\\]', "_", meta.filename).strip() or "file"
-    cache = "public, max-age=604800, immutable" if meta.mime.startswith("image/") or meta.mime.startswith("audio/") or meta.mime.startswith("text/") else "private, no-store"
     headers = {
         "content-type": meta.mime,
         "content-length": str(end - start + 1),
         "content-disposition": f'inline; filename="{safe_name}"',
         "accept-ranges": "bytes",
-        "cache-control": cache,
+        "cache-control": "public, max-age=604800, immutable",
+        "etag": f'"tg-{meta.message_id}-{meta.size}"',
+        "x-content-type-options": "nosniff",
     }
     if ranged:
         headers["content-range"] = f"bytes {start}-{end}/{meta.size}"
@@ -243,18 +250,36 @@ def response_headers(meta: Meta, start: int, end: int, ranged: bool) -> dict[str
 
 
 async def stream_range(bot: Bot, meta: Meta, start: int, length: int) -> AsyncIterator[bytes]:
-    async with bot.sem:
-        remaining = length
-        async for chunk in bot.client.iter_download(meta.media, offset=start, file_size=meta.size, chunk_size=CHUNK, request_size=CHUNK):
-            if not chunk:
-                continue
-            if len(chunk) > remaining:
-                chunk = chunk[:remaining]
-            remaining -= len(chunk)
-            if chunk:
-                yield chunk
-            if remaining <= 0:
-                break
+    remaining = length
+    offset = start
+    refreshed = False
+    while remaining > 0:
+        try:
+            async with bot.sem:
+                async for chunk in bot.client.iter_download(
+                    meta.media,
+                    offset=offset,
+                    limit=remaining,
+                    file_size=meta.size,
+                    chunk_size=CHUNK,
+                    request_size=CHUNK,
+                ):
+                    if not chunk:
+                        continue
+                    if len(chunk) > remaining:
+                        chunk = chunk[:remaining]
+                    remaining -= len(chunk)
+                    offset += len(chunk)
+                    if chunk:
+                        yield chunk
+                    if remaining <= 0:
+                        return
+            return
+        except FileReferenceExpiredError:
+            if refreshed or offset != start:
+                raise
+            refreshed = True
+            meta = await resolve_meta(bot, meta.message_id, force=True)
 
 
 

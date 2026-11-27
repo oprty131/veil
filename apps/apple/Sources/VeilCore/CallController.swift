@@ -29,6 +29,9 @@ public final class CallController {
     private var joinTimeout: Task<Void, Never>?
     private var cameraPosition: AVCaptureDevice.Position = .front
     private var iceServers: [IceServer] = []
+    private var pubRemoteSet = false
+    private var subRemoteSet = false
+    private var pendingCandidates: [String: [[String: Any]]] = [:]
 
     public init() {}
 
@@ -39,6 +42,9 @@ public final class CallController {
         videoMode = mode == "video"
         self.iceServers = iceServers
         joined = false
+        pubRemoteSet = false
+        subRemoteSet = false
+        pendingCandidates.removeAll()
         remoteVideoTracks = []
         localCameraTrack = nil
         model.updateCallStatus("connecting")
@@ -62,7 +68,7 @@ public final class CallController {
             }
             send(["type": "join"])
             joinTimeout = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard let self, !self.joined, self.callId == callId else { return }
                 self.model?.failCall("The media server did not answer.")
                 await self.disconnect()
@@ -89,8 +95,13 @@ public final class CallController {
             setRemote(pub, type: .answer, sdp: sdp)
         case "candidate":
             guard let data = signal["candidate"] as? [String: Any] else { return }
-            let pc = signal["pc"] as? String == "sub" ? sub : pub
-            addCandidate(pc, data)
+            let kind = signal["pc"] as? String == "sub" ? "sub" : "pub"
+            let ready = kind == "sub" ? subRemoteSet : pubRemoteSet
+            if ready {
+                addCandidate(kind == "sub" ? sub : pub, data)
+            } else {
+                pendingCandidates[kind, default: []].append(data)
+            }
         default:
             break
         }
@@ -124,6 +135,9 @@ public final class CallController {
         }
         callId = nil
         joined = false
+        pubRemoteSet = false
+        subRemoteSet = false
+        pendingCandidates.removeAll()
         await capturer?.stopCapture()
         capturer = nil
         pub?.close()
@@ -194,6 +208,8 @@ public final class CallController {
                     model.failCall(error.localizedDescription)
                     return
                 }
+                self.subRemoteSet = true
+                self.flushCandidates("sub")
                 let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
                 sub.answer(for: constraints) { [weak self] answer, error in
                     Task { @MainActor in
@@ -221,9 +237,21 @@ public final class CallController {
         guard let pc else { return }
         pc.setRemoteDescription(LKRTCSessionDescription(type: type, sdp: sdp)) { [weak self] error in
             Task { @MainActor in
-                if let error { self?.model?.failCall(error.localizedDescription) }
+                guard let self else { return }
+                if let error {
+                    self.model?.failCall(error.localizedDescription)
+                } else {
+                    self.pubRemoteSet = true
+                    self.flushCandidates("pub")
+                }
             }
         }
+    }
+
+    private func flushCandidates(_ kind: String) {
+        let queued = pendingCandidates.removeValue(forKey: kind) ?? []
+        let pc = kind == "sub" ? sub : pub
+        for data in queued { addCandidate(pc, data) }
     }
 
     private func addCandidate(_ pc: LKRTCPeerConnection?, _ data: [String: Any]) {

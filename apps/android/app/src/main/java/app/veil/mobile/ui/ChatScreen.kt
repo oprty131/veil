@@ -294,11 +294,18 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
 
+    var lastSeenMessage by remember(conversation.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(conversation.id, messages.lastOrNull()?.id) {
-        if (messages.isNotEmpty()) {
-            delay(30)
+        val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
+        val first = lastSeenMessage == null
+        val nearBottom = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= messages.size - 4
+        lastSeenMessage = latest
+        if (first || nearBottom) {
+            delay(16)
             val target = messages.size - 1 + if (hasMore) 1 else 0
-            listState.animateScrollToItem(target.coerceAtLeast(0))
+            // Jump instead of animating six screens of history on every new
+            // message; the animation was a visible source of jank.
+            listState.scrollToItem(target.coerceAtLeast(0))
         }
     }
 

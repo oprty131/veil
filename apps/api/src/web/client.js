@@ -128,8 +128,23 @@ async function apiBlob(url) {
   return res.blob();
 }
 
-function mediaUrl(att) {
+function streamableMediaUrl(att) {
+  var url = att.url || '';
+  if ((att.kind === 'video' || att.kind === 'audio') && /^https?:\/\//i.test(url)) return url;
+  if ((att.kind === 'video' || att.kind === 'audio') && url.charAt(0) === '/' && S.session && S.session.accessToken) {
+    return url + (url.indexOf('?') === -1 ? '?' : '&') + 'token=' + encodeURIComponent(S.session.accessToken);
+  }
+  return null;
+}
+
+function mediaUrl(att, opts) {
   if (S.objectUrls.has(att.id)) return Promise.resolve(S.objectUrls.get(att.id));
+  var stream = !opts || opts.stream !== false;
+  var direct = stream ? streamableMediaUrl(att) : null;
+  if (direct) {
+    S.objectUrls.set(att.id, direct);
+    return Promise.resolve(direct);
+  }
   return apiBlob(att.url).then(function (blob) {
     var url = URL.createObjectURL(blob);
     S.objectUrls.set(att.id, url);
@@ -570,6 +585,37 @@ function messageNode(m, prev) {
   return row;
 }
 
+var lazyVideoObserver = null;
+function ensureLazyVideoObserver() {
+  if (lazyVideoObserver || !('IntersectionObserver' in window)) return lazyVideoObserver;
+  var root = document.getElementById('messages');
+  lazyVideoObserver = new IntersectionObserver(function (entries) {
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      if (!entry.isIntersecting) continue;
+      var video = entry.target;
+      lazyVideoObserver.unobserve(video);
+      var src = video.dataset.src;
+      if (src && !video.getAttribute('src')) {
+        video.preload = 'metadata';
+        video.src = src + '#t=0.001';
+        video.load();
+      }
+    }
+  }, { root: root || null, rootMargin: '400px 0px' });
+  return lazyVideoObserver;
+}
+function lazyLoadVideo(video, url) {
+  video.dataset.src = url;
+  var observer = ensureLazyVideoObserver();
+  if (!observer) {
+    video.preload = 'metadata';
+    video.src = url + '#t=0.001';
+    return;
+  }
+  observer.observe(video);
+}
+
 function attachmentNode(att) {
   if (att.kind === 'file') {
     var chip = el('div', 'file-chip');
@@ -600,11 +646,11 @@ function attachmentNode(att) {
       wrap.appendChild(img);
     } else if (att.kind === 'video') {
       var video = document.createElement('video');
-      video.src = url;
+      video.preload = 'none';
       video.controls = true;
       video.playsInline = true;
-      video.preload = 'metadata';
       wrap.appendChild(video);
+      lazyLoadVideo(video, url);
     } else {
       var audio = document.createElement('audio');
       audio.src = url;
@@ -626,13 +672,29 @@ function closeLightbox() { $('#lightbox').classList.add('hidden'); $('#lightbox-
 
 async function downloadAttachment(att) {
   try {
-    var url = await mediaUrl(att);
+    var url = await mediaUrl(att, { stream: false });
+    var blobUrl = url;
+    var revoke = false;
+    if (/^https?:/i.test(url)) {
+      try {
+        var sameOrigin = new URL(url, location.origin).origin === location.origin;
+        if (!sameOrigin) {
+          var res = await fetch(url);
+          if (!res.ok) throw new Error('Download failed');
+          blobUrl = URL.createObjectURL(await res.blob());
+          revoke = true;
+        }
+      } catch (e) {
+        if (!blobUrl || blobUrl === url) throw e;
+      }
+    }
     var a = document.createElement('a');
-    a.href = url;
-    a.download = att.filename;
+    a.href = blobUrl;
+    a.download = att.filename || 'download';
     document.body.appendChild(a);
     a.click();
     a.remove();
+    if (revoke && blobUrl.startsWith('blob:')) URL.revokeObjectURL(blobUrl);
   } catch (e) { toast(e.message, true); }
 }
 

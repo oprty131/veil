@@ -5,7 +5,7 @@ import type { Cache } from "../cache.js";
 import { one } from "../db/index.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import { badRequest, tooMany } from "../errors.js";
-import { acceptCall, endCall, getCall, rejectCall, startCall } from "../services/calls.js";
+import { acceptCall, callRouting, endCall, rejectCall, startCall } from "../services/calls.js";
 import { cachedMemberIds, memberIds } from "../services/conversations.js";
 import { markDelivered, markRead, sendMessage } from "../services/messages.js";
 import { sendSfuSignal } from "../services/sfu.js";
@@ -137,7 +137,7 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             const count = await cache.incr("ws-msg:" + userId, 10).catch(() => 0);
             if (count > 80) throw tooMany("Message rate limit exceeded");
             if (frame.type === "text" && !frame.body.text?.trim()) throw badRequest("Message text is empty");
-            const { message, created } = await sendMessage({
+            const { message, created, members } = await sendMessage({
               userId,
               conversationId: frame.conversationId,
               clientId: frame.clientId,
@@ -150,8 +150,7 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
               return;
             }
             hub.sendTo(client, { t: "message.ack", clientId: frame.clientId, message });
-            const ids = await memberIds(frame.conversationId);
-            const others = ids.filter((id) => id !== userId);
+            const others = members.filter((id) => id !== userId);
             await hub.deliver(others, { t: "message.new", message });
             for (const peer of hub.socketsFor(userId)) {
               if (peer.id !== client.id) hub.sendTo(peer, { t: "message.new", message });
@@ -220,15 +219,18 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
           }
 
           case "call.signal": {
-            const call = await getCall(frame.callId, userId);
+            // Signaling is latency sensitive: resolving a call used to take
+            // three database round trips for every ICE candidate. The cached
+            // routing lookup needs at most one, and usually none.
+            const call = await callRouting(frame.callId, userId);
+            if (!call) throw badRequest("Not part of this call");
             if (JSON.stringify(frame.data).length > 128 * 1024) throw badRequest("Signal payload too large");
             if (frame.to === "sfu") {
               if (call.provider !== "sfu") throw badRequest("This call does not use the SFU");
               await sendSfuSignal(frame.callId, userId, frame.data);
               return;
             }
-            const participants = call.participants.map((p) => p.userId);
-            if (!participants.includes(frame.to)) throw badRequest("Target is not in this call");
+            if (!call.participants.includes(frame.to)) throw badRequest("Target is not in this call");
             await hub.deliver([frame.to], {
               t: "call.signal",
               callId: frame.callId,

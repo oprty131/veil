@@ -130,6 +130,9 @@ before(async () => {
   await srv.app.listen({ port: 0, host: "127.0.0.1" });
   const addr = srv.app.server.address() as AddressInfo;
   base = "http://127.0.0.1:" + addr.port;
+  // Absolute avatar URLs must point at this test server, not at whatever
+  // PUBLIC_URL the developer's .env happens to contain.
+  (config as any).publicUrl = base;
 
   // Tests use the fake Telegram sink and local spool, not live B2 or the
   // production Cloudflare/Telegram media gateway.
