@@ -44,6 +44,7 @@ import kotlinx.serialization.json.JsonElement
 import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.VideoTrack
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
@@ -372,6 +373,57 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             error = messageOf(failure)
         } finally {
             sendingCount = (sendingCount - 1).coerceAtLeast(0)
+        }
+    }
+
+    suspend fun sendAttachments(items: List<OutgoingAttachment>, caption: String = ""): Boolean {
+        if (items.isEmpty() || isUploading) return false
+        val conversationId = selectedId ?: return false
+        isUploading = true
+        val tempFiles = mutableListOf<File>()
+        return try {
+            val resolver = getApplication<Application>().contentResolver
+            val array = JSONArray()
+            for (item in items) {
+                val name = item.filename.replace('/', '_').replace('\\', '_')
+                val mime = resolver.getType(item.uri) ?: when (item.kind) {
+                    "image" -> "image/jpeg"
+                    "video" -> "video/mp4"
+                    "audio" -> "audio/mp4"
+                    else -> "application/octet-stream"
+                }
+                val upload = File(getApplication<Application>().cacheDir, UUID.randomUUID().toString() + "-" + name)
+                tempFiles.add(upload)
+                withContext(Dispatchers.IO) {
+                    resolver.openInputStream(item.uri)?.use { input ->
+                        upload.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("That file could not be opened")
+                }
+                array.put(
+                    JSONObject()
+                        .put("path", upload.absolutePath)
+                        .put("filename", name)
+                        .put("mime", mime)
+                        .put("kind", item.kind),
+                )
+            }
+            val message = callJson<Message>(
+                "message.uploadMany",
+                JSONObject()
+                    .put("conversationId", conversationId)
+                    .put("clientId", UUID.randomUUID().toString())
+                    .put("caption", caption.trim())
+                    .put("attachments", array),
+            )
+            insert(message)
+            markRead(conversationId)
+            true
+        } catch (failure: Throwable) {
+            error = messageOf(failure)
+            false
+        } finally {
+            isUploading = false
+            tempFiles.forEach { it.delete() }
         }
     }
 

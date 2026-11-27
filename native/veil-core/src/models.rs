@@ -167,6 +167,21 @@ pub struct SendResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct UploadTicket {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayUpload {
+    pub bot_id: i64,
+    pub message_id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct ApiErrorBody {
     pub error: ApiErrorDetail,
 }

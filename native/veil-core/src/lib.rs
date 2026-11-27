@@ -209,6 +209,44 @@ impl Core {
                     let message = self.api.send(payload).await?;
                     Ok(serde_json::to_value(message)?)
                 }
+                "message.uploadMany" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Item { path: String, filename: String, mime: String, kind: String }
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args {
+                        conversation_id: String,
+                        client_id: String,
+                        #[serde(default)] caption: Option<String>,
+                        attachments: Vec<Item>,
+                    }
+                    let args: Args = parse(args)?;
+                    if args.attachments.is_empty() {
+                        return Err(CoreError::BadRequest("No attachments".into()));
+                    }
+                    let mut ids = Vec::with_capacity(args.attachments.len());
+                    let mut kind: Option<String> = None;
+                    let mut mixed = false;
+                    for item in &args.attachments {
+                        let attachment = self.api.upload(std::path::Path::new(&item.path), &item.filename, &item.mime).await?;
+                        ids.push(attachment.id);
+                        match &kind {
+                            None => kind = Some(item.kind.clone()),
+                            Some(first) if *first != item.kind => mixed = true,
+                            _ => {}
+                        }
+                    }
+                    let payload = SendPayload {
+                        client_id: args.client_id,
+                        conversation_id: args.conversation_id,
+                        kind: if mixed { "file".into() } else { kind.unwrap_or_else(|| "file".into()) },
+                        body: MessageBody { caption: args.caption, attachment_ids: Some(ids), ..Default::default() },
+                        reply_to: None,
+                    };
+                    let message = self.api.send(payload).await?;
+                    Ok(serde_json::to_value(message)?)
+                }
                 "chat.read" => {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase")]

@@ -286,14 +286,14 @@ struct ComposerView: View {
         if !pending.isEmpty {
             let items = pending
             let caption = model.draft
+            let outgoing = items.map {
+                AppModel.OutgoingAttachment(url: $0.url, kind: $0.kind, filename: $0.name)
+            }
             Task {
-                var allSent = true
-                for (index, item) in items.enumerated() {
-                    let sent = await model.sendAttachment(item.url, kind: item.kind, caption: index == 0 ? caption : "")
-                    if !sent { allSent = false; break }
-                    pending.removeAll { $0.id == item.id }
+                if await model.sendAttachments(outgoing, caption: caption) {
+                    pending.removeAll()
+                    model.draft = ""
                 }
-                if allSent { model.draft = "" }
             }
         } else {
             Task { await model.sendDraft() }

@@ -1,3 +1,4 @@
+use base64::Engine;
 use crate::error::CoreError;
 use crate::models::*;
 use futures_util::StreamExt;
@@ -270,22 +271,94 @@ impl Api {
         if length == 0 { return Err(CoreError::BadRequest("That file is empty".into())); }
         if length > MAX_UPLOAD_BYTES { return Err(CoreError::BadRequest("Files are limited to 2 GB".into())); }
         let token = self.require_session()?.access_token;
+
+        // Large uploads must not travel through the small API-host request
+        // proxy. The API issues a short-lived ticket for the public Oracle
+        // gateway, which accepts files up to 2 GB.
+        if let Ok(ticket) = self
+            .request::<UploadTicket>(Method::POST, "/v1/media/upload-token", Some(json!({})))
+            .await
+        {
+            if let Ok(url) = Url::parse(&ticket.url) {
+                if !ticket.id.is_empty() {
+                    return self.upload_direct(&url, &ticket.id, path, filename, mime, length, &token).await;
+                }
+            }
+        }
+        let mut targets = Vec::new();
+        targets.push(self.url("/v1/media")?);
+
+        let mut last_error: Option<CoreError> = None;
+        for (index, target) in targets.iter().enumerate() {
+            let file = tokio::fs::File::open(path).await?;
+            let stream = ReaderStream::new(file);
+            let part = multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), length)
+                .file_name(filename.to_string())
+                .mime_str(mime)
+                .map_err(|_| CoreError::BadRequest("Unsupported file type".into()))?;
+            let form = multipart::Form::new().part("file", part);
+            let request = self.client.post(target.clone())
+                .timeout(UPLOAD_TIMEOUT)
+                .bearer_auth(&token)
+                .multipart(form);
+            match request.send().await {
+                Ok(response) => {
+                    if response.status().is_success() {
+                        return response.json::<Attachment>().await.map_err(|e| CoreError::Decode(e.to_string()));
+                    }
+                    let status = response.status();
+                    if index + 1 < targets.len() && status.is_server_error() {
+                        last_error = Some(parse_error(response).await);
+                        continue;
+                    }
+                    return Err(parse_error(response).await);
+                }
+                Err(error) => {
+                    last_error = Some(network_error(error));
+                    if index + 1 < targets.len() { continue; }
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| CoreError::Network("Upload failed".into())))
+    }
+
+    async fn upload_direct(
+        &self,
+        url: &Url,
+        attachment_id: &str,
+        path: &Path,
+        filename: &str,
+        mime: &str,
+        length: u64,
+        token: &str,
+    ) -> Result<Attachment, CoreError> {
         let file = tokio::fs::File::open(path).await?;
-        let stream = ReaderStream::new(file);
-        let part = multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), length)
-            .file_name(filename.to_string())
-            .mime_str(mime)
-            .map_err(|_| CoreError::BadRequest("Unsupported file type".into()))?;
-        let form = multipart::Form::new().part("file", part);
-        let request = self.client.post(self.url("/v1/media")?)
+        let encoded_name = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(filename.as_bytes());
+        let request = self.client.post(url.clone())
             .timeout(UPLOAD_TIMEOUT)
             .bearer_auth(token)
-            .multipart(form);
+            .header("x-veil-filename-b64", encoded_name)
+            .header("x-veil-mime", mime)
+            .header("x-veil-attachment-id", attachment_id)
+            .header("content-length", length.to_string())
+            .body(reqwest::Body::wrap_stream(ReaderStream::new(file)));
         let response = request.send().await.map_err(network_error)?;
         if !response.status().is_success() {
             return Err(parse_error(response).await);
         }
-        response.json::<Attachment>().await.map_err(|e| CoreError::Decode(e.to_string()))
+        let uploaded: GatewayUpload = response.json().await.map_err(|e| CoreError::Decode(e.to_string()))?;
+        self.request(
+            Method::POST,
+            "/v1/media/complete",
+            Some(json!({
+                "id": attachment_id,
+                "botId": uploaded.bot_id,
+                "messageId": uploaded.message_id,
+                "filename": filename,
+                "mime": mime,
+                "bytes": length,
+            })),
+        ).await
     }
 
     pub async fn download(&self, attachment: &Attachment) -> Result<String, CoreError> {

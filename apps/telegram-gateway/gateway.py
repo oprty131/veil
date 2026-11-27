@@ -166,10 +166,32 @@ async def stop_bots() -> None:
         await bot.client.disconnect()
 
 
+def check_upload_token(query: dict[str, str]) -> bool:
+    user = query.get("u", "")
+    raw_exp = query.get("e", "")
+    signature = query.get("s", "")
+    if not user or not raw_exp or not signature:
+        return False
+    try:
+        exp = int(raw_exp)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    payload = json.dumps(["upload", user, exp], separators=(",", ":"), ensure_ascii=False)
+    expected = b64url(hmac.new(MEDIA_SECRET.encode(), payload.encode(), hashlib.sha256).digest())
+    return hmac.compare_digest(expected, signature)
+
+
 def require_origin(request: Request) -> None:
     supplied = request.headers.get("x-veil-origin-secret", "")
-    if not hmac.compare_digest(supplied, ORIGIN_SECRET):
-        raise HTTPException(status_code=403, detail="forbidden")
+    if hmac.compare_digest(supplied, ORIGIN_SECRET):
+        return
+    # Mobile clients use a short-lived signed upload ticket so large files can
+    # bypass the API host's small request proxy and go straight to Oracle.
+    if check_upload_token(dict(request.query_params)):
+        return
+    raise HTTPException(status_code=403, detail="forbidden")
 
 
 def choose_upload_bot() -> Bot:

@@ -272,6 +272,63 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public struct OutgoingAttachment: Sendable {
+        public let url: URL
+        public let kind: String
+        public let filename: String
+        public init(url: URL, kind: String, filename: String) {
+            self.url = url
+            self.kind = kind
+            self.filename = filename
+        }
+    }
+
+    @discardableResult
+    public func sendAttachments(_ items: [OutgoingAttachment], caption: String? = nil) async -> Bool {
+        guard let core, let id = selectedId, !items.isEmpty else { return false }
+        isUploading = true
+        defer { isUploading = false }
+        var copies: [URL] = []
+        do {
+            var payload: [[String: String]] = []
+            for item in items {
+                let alreadyStaged = item.url.path.hasPrefix(FileManager.default.temporaryDirectory.path)
+                let uploadURL: URL
+                if alreadyStaged {
+                    uploadURL = item.url
+                } else {
+                    let copy = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(UUID().uuidString + "-" + item.filename)
+                    try FileManager.default.copyItem(at: item.url, to: copy)
+                    copies.append(copy)
+                    uploadURL = copy
+                }
+                let mime = UTType(filenameExtension: item.url.pathExtension)?.preferredMIMEType
+                    ?? (item.kind == "video" ? "video/mp4" : item.kind == "audio" ? "audio/mp4" : "application/octet-stream")
+                payload.append([
+                    "path": uploadURL.path,
+                    "filename": item.filename,
+                    "mime": mime,
+                    "kind": item.kind,
+                ])
+            }
+            let message = try await core.sendDecodable(Message.self, command: "message.uploadMany", [
+                "conversationId": id,
+                "clientId": UUID().uuidString.lowercased(),
+                "caption": caption ?? "",
+                "attachments": payload,
+            ])
+            insert(message)
+            await markRead(id)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        } finally {
+            for copy in copies { try? FileManager.default.removeItem(at: copy) }
+        }
+    }
+
     @discardableResult
     public func sendAttachment(_ url: URL, kind: String, caption: String? = nil) async -> Bool {
         guard let core, let id = selectedId else { return false }

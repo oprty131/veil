@@ -2,6 +2,7 @@ package app.veil.mobile.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.provider.OpenableColumns
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.veil.mobile.data.AppModel
+import app.veil.mobile.data.OutgoingAttachment
 import app.veil.mobile.ui.theme.VeilBorder
 import app.veil.mobile.ui.theme.VeilElevated
 import app.veil.mobile.ui.theme.VeilMuted
@@ -77,30 +81,43 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-private data class PendingAttachment(val uri: Uri, val kind: String, val name: String)
-
 @Composable
 fun Composer(model: AppModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    val pending = remember { mutableStateListOf<PendingAttachment>() }
+    val pending = remember { mutableStateListOf<OutgoingAttachment>() }
     var voiceFile by remember { mutableStateOf<File?>(null) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.startVoiceRecording()
     }
 
     fun addPending(uri: Uri) {
-        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
         val kind = when {
             mime.startsWith("image/") -> "image"
             mime.startsWith("video/") -> "video"
             mime.startsWith("audio/") -> "audio"
             else -> "file"
         }
-        val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Attachment"
-        // Stage, do not upload. The file is sent only when the user taps Send.
-        pending.add(PendingAttachment(uri, kind, name))
+        val name = runCatching {
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index) else null
+                } else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Attachment"
+        val size = runCatching {
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else null
+                } else null
+            }
+        }.getOrNull()
+        pending.add(OutgoingAttachment(uri, kind, name, size))
     }
 
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
@@ -116,15 +133,10 @@ fun Composer(model: AppModel) {
             val items = pending.toList()
             val caption = model.draft
             scope.launch {
-                var ok = true
-                for ((index, item) in items.withIndex()) {
-                    if (!model.sendAttachment(item.uri, item.kind, if (index == 0) caption else "")) {
-                        ok = false
-                        break
-                    }
-                    pending.remove(item)
+                if (model.sendAttachments(items, caption)) {
+                    pending.clear()
+                    model.draft = ""
                 }
-                if (ok) model.draft = ""
             }
         } else if (model.draft.isNotBlank()) {
             model.sendDraft()
@@ -158,28 +170,53 @@ fun Composer(model: AppModel) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(pending) { index, selected ->
-                    Box(modifier = Modifier.size(58.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(VeilElevated),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected.kind == "image") {
+                    Box(modifier = Modifier.height(64.dp)) {
+                        if (selected.kind == "image") {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(VeilElevated),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 AsyncImage(
                                     model = selected.uri,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                                    modifier = Modifier.fillMaxSize(),
                                 )
-                            } else {
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .width(190.dp)
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(VeilElevated.copy(alpha = 0.65f))
+                                    .padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Icon(
                                     imageVector = if (selected.kind == "video") Icons.Outlined.Movie else Icons.Outlined.InsertDriveFile,
                                     contentDescription = null,
                                     tint = VeilViolet,
-                                    modifier = Modifier.size(24.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        selected.filename,
+                                        color = VeilText,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        selected.size?.let { VeilFormat.bytes(context, it) } ?: selected.kind.replaceFirstChar { it.uppercase() },
+                                        color = VeilMuted,
+                                        fontSize = 9.sp,
+                                    )
+                                }
                             }
                         }
                         IconButton(

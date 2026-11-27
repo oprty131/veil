@@ -1,3 +1,4 @@
+import { createHmac, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -77,6 +78,56 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
       req.log.warn({ err, attachmentId: uploaded.id }, "telegram media mirror failed");
     });
     return uploaded;
+  });
+
+  app.post("/v1/media/upload-token", { preHandler: authenticate }, async (req) => {
+    const base = config.telegramGateway.fallbackUrl.replace(/\/$/, "");
+    if (!base || !/^https?:\/\//i.test(base)) return { url: "" };
+    const expires = Math.floor(Date.now() / 1000) + 10 * 60;
+    const payload = JSON.stringify(["upload", req.auth!.sub, expires]);
+    const secret = config.mediaPublic.signingSecret || config.jwtSecret;
+    if (!secret) return { url: "" };
+    const signature = createHmac("sha256", secret).update(payload).digest("base64url");
+    const url = new URL(base + "/internal/upload");
+    url.searchParams.set("u", req.auth!.sub);
+    url.searchParams.set("e", String(expires));
+    url.searchParams.set("s", signature);
+    return { id: randomUUID(), url: url.toString() };
+  });
+
+  app.post("/v1/media/complete", { preHandler: authenticate }, async (req) => {
+    const input = z.object({
+      id: z.string().uuid(),
+      botId: z.number().int().positive(),
+      messageId: z.number().int().positive(),
+      filename: z.string().min(1).max(300),
+      mime: z.string().min(1).max(160),
+      bytes: z.number().int().positive(),
+    }).parse(req.body);
+    const kind = input.mime.startsWith("image/") ? "image"
+      : input.mime.startsWith("video/") ? "video"
+      : input.mime.startsWith("audio/") ? "audio" : "file";
+    const filename = input.filename.replace(/[\/\\]/g, "_").slice(0, 300) || "file";
+    const storageKey = "tg:" + input.botId + ":" + input.messageId;
+    const row = await one<{ id: string }>(
+      "insert into attachments (id, uploader_id, kind, filename, mime, bytes, storage, storage_key) " +
+        "values ($1,$2,$3,$4,$5,$6,'telegram',$7) " +
+        "on conflict (id) do update set uploader_id = excluded.uploader_id where attachments.uploader_id = excluded.uploader_id returning id",
+      [input.id, req.auth!.sub, kind, filename, input.mime, input.bytes, storageKey],
+    );
+    if (!row) throw new Error("failed to record attachment");
+    return {
+      id: row.id,
+      kind,
+      filename,
+      mime: input.mime,
+      bytes: input.bytes,
+      width: null,
+      height: null,
+      durationMs: null,
+      url: "/v1/media/" + row.id,
+      sha256: null,
+    };
   });
 
   app.get("/v1/media/:id", { preHandler: authenticate }, async (req, reply: FastifyReply) => {
