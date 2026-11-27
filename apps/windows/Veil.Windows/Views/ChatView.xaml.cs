@@ -170,7 +170,7 @@ public partial class ChatView : UserControl
         _voiceOut.Init(_voiceReader);
         VoiceSlider.Maximum = Math.Max(_voiceReader.TotalTime.TotalSeconds, 0.1);
         VoiceSlider.Value = 0;
-        VoiceTime.Text = $"0:00 / {_voiceReader.TotalTime:mm\:ss}";
+        VoiceTime.Text = $"0:00 / {_voiceReader.TotalTime:mm\\:ss}";
         VoicePanel.Visibility = Visibility.Visible;
         VoicePlayButton.Content = "▶";
         _voiceTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -180,7 +180,7 @@ public partial class ChatView : UserControl
             _updatingVoiceSlider = true;
             VoiceSlider.Value = _voiceReader.CurrentTime.TotalSeconds;
             _updatingVoiceSlider = false;
-            VoiceTime.Text = $"{_voiceReader.CurrentTime:mm\:ss} / {_voiceReader.TotalTime:mm\:ss}";
+            VoiceTime.Text = $"{_voiceReader.CurrentTime:mm\\:ss} / {_voiceReader.TotalTime:mm\\:ss}";
         };
         _voiceTimer.Start();
     }
