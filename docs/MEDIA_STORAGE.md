@@ -1,13 +1,13 @@
 # Media storage and delivery
 
-Veil stores live attachments as Telegram documents in the private `Vault` channel and delivers them through a small Telegram gateway plus a Cloudflare Worker. The API host runs the gateway locally for normal uploads; Oracle remains a fallback and the public read origin. Neither gateway keeps a media cache: each only stages an upload in `/tmp` long enough to hand it to Telegram, then deletes it.
+Veil stores live attachments as Telegram documents in the private `Vault` channel and delivers them through a small Telegram gateway plus a Cloudflare Worker. The API host runs the gateway locally for normal uploads and reads; Oracle remains a fallback. Neither gateway keeps a media cache: each only stages an upload in `/tmp` long enough to hand it to Telegram, then deletes it.
 
 ## Why this shape
 
 - Uploads up to 49 MiB use Telegram's Bot API `sendDocument` fast path. Larger files use Telethon MTProto `send_file`, which supports up to 2 GB. The Bot API's 50 MB request limit is why 49 MiB is the threshold.
 - The API normally sends uploads to a gateway on `127.0.0.1:8789`. That keeps the bytes on the API host instead of crossing the slow API-host-to-Oracle link, and measured 10 MB API uploads dropped to a few seconds. If the local gateway is unavailable, the API retries the Oracle gateway.
 - Uploads never pass through a Cloudflare Worker. Cloudflare's free cache holds objects up to 512 MB, but the Worker deliberately caps cached objects at 50 MB and bypasses larger responses.
-- Images, audio and videos up to 50 MB can be cached at the edge. Larger videos stream directly from the gateway through `stream.peeky.cc`; HTTP Range keeps seeking responsive but those files are not edge-cached.
+- Images, audio and videos up to 512 MB can be cached at the edge. Larger videos are proxied with HTTP Range and become cacheable when the Worker's configured limit allows it.
 
 ## Components
 
@@ -47,7 +47,7 @@ Bot selection is independent per upload. A message can only be read by the bot t
 
 ### Cloudflare Worker
 
-`cloudflare/media-worker` validates the HMAC and forwards to the Oracle gateway. For Telegram-backed `image/*`, `audio/*` and `video/*` responses up to 50 MB it caches the complete object; a Range miss warms the full object in the background and later ranges are served from the cache. Larger videos are passed through without caching. The cache key is based on the attachment id and storage key, not the changing signature, so a reload hits the same object. The API sends videos up to 50 MB through `media.peeky.cc`; larger videos use `stream.peeky.cc` directly.
+`cloudflare/media-worker` validates the HMAC and forwards to the API host's `/m/:id` read proxy, which uses the local gateway and falls back to Oracle. Range requests are proxied immediately and the full object is warmed into the edge cache in the background. The cache key is based on the attachment id and storage key, not the changing signature, so a reload hits the same object. All signed media URLs use `media.peeky.cc`.
 
 ## Environment
 
@@ -75,7 +75,7 @@ MEDIA_SIGNING_SECRET=...
 TELEGRAM_ORIGIN_SECRET=...
 ```
 
-Worker secrets: `MEDIA_SIGNING_SECRET`, `ORIGIN_SECRET`. Worker vars: `ORIGIN_BASE=https://media-origin.peeky.cc`.
+Worker secrets: `MEDIA_SIGNING_SECRET`, `ORIGIN_SECRET`. Worker vars: `ORIGIN_BASE=https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech` (the API host).
 
 ## Deployment
 
@@ -93,7 +93,7 @@ Certificate renewal is handled by `certbot renew` from `/etc/cron.d/veil-certbot
 - A bot cannot read another bot's channel message. If a bot is removed or its token is revoked, all media whose key names that bot becomes unreadable; replicate or re-upload those files.
 - Telegram may return `FloodWait` when a new bot session is first authorized. Sessions are persisted, so a normal restart reuses them; do not restart repeatedly while waiting.
 - Cloudflare Free cache objects are capped at 512 MB, but the Worker only caches complete objects up to 50 MB. Larger videos stream with Range and are not edge-cached.
-- A signed URL is the authorization for reads. Treat it as a bearer secret; expiry is checked before a cache hit. Small video URLs use the Worker cache; large video URLs point at `stream.peeky.cc`.
+- A signed URL is the authorization for reads. Treat it as a bearer secret; expiry is checked before a cache hit. All media URLs use `media.peeky.cc`; the Worker proxies ranges from the API host and caches complete objects.
 - Upload speed above 49 MiB is MTProto-bound; the local gateway avoids the API-host-to-Oracle transfer but cannot make Telegram upload a large file faster than its connection allows.
 - The gateway is not end-to-end encrypted. Telegram and anyone with the bot tokens/channel access can read the plaintext media.
 
