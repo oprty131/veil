@@ -153,7 +153,6 @@
     .compose-plus { color: #c3a8f7; font-size: 14px; }
     .compose-smile { margin-left: auto; color: #b5a7c8; font-size: 12px; }
     .screen-recording { position: absolute; z-index: 6; inset: 0; display: none; width: 100%; height: 100%; border: 0; border-radius: inherit; background: #100e18; object-fit: cover; object-position: center; pointer-events: none; user-select: none; -webkit-user-select: none; }
-    .screen-recording::-webkit-media-controls, .screen-recording::-webkit-media-controls-panel, .screen-recording::-webkit-media-controls-play-button { display: none !important; -webkit-appearance: none !important; }
     .phone-screen.has-recording .screen-recording { display: block; }
 
     .reasons { padding-block: 76px 84px; border-top: 1px solid var(--rule); }
@@ -300,7 +299,7 @@
                 <div class="compose"><span class="compose-plus">＋</span><span>Message Jamie</span><span class="compose-smile">☺</span></div>
               </div>
             </div>
-            <video class="screen-recording" poster="/mobile/poster.jpg" autoplay muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback controlslist="nodownload noplaybackrate noremoteplayback" tabindex="-1" aria-hidden="true"><source src="/mobile/cdn" type="video/mp4"><source src="/mobile/cdn.webm" type="video/webm"></video>
+            <img class="screen-recording" src="/mobile/cdn?v=2" alt="" loading="eager" decoding="async" aria-hidden="true">
           </div>
         </div>
       </div>
@@ -397,21 +396,9 @@
       const hero = document.getElementById('hero-download');
       const notice = document.getElementById('download-notice');
       const recording = document.querySelector('.screen-recording');
-      const revealRecording = () => {
-        if (recording.videoWidth && recording.videoHeight) recording.closest('.phone-screen').classList.add('has-recording');
-      };
-      const playRecording = () => {
-        recording.muted = true;
-        const attempt = recording.play();
-        if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
-      };
-      recording.addEventListener('loadeddata', revealRecording, { once: true });
-      recording.addEventListener('canplay', playRecording);
-      recording.addEventListener('pause', () => { if (!document.hidden) playRecording(); });
-      recording.addEventListener('contextmenu', (event) => event.preventDefault());
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) playRecording(); });
-      revealRecording();
-      playRecording();
+      const revealRecording = () => recording.closest('.phone-screen').classList.add('has-recording');
+      if (recording.complete && recording.naturalWidth) revealRecording();
+      else recording.addEventListener('load', revealRecording, { once: true });
       let noticeTimer;
       const notify = (text) => {
         notice.textContent = text;

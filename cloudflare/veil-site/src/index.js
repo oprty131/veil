@@ -12,14 +12,9 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     }
-    const assetRoute =
-      url.pathname === "/mobile/cdn"
-        ? { path: "/mobile-cdn.mp4", type: "video/mp4" }
-        : url.pathname === "/mobile/cdn.webm"
-          ? { path: "/mobile-cdn.webm", type: "video/webm" }
-          : url.pathname === "/mobile/poster.jpg"
-            ? { path: "/mobile-poster.jpg", type: "image/jpeg" }
-            : null;
+    const assetRoute = url.pathname === "/mobile/cdn"
+      ? { path: "/mobile-cdn.webp", type: "image/webp" }
+      : null;
     if (assetRoute) {
       const asset = await env.ASSETS.fetch(new Request(new URL(assetRoute.path, url), request));
       const headers = new Headers(asset.headers);
