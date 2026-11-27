@@ -356,29 +356,29 @@
   </footer>
   <script>
     (() => {
-      const RELEASE = { version: '1.1', date: 'November 27, 2026' };
+      const RELEASE = { version: '1.2', date: 'November 27, 2026' };
       const DOWNLOADS = {
         mac: {
           name: 'macOS', brand: 'apple', requirement: 'macOS 12 Monterey or later', variantLabel: 'Chip',
           variants: [
-            { id: 'arm64', label: 'Apple silicon', file: 'Veil-macOS.zip', size: '21.8 MB', url: 'https://dl.peeky.cc/downloads/Veil-macOS.zip?v=1.8.0' },
-            { id: 'x64', label: 'Intel', file: 'Veil-macOS.zip', size: '21.8 MB', url: 'https://dl.peeky.cc/downloads/Veil-macOS.zip?v=1.8.0' },
+            { id: 'arm64', label: 'Apple silicon', file: 'Veil-macOS-arm64.dmg', size: '19.5 MB', url: 'https://dl.peeky.cc/downloads/Veil-macOS-arm64.dmg?v=1.9.0' },
+            { id: 'x64', label: 'Intel', file: 'Veil-macOS-x64.dmg', size: '19.8 MB', url: 'https://dl.peeky.cc/downloads/Veil-macOS-x64.dmg?v=1.9.0' },
           ],
         },
         windows: {
           name: 'Windows', brand: 'windows', requirement: 'Windows 10 (1903) or later', variantLabel: 'Architecture',
           variants: [
-            { id: 'x64', label: 'x64', file: 'Veil-Windows.zip', size: '75.3 MB', url: 'https://dl.peeky.cc/downloads/Veil-Windows.zip?v=1.8.0' },
-            { id: 'arm64', label: 'ARM64', file: 'Veil-Windows.zip', size: '75.3 MB', url: 'https://dl.peeky.cc/downloads/Veil-Windows.zip?v=1.8.0' },
+            { id: 'x64', label: 'x64', file: 'Veil-Windows-x64.exe', size: '53.4 MB', url: 'https://dl.peeky.cc/downloads/Veil-Windows-x64.exe?v=1.9.0' },
+            { id: 'arm64', label: 'ARM64', file: 'Veil-Windows-arm64.exe', size: '47.8 MB', url: 'https://dl.peeky.cc/downloads/Veil-Windows-arm64.exe?v=1.9.0' },
           ],
         },
         ios: {
           name: 'iOS', brand: 'apple', requirement: 'iOS 16 or later · iPhone and iPad',
-          file: 'Veil-iOS.ipa', size: '10.5 MB', url: 'https://dl.peeky.cc/downloads/Veil-iOS.ipa?v=1.8.0',
+          file: 'Veil-iOS.ipa', size: '10.5 MB', url: 'https://dl.peeky.cc/downloads/Veil-iOS.ipa?v=1.9.0',
         },
         android: {
           name: 'Android', brand: 'android', requirement: 'Android 9 or later',
-          file: 'Veil-android.apk', size: '82.7 MB', url: 'https://dl.peeky.cc/downloads/Veil-android.apk?v=1.8.0',
+          file: 'Veil-android.apk', size: '86.7 MB', url: 'https://dl.peeky.cc/downloads/Veil-android.apk?v=1.9.0',
         },
       };
       const ICON = {
