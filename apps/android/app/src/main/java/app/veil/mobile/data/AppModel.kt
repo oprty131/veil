@@ -65,6 +65,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var lastTypingSent: Long = 0L
     private var searchJob: Job? = null
     private var callManager: CallManager? = null
+    private var voiceRecorder: VoiceRecorder? = null
+    private var recordingTimer: Job? = null
 
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
@@ -83,6 +85,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var loadingConversation by mutableStateOf<String?>(null)
         private set
     var sendingCount by mutableStateOf(0)
+        private set
+    var isRecording by mutableStateOf(false)
+        private set
+    var recordingSeconds by mutableStateOf(0)
         private set
     val isSending: Boolean get() = sendingCount > 0
     var isUploading by mutableStateOf(false)
@@ -542,6 +548,44 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startVoiceRecording(): Boolean {
+        if (isRecording || isUploading) return false
+        val recorder = VoiceRecorder(getApplication())
+        if (!recorder.start()) return false
+        voiceRecorder = recorder
+        isRecording = true
+        recordingSeconds = 0
+        recordingTimer?.cancel()
+        recordingTimer = viewModelScope.launch {
+            while (isRecording) {
+                delay(1000)
+                recordingSeconds += 1
+            }
+        }
+        return true
+    }
+
+    fun stopVoiceRecording(send: Boolean) {
+        if (!isRecording) return
+        isRecording = false
+        recordingTimer?.cancel()
+        recordingTimer = null
+        val file = voiceRecorder?.stop()
+        voiceRecorder = null
+        recordingSeconds = 0
+        if (send && file != null && file.length() > 0) {
+            viewModelScope.launch {
+                if (!sendAttachment(Uri.fromFile(file), "audio")) file.delete()
+            }
+        } else {
+            file?.delete()
+        }
+    }
+
+    fun cancelVoiceRecording() {
+        stopVoiceRecording(false)
+    }
+
     fun startCall(mode: String) {
         val conversation = selectedConversation ?: return
         if (activeCall != null || callStatus != "idle") return
@@ -680,6 +724,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun clearLocalSession() {
+        cancelVoiceRecording()
         session = null
         conversations = emptyList()
         messages = emptyMap()
@@ -905,6 +950,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun messageOf(failure: Throwable): String = failure.message ?: "Something went wrong"
 
     override fun onCleared() {
+        cancelVoiceRecording()
         callManager?.disconnect()
         core?.close()
         core = null

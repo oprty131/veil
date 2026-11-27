@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.core.content.FileProvider
 import app.veil.mobile.core.Attachment
 import app.veil.mobile.core.Conversation
@@ -71,6 +77,8 @@ import app.veil.mobile.ui.theme.VeilMuted
 import app.veil.mobile.ui.theme.VeilText
 import app.veil.mobile.ui.theme.VeilViolet
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -84,6 +92,7 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
     val deleted = message.deletedAt != null
     val text = message.body.text?.takeIf { it.isNotBlank() }
     val caption = message.body.caption?.takeIf { it.isNotBlank() }
+    val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -111,13 +120,20 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
             Box {
                 Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(if (mine) VeilViolet.copy(alpha = 0.16f) else VeilElevated.copy(alpha = 0.92f))
+                        .clip(RoundedCornerShape(if (mediaOnly) 10.dp else 13.dp))
+                        .background(
+                            if (mediaOnly) Color.Transparent
+                            else if (mine) VeilViolet.copy(alpha = 0.16f)
+                            else VeilElevated.copy(alpha = 0.92f),
+                        )
                         .combinedClickable(
                             onClick = {},
                             onLongClick = { menu = true },
                         )
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(
+                            horizontal = if (mediaOnly) 0.dp else 11.dp,
+                            vertical = if (mediaOnly) 0.dp else 8.dp,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     if (!deleted) {
@@ -177,10 +193,6 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(VeilFormat.clock(message.createdAt), color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
-                if (message.archived == true) {
-                    Spacer(Modifier.width(5.dp))
-                    Text("· ARCHIVED", color = VeilMuted.copy(alpha = 0.5f), fontSize = 7.sp, letterSpacing = 0.7.sp)
-                }
             }
         }
     }
@@ -235,6 +247,7 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
             }
         }
         attachment.isVideo -> key(localPath) { VideoAttachment(localPath) }
+        attachment.isAudio -> key(localPath) { AudioAttachment(localPath) }
         else -> FileCard(attachment, localPath, context)
     }
 }
@@ -245,7 +258,7 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize()) {
             AsyncImage(
                 model = model,
                 contentDescription = filename,
@@ -256,7 +269,16 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
                 onClick = onDismiss,
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
             ) {
-                Icon(Icons.Outlined.Close, contentDescription = "Close image", tint = Color.White)
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = "Close image",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(6.dp),
+                )
             }
         }
     }
@@ -265,25 +287,124 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
 @Composable
 private fun VideoAttachment(path: String) {
     val context = LocalContext.current
-    AndroidView(
-        factory = { viewContext ->
-            VideoView(viewContext).apply {
-                val uri = Uri.parse(path)
-                if (uri.scheme == "http" || uri.scheme == "https") {
-                    setVideoURI(uri)
-                } else {
-                    setVideoPath(path)
-                }
-                val controller = MediaController(viewContext)
-                controller.setAnchorView(this)
-                setMediaController(controller)
-            }
-        },
+    var playing by remember { mutableStateOf(false) }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(220.dp)
-            .clip(RoundedCornerShape(10.dp)),
-    )
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.18f))
+            .clickable { playing = true },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Coil's video decoder gives the card an immediate poster frame instead
+        // of the black box VideoView showed until playback began.
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(path)
+                .videoFrameMillis(1_000)
+                .crossfade(true)
+                .build(),
+            contentDescription = "Video",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(28.dp))
+        }
+    }
+    if (playing) VideoPlayerDialog(path) { playing = false }
+}
+
+@Composable
+private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            val player = remember(path) {
+                ExoPlayer.Builder(context).build().apply {
+                    val uri = if (path.startsWith("http://") || path.startsWith("https://")) {
+                        Uri.parse(path)
+                    } else {
+                        Uri.fromFile(File(path))
+                    }
+                    setMediaItem(MediaItem.fromUri(uri))
+                    prepare()
+                    playWhenReady = true
+                }
+            }
+            DisposableEffect(player) { onDispose { player.release() } }
+            AndroidView(
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        this.player = player
+                        useController = true
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = "Close video", tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioAttachment(path: String) {
+    val context = LocalContext.current
+    var playing by remember { mutableStateOf(false) }
+    val player = remember(path) {
+        ExoPlayer.Builder(context).build().apply {
+            val uri = if (path.startsWith("http://") || path.startsWith("https://")) Uri.parse(path) else Uri.fromFile(File(path))
+            setMediaItem(MediaItem.fromUri(uri))
+            prepare()
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    Row(
+        modifier = Modifier
+            .widthIn(max = 260.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.16f))
+            .clickable {
+                playing = !playing
+                if (playing) player.play() else player.pause()
+            }
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(50))
+                .background(VeilViolet.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "Pause voice message" else "Play voice message",
+                tint = VeilViolet,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Text("Voice message", color = VeilText, fontSize = 12.sp)
+    }
 }
 
 @Composable
@@ -309,11 +430,15 @@ private fun FileCard(attachment: Attachment, path: String, context: Context) {
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                attachment.filename,
+                when (attachment.kind) {
+                    "video" -> "Video"
+                    "audio" -> "Voice message"
+                    "image" -> "Photo"
+                    else -> "File"
+                },
                 color = VeilText,
                 fontSize = 11.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(VeilFormat.bytes(context, attachment.bytes), color = VeilMuted, fontSize = 9.sp)
         }

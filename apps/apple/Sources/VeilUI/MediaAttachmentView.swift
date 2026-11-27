@@ -23,7 +23,7 @@ struct MediaAttachmentView: View {
             if failed {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")
-                    Text("Could not load \(attachment.filename)")
+                    Text("Could not load attachment")
                 }
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(VeilTheme.danger)
@@ -90,12 +90,9 @@ struct MediaAttachmentView: View {
         } else if attachment.isVideo {
             VStack(alignment: .leading, spacing: 6) {
                 VeilVideoPlayer(url: url, mime: attachment.mime)
-                Text(attachment.filename)
-                    .font(.system(size: 9, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
             }
+        } else if attachment.isAudio {
+            VeilAudioPlayer(url: url)
         } else {
             fileCard(at: url)
         }
@@ -130,7 +127,7 @@ struct MediaAttachmentView: View {
                 .frame(width: 34, height: 34)
                 .background(VeilTheme.violet.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
-                Text(attachment.filename)
+                Text(attachment.kind == "audio" ? "Voice message" : "File")
                     .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(VeilTheme.text)
                     .lineLimit(1)
@@ -218,5 +215,45 @@ struct MediaAttachmentView: View {
             #endif
             if image == nil { failed = true }
         }
+    }
+}
+
+
+private struct VeilAudioPlayer: View {
+    let url: URL
+    @State private var player: AVPlayer?
+    @State private var playing = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                if player == nil { player = AVPlayer(url: url) }
+                if playing {
+                    player?.pause()
+                } else {
+                    player?.seek(to: .zero)
+                    player?.play()
+                }
+                playing.toggle()
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .frame(width: 32, height: 32)
+                    .background(VeilTheme.violet.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+            Image(systemName: "waveform")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(VeilTheme.violet)
+            Text("Voice message")
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(VeilTheme.text)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(VeilTheme.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onDisappear { player?.pause() }
     }
 }

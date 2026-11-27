@@ -34,7 +34,6 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     account
                     connection
-                    archive
                     about
                 }
                 .padding(20)
@@ -42,7 +41,6 @@ struct SettingsView: View {
         }
         .frame(minWidth: 480, minHeight: 480)
         .background(VeilTheme.panel)
-        .task { await model.loadArchiveStatus() }
         .confirmationDialog("Sign out of Veil?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task {
@@ -150,36 +148,6 @@ struct SettingsView: View {
             try await model.uploadAvatar(data: data, filename: "avatar.\(ext)", mime: mime)
         } catch {
             avatarError = error.localizedDescription
-        }
-    }
-
-    private var archive: some View {
-        settingsCard(title: "COLD ARCHIVE", icon: "archivebox") {
-            if let archive = model.archiveStatus {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(archive.telegramConfigured ? VeilTheme.mint : VeilTheme.muted)
-                            .frame(width: 6, height: 6)
-                        Text(archive.telegramConfigured ? "Telegram connected" : "Local archive only")
-                            .font(.system(.caption, design: .rounded, weight: .medium))
-                            .foregroundStyle(VeilTheme.text)
-                    }
-                    Text("\(archive.archivedAttachments) attachments · \(archive.segments) segments")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted)
-                    Text("Messages older than \(archive.archiveAfterDays) days move to cold storage.")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Reading archive status")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted)
-                }
-            }
         }
     }
 

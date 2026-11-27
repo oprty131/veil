@@ -33,35 +33,51 @@ jobs:
           cp -R "$RUNNER_TEMP/VeilIOS.xcarchive/Products/Applications/Veil.app" dist/ios/Payload/
           cd dist/ios
           zip -qry ../Veil-iOS.ipa Payload
-      - name: Archive macOS app
+      - name: Archive macOS arm64
         run: |
-          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac.xcarchive" archive ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
-      - name: Package macOS app
+          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac-arm64.xcarchive" archive ARCHS="arm64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+      - name: Archive macOS Intel
+        run: |
+          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac-x64.xcarchive" archive ARCHS="x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+      - name: Package macOS DMGs
         run: |
           set -euo pipefail
-          mkdir -p dist/macos
-          cp -R "$RUNNER_TEMP/VeilMac.xcarchive/Products/Applications/Veil.app" dist/macos/
-          # No Developer ID is available in CI. Ad-hoc signing keeps Apple
-          # silicon happy and removes the worst Gatekeeper "damaged" failure;
-          # it is still not notarized.
-          if codesign --force --deep --sign - dist/macos/Veil.app; then
-            codesign --verify --deep --strict --verbose=2 dist/macos/Veil.app
-          else
-            echo "warning: ad-hoc signing failed; shipping an unsigned app" >&2
-          fi
-          cd dist/macos
-          ditto -c -k --sequesterRsrc --keepParent Veil.app ../Veil-macOS.zip
+          mkdir -p dist/macos-arm64 dist/macos-x64
+          cp -R "$RUNNER_TEMP/VeilMac-arm64.xcarchive/Products/Applications/Veil.app" dist/macos-arm64/
+          cp -R "$RUNNER_TEMP/VeilMac-x64.xcarchive/Products/Applications/Veil.app" dist/macos-x64/
+          for arch in arm64 x64; do
+            APP="dist/macos-$arch/Veil.app"
+            if codesign --force --deep --sign - "$APP"; then
+              codesign --verify --deep --strict --verbose=2 "$APP"
+            else
+              echo "warning: ad-hoc signing failed for $arch; shipping an unsigned app" >&2
+            fi
+            hdiutil create -volname "Veil" -srcfolder "$APP" -ov -format UDZO "dist/Veil-macOS-$arch.dmg"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: Veil-Apple
           path: |
             dist/Veil-iOS.ipa
-            dist/Veil-macOS.zip
+            dist/Veil-macOS-arm64.dmg
+            dist/Veil-macOS-x64.dmg
           if-no-files-found: error
 
   windows:
-    name: Windows build
+    name: Windows build (${{ matrix.arch }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            arch: x64
+            innoarch: x64compatible
+            rust: x86_64-pc-windows-msvc
+          - rid: win-arm64
+            arch: arm64
+            innoarch: arm64
+            rust: aarch64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -69,21 +85,31 @@ jobs:
           dotnet-version: 8.0.x
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.rust }}
       - name: Build Windows core
-        run: cargo build --manifest-path native/veil-core/Cargo.toml --release --target x86_64-pc-windows-msvc
+        run: cargo build --manifest-path native/veil-core/Cargo.toml --release --target ${{ matrix.rust }}
       - name: Stage Windows core
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path apps/windows/Veil.Windows/native | Out-Null
-          Copy-Item native/veil-core/target/x86_64-pc-windows-msvc/release/veil_core.dll apps/windows/Veil.Windows/native/veil_core.dll
+          Copy-Item native/veil-core/target/${{ matrix.rust }}/release/veil_core.dll apps/windows/Veil.Windows/native/veil_core.dll
       - name: Publish Windows app
-        run: dotnet publish apps/windows/Veil.Windows/Veil.Windows.csproj -c Release -r win-x64 --self-contained true -o dist/Veil
-      - name: Package Windows app
+        run: dotnet publish apps/windows/Veil.Windows/Veil.Windows.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o dist/Veil-${{ matrix.arch }}
+      - name: Install Inno Setup
         shell: pwsh
-        run: Compress-Archive -Path dist/Veil -DestinationPath dist/Veil-Windows.zip -Force
+        run: choco install innosetup --no-progress -y
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+            /DMyArch=${{ matrix.innoarch }} `
+            /DMyOutput=Veil-Windows-${{ matrix.arch }} `
+            /DMySource="$env:GITHUB_WORKSPACE\dist\Veil-${{ matrix.arch }}" `
+            /DMyVersion=1.1 `
+            /O"$env:GITHUB_WORKSPACE\dist" `
+            "$env:GITHUB_WORKSPACE\apps\windows\veil.iss"
       - uses: actions/upload-artifact@v4
         with:
-          name: Veil-Windows
-          path: dist/Veil-Windows.zip
+          name: Veil-Windows-${{ matrix.arch }}
+          path: dist/Veil-Windows-${{ matrix.arch }}.exe
           if-no-files-found: error

@@ -62,6 +62,7 @@ struct ComposerView: View {
     @State private var showFileImporter = false
     @State private var pending: PendingAttachment?
     @State private var preview: PreviewImage?
+    @StateObject private var voice = VoiceRecorder()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -79,6 +80,29 @@ struct ComposerView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             HStack(alignment: .bottom, spacing: 9) {
+                Button {
+                    if voice.isRecording {
+                        guard let url = voice.stop() else { return }
+                        Task {
+                            _ = await model.sendAttachment(url, kind: "audio")
+                            try? FileManager.default.removeItem(at: url)
+                        }
+                    } else {
+                        Task {
+                            if await voice.requestPermission(), voice.start() { focused = false }
+                        }
+                    }
+                } label: {
+                    Image(systemName: voice.isRecording ? "stop.circle.fill" : "mic")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(voice.isRecording ? VeilTheme.danger : VeilTheme.muted)
+                        .frame(width: 36, height: 36)
+                        .background(VeilTheme.elevated.opacity(0.8), in: Circle())
+                        .overlay(Circle().stroke(VeilTheme.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help(voice.isRecording ? "Send voice message" : "Record voice message")
+
                 attachmentButton
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField(placeholder, text: $model.draft, axis: .vertical)
@@ -136,6 +160,7 @@ struct ComposerView: View {
             Task { await importPhoto(item) }
         }
         .onDisappear {
+            voice.cancel()
             if !model.isUploading && !model.isSending { discardPending() }
         }
     }
@@ -171,11 +196,11 @@ struct ComposerView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name)
+                Text(item.kind == "image" ? "Photo" : item.kind == "video" ? "Video" : item.kind == "audio" ? "Voice message" : "File")
                     .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(VeilTheme.text)
                     .lineLimit(1)
-                Text(item.kind == "image" ? "Photo ready to send" : "\(item.kind.capitalized) ready to send")
+                Text("\(item.kind.capitalized) ready to send")
                     .font(.system(.caption2, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
             }

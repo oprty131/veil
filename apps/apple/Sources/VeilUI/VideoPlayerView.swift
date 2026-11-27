@@ -356,25 +356,16 @@ private struct WebVideoSurface: PlatformViewRepresentable {
         return """
         <!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>
         <style>
-        html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:-apple-system,system-ui,sans-serif}
+        html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,system-ui,sans-serif}
         #wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
-        video{width:100%;height:100%;object-fit:contain;background:#000}
-        #bar{position:absolute;left:0;right:0;bottom:0;padding:10px 12px 12px;background:linear-gradient(transparent,rgba(0,0,0,.78));color:#fff}
-        #row{display:flex;align-items:center;gap:9px}
-        button{border:0;background:rgba(255,255,255,.15);color:#fff;width:30px;height:30px;border-radius:15px;font-size:15px;line-height:1}
-        input[type=range]{flex:1;accent-color:#b79cff;height:4px}
-        #time{font-size:10px;color:rgba(255,255,255,.8);min-width:78px;text-align:right}
+        video{width:100%;height:100%;object-fit:contain;background:transparent}
         #err{position:absolute;color:#ffb3c0;font-size:12px;text-align:center;padding:20px}
         </style></head><body><div id=wrap>
-        <video id=v playsinline preload=metadata src="\(src)"></video>
+        <video id=v controls playsinline preload=metadata src="\(src)"></video>
         <div id=err></div>
-        <div id=bar><div id=row><button id=play>▶</button><input id=seek type=range min=0 max=100 value=0 step=.1><span id=time>0:00 / 0:00</span><button id=mute>🔊</button></div></div>
         </div><script>
-        const v=document.getElementById('v'),p=document.getElementById('play'),s=document.getElementById('seek'),t=document.getElementById('time'),m=document.getElementById('mute'),e=document.getElementById('err');
-        const fmt=x=>{if(!isFinite(x)||x<0)return '0:00';let q=Math.round(x),h=Math.floor(q/3600),mm=Math.floor(q%3600/60),ss=q%60;return h?h+':'+String(mm).padStart(2,'0')+':'+String(ss).padStart(2,'0'):mm+':'+String(ss).padStart(2,'0')};
-        function sync(){if(v.duration&&isFinite(v.duration)){s.max=v.duration;s.value=v.currentTime}t.textContent=fmt(v.currentTime)+' / '+fmt(v.duration)}
-        p.onclick=()=>{v.paused?v.play():v.pause()};v.onplay=()=>p.textContent='❚❚';v.onpause=()=>p.textContent='▶';v.ontimeupdate=sync;v.onloadedmetadata=sync;v.onerror=()=>{e.textContent='This WebM clip could not be decoded on this device.'};
-        s.oninput=()=>{v.currentTime=Number(s.value)};m.onclick=()=>{v.muted=!v.muted;m.textContent=v.muted?'🔇':'🔊'};
+        const v=document.getElementById('v'),e=document.getElementById('err');
+        v.onerror=()=>{e.textContent='This clip could not be decoded on this device.'};
         </script></body></html>
         """
     }

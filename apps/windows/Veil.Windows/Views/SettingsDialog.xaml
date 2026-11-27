@@ -54,24 +54,6 @@
                         </Grid>
                     </Border>
 
-                    <TextBlock Text="ARCHIVE" Style="{StaticResource Label}" Margin="2,0,0,7" />
-                    <Border Background="#0EFFFFFF" CornerRadius="12" Padding="14">
-                        <StackPanel>
-                            <Grid>
-                                <TextBlock Text="Telegram cold storage" FontSize="11.5" />
-                                <TextBlock x:Name="TelegramState" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                            </Grid>
-                            <TextBlock x:Name="RetentionText" Style="{StaticResource Muted}" FontSize="10" Margin="0,7,0,0" />
-                            <TextBlock x:Name="SegmentsText" Style="{StaticResource Muted}" FontSize="10" Margin="0,3,0,0" />
-                            <TextBlock x:Name="AttachmentsText" Style="{StaticResource Muted}" FontSize="10" Margin="0,3,0,0" />
-                            <Button x:Name="RefreshButton" Content="Refresh archive status" Style="{StaticResource GhostButton}"
-                                    HorizontalAlignment="Left" Height="28" Padding="11,0" FontSize="10"
-                                    Margin="0,12,0,0" Click="Refresh_Click" />
-                        </StackPanel>
-                    </Border>
-                    <TextBlock Text="Messages older than your retention window are compressed into segments and sent to your Telegram channel. Attachments over 20 MB stay on your server."
-                               Style="{StaticResource Muted}" FontSize="9.5" TextWrapping="Wrap" Margin="2,8,2,0" />
-
                     <TextBlock Text="CONNECTION" Style="{StaticResource Label}" Margin="2,20,0,7" />
                     <Border Background="#0EFFFFFF" CornerRadius="12" Padding="14">
                         <StackPanel>

@@ -10,7 +10,7 @@
     <AssemblyName>Veil</AssemblyName>
     <RootNamespace>Veil.Windows</RootNamespace>
     <ApplicationIcon>Assets\veil.ico</ApplicationIcon>
-    <PlatformTarget>x64</PlatformTarget>
+    
     <Version>1.0.0</Version>
     <Authors>Veil</Authors>
     <Product>Veil</Product>

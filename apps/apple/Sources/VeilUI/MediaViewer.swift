@@ -44,7 +44,7 @@ struct ImageLightbox: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
+            Color.clear.ignoresSafeArea()
             #if os(iOS)
             ZoomableImage(image: image).ignoresSafeArea()
             #else
@@ -86,7 +86,7 @@ private struct ZoomableImage: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ZoomScrollView {
         let scroll = ZoomScrollView()
-        scroll.backgroundColor = .black
+        scroll.backgroundColor = .clear
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.bouncesZoom = true

@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
 using Microsoft.Win32;
 using Veil.Windows.Core;
 
@@ -19,11 +18,6 @@ public partial class SettingsDialog : Window
         UsernameText.Text = model.CurrentUser is null ? "" : "@" + model.CurrentUser.Username;
         InitialsText.Text = model.CurrentUser?.Initials ?? "?";
         DeviceText.Text = model.Session?.DeviceId ?? "This Windows device";
-        Loaded += async (_, _) =>
-        {
-            await _model.LoadArchiveAsync();
-            RenderArchive();
-        };
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -47,34 +41,6 @@ public partial class SettingsDialog : Window
         }
     }
 
-    private async void Refresh_Click(object sender, RoutedEventArgs e)
-    {
-        RefreshButton.IsEnabled = false;
-        await _model.LoadArchiveAsync();
-        RenderArchive();
-        RefreshButton.IsEnabled = true;
-    }
-
-    private void RenderArchive()
-    {
-        var status = _model.Archive;
-        if (status is null)
-        {
-            TelegramState.Text = "Unavailable";
-            TelegramState.Foreground = (Brush)FindResource("DangerBrush");
-            RetentionText.Text = "Archive status is not available right now.";
-            return;
-        }
-
-        TelegramState.Text = status.TelegramConfigured ? "Connected" : "Not configured";
-        TelegramState.Foreground = (Brush)FindResource(status.TelegramConfigured ? "MintBrush" : "MutedBrush");
-        RetentionText.Text = $"Messages archive after {status.ArchiveAfterDays} days.";
-        SegmentsText.Text = $"{status.Segments} cold segment{(status.Segments == 1 ? "" : "s")} · {FormatBytes(status.SegmentBytes)} each.";
-        AttachmentsText.Text = status.ArchivedAttachments == 0
-            ? "No attachments archived yet."
-            : $"{status.ArchivedAttachments} attachments · {FormatBytes(status.ArchivedAttachmentBytes)} archived.";
-    }
-
     private async void SignOut_Click(object sender, RoutedEventArgs e)
     {
         var answer = MessageBox.Show("Sign out of Veil on this device?", "Veil",
@@ -84,12 +50,5 @@ public partial class SettingsDialog : Window
         Close();
     }
 
-    private static string FormatBytes(long value)
-    {
-        string[] units = { "B", "KB", "MB", "GB" };
-        var size = (double)value;
-        var unit = 0;
-        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
-        return $"{size:0.#} {units[unit]}";
-    }
+
 }

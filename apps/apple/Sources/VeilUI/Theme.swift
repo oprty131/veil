@@ -83,6 +83,7 @@ public struct AvatarView: View {
     }
 
     private var hue: Double { VeilFormat.hue(name) / 360 }
+    @State private var retryCount = 0
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -93,8 +94,17 @@ public struct AvatarView: View {
                             image.resizable().scaledToFill()
                         } else {
                             fallback
+                                .onAppear {
+                                    if case .failure = phase, retryCount < 2 {
+                                        Task {
+                                            try? await Task.sleep(nanoseconds: 400_000_000)
+                                            retryCount += 1
+                                        }
+                                    }
+                                }
                         }
                     }
+                    .id("\(url)-\(retryCount)")
                 } else {
                     fallback
                 }

@@ -10,23 +10,24 @@ struct ChatShellView: View {
     var body: some View {
         Group {
             #if os(iOS)
-            NavigationStack {
+            // A plain conditional swap is more reliable than a hidden-toolbar
+            // NavigationStack: some DMs could leave the stack stuck so the back
+            // button stopped responding until the app was relaunched.
+            ZStack {
                 SidebarView(
                     onSearch: { showSearch = true },
                     onSettings: { showSettings = true }
                 )
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(isPresented: Binding(
-                    get: { model.selectedConversation != nil },
-                    set: { shown in if !shown { model.closeConversation() } }
-                )) {
-                    if let conversation = model.selectedConversation {
-                        ConversationView(conversation: conversation)
-                            .id(conversation.id)
-                            .toolbar(.hidden, for: .navigationBar)
-                    }
+                .opacity(model.selectedConversation == nil ? 1 : 0)
+                .allowsHitTesting(model.selectedConversation == nil)
+
+                if let conversation = model.selectedConversation {
+                    ConversationView(conversation: conversation)
+                        .id(conversation.id)
+                        .transition(.move(edge: .trailing))
                 }
             }
+            .animation(.easeInOut(duration: 0.18), value: model.selectedId)
             #else
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 SidebarView(

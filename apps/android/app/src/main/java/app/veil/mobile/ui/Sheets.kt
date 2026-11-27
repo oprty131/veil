@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -206,7 +205,6 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadAvatar(uri)
     }
-    LaunchedEffect(Unit) { model.loadArchiveStatus() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -271,37 +269,6 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             }
 
             SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")
-            SettingLine(
-                Icons.Outlined.Archive,
-                "Cold archive",
-                model.archiveStatus?.let {
-                    "${it.segments} segment(s) · ${it.archivedAttachments} attachments"
-                } ?: "Checking…",
-            )
-
-            if (model.archiveStatus != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.18f))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        if (model.archiveStatus!!.telegramConfigured) "Telegram archive connected" else "Telegram archive not configured",
-                        color = if (model.archiveStatus!!.telegramConfigured) VeilMint else VeilMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        "Messages older than ${model.archiveStatus!!.archiveAfterDays} days move to cold storage.",
-                        color = VeilMuted,
-                        fontSize = 10.sp,
-                    )
-                    Text(VeilFormat.bytes(androidx.compose.ui.platform.LocalContext.current, model.archiveStatus!!.segmentBytes), color = VeilMuted, fontSize = 9.sp)
-                }
-            }
 
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = VeilBorder)

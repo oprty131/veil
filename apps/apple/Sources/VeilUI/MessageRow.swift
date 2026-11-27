@@ -15,6 +15,11 @@ struct MessageRow: View {
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
     private var name: String { mine ? "You" : (sender?.displayName ?? "Unknown") }
     private var deleted: Bool { message.deletedAt != nil }
+    private var mediaOnly: Bool {
+        !message.attachments.isEmpty
+            && (message.body.text?.isEmpty ?? true)
+            && (message.body.caption?.isEmpty ?? true)
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -39,19 +44,21 @@ struct MessageRow: View {
                         .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
                 } else {
                     content
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, mediaOnly ? 0 : 10)
+                        .padding(.vertical, mediaOnly ? 0 : 7)
                         .background {
-                            if mine {
-                                LinearGradient(colors: [VeilTheme.violet.opacity(0.30), VeilTheme.violet.opacity(0.16)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                            } else {
-                                VeilTheme.elevated.opacity(0.78)
+                            if !mediaOnly {
+                                if mine {
+                                    LinearGradient(colors: [VeilTheme.violet.opacity(0.30), VeilTheme.violet.opacity(0.16)],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                                } else {
+                                    VeilTheme.elevated.opacity(0.78)
+                                }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .stroke(mine ? VeilTheme.violet.opacity(0.20) : VeilTheme.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous)
+                            .stroke(mediaOnly ? Color.clear : (mine ? VeilTheme.violet.opacity(0.20) : VeilTheme.border), lineWidth: 1))
                 }
 
                 HStack(spacing: 5) {
@@ -62,12 +69,6 @@ struct MessageRow: View {
                         Text("edited")
                             .font(.system(size: 8, design: .rounded))
                             .foregroundStyle(VeilTheme.muted.opacity(0.55))
-                    }
-                    if message.archived == true {
-                        Image(systemName: "archivebox")
-                            .font(.system(size: 8))
-                            .foregroundStyle(VeilTheme.muted.opacity(0.5))
-                            .veilHelp("Archived to Telegram")
                     }
                 }
                 .padding(.horizontal, 4)

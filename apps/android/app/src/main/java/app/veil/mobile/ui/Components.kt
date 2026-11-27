@@ -26,6 +26,7 @@ import app.veil.mobile.ui.theme.VeilMint
 import app.veil.mobile.ui.theme.VeilPanel
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
+import coil.request.ImageRequest
 
 @Composable
 fun VeilLogo(size: Dp) {
@@ -45,7 +46,10 @@ fun Avatar(name: String, url: String?, size: Dp, online: Boolean = false) {
         val initials = VeilFormat.initials(name)
         val hue = VeilFormat.hue(name)
         SubcomposeAsyncImage(
-            model = url,
+            model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(url)
+                .crossfade(180)
+                .build(),
             contentDescription = name,
             contentScale = ContentScale.Crop,
             modifier = Modifier

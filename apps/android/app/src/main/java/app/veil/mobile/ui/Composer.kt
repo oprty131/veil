@@ -1,5 +1,7 @@
 package app.veil.mobile.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +72,9 @@ fun Composer(model: AppModel) {
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingAttachment?>(null) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.startVoiceRecording()
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -138,9 +146,19 @@ fun Composer(model: AppModel) {
                     }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(selected.name, color = VeilText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (selected.kind == "image") "Photo ready to send" else "${selected.kind.replaceFirstChar { it.uppercase() }} ready to send",
+                        when (selected.kind) {
+                            "image" -> "Photo"
+                            "video" -> "Video"
+                            "audio" -> "Voice message"
+                            else -> "File"
+                        },
+                        color = VeilText,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${selected.kind.replaceFirstChar { it.uppercase() }} ready to send",
                         color = VeilMuted,
                         fontSize = 10.sp,
                     )
@@ -188,13 +206,35 @@ fun Composer(model: AppModel) {
                 }
             }
 
+            IconButton(
+                onClick = {
+                    if (model.isRecording) {
+                        model.stopVoiceRecording(true)
+                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        model.startVoiceRecording()
+                    } else {
+                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                modifier = Modifier.size(42.dp),
+            ) {
+                Icon(
+                    if (model.isRecording) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                    contentDescription = if (model.isRecording) "Send voice message" else "Record voice message",
+                    tint = if (model.isRecording) app.veil.mobile.ui.theme.VeilDanger else VeilMuted,
+                )
+            }
+
             OutlinedTextField(
-                value = model.draft,
+                value = if (model.isRecording) "Recording… ${model.recordingSeconds}s" else model.draft,
                 onValueChange = {
-                    model.draft = it
-                    model.notifyTyping()
+                    if (!model.isRecording) {
+                        model.draft = it
+                        model.notifyTyping()
+                    }
                 },
                 modifier = Modifier.weight(1f),
+                readOnly = model.isRecording,
                 placeholder = {
                     Text(
                         if (pending != null) "Add a caption…" else "Message",
