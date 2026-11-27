@@ -381,6 +381,7 @@ struct ComposerView: View {
         if type?.conforms(to: .audio) == true { return "audio" }
         return "file"
     }
+}
 
 private struct VoicePreviewRow: View {
     let url: URL

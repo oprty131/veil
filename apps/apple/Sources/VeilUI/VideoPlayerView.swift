@@ -227,7 +227,6 @@ private struct PlayerLayerView: PlatformViewRepresentable {
 }
 
 @MainActor
-@MainActor
 final class VideoPlaybackCenter {
     static let shared = VideoPlaybackCenter()
     private weak var active: VeilPlayerEngine?
@@ -296,7 +295,7 @@ final class VeilPlayerEngine: ObservableObject {
         if item.status == .failed { failed = true; playing = false }
     }
 
-    func toggle() {
+    @MainActor func toggle() {
         if player.timeControlStatus == .playing {
             player.pause(); playing = false
         } else {
@@ -390,6 +389,6 @@ private struct WebVideoSurface: PlatformViewRepresentable {
         p.onclick=()=>{v.paused?v.play():v.pause()};v.onplay=()=>p.textContent='❚❚';v.onpause=()=>p.textContent='▶';v.ontimeupdate=sync;v.onloadedmetadata=sync;v.onerror=()=>{e.textContent='This clip could not be decoded on this device.'};
         s.oninput=()=>{v.currentTime=Number(s.value)};m.onclick=()=>{v.muted=!v.muted;m.textContent=v.muted?'🔇':'🔊'};
         </script></body></html>
-        """        """
+        """
     }
 }
