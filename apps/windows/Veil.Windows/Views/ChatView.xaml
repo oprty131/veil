@@ -287,12 +287,16 @@
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Button Content="+" Style="{StaticResource IconButton}" Width="38" Height="38"
                                     FontSize="21" Background="#12FFFFFF" Click="Attach_Click" ToolTip="Attach a file" />
-                            <Border Grid.Column="1" Background="#10111B" BorderBrush="{StaticResource BorderBrush}"
+                            <Button x:Name="VoiceButton" Grid.Column="1" Content="🎙" Style="{StaticResource IconButton}"
+                                    Width="38" Height="38" FontSize="15" Background="#12FFFFFF"
+                                    Click="Voice_Click" ToolTip="Record a voice message" Margin="6,0,0,0" />
+                            <Border Grid.Column="2" Background="#10111B" BorderBrush="{StaticResource BorderBrush}"
                                     BorderThickness="1" CornerRadius="11" Margin="8,0">
                                 <TextBox x:Name="DraftBox" Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}"
                                          Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
@@ -301,7 +305,7 @@
                                          MinHeight="38" MaxHeight="120" VerticalContentAlignment="Center"
                                          KeyDown="Draft_KeyDown" />
                             </Border>
-                            <Button Grid.Column="2" Content="↑" Style="{StaticResource PrimaryButton}"
+                            <Button Grid.Column="3" Content="↑" Style="{StaticResource PrimaryButton}"
                                     Width="42" Height="38" FontSize="17" Click="Send_Click" ToolTip="Send" />
                         </Grid>
                     </StackPanel>

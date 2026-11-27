@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
+using NAudio.Wave;
 using Veil.Windows.Core;
 
 namespace Veil.Windows.Views;
@@ -17,6 +18,10 @@ public partial class ChatView : UserControl
     private bool _loadingOlder;
     private string? _pendingPath;
     private string _pendingKind = "file";
+    private WaveInEvent? _waveIn;
+    private WaveFileWriter? _waveWriter;
+    private string? _voicePath;
+    private bool _recording;
 
     public ChatView(AppModel model)
     {
@@ -40,6 +45,7 @@ public partial class ChatView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        StopVoice(discard: true);
         Model.Messages.CollectionChanged -= Messages_CollectionChanged;
         Model.Conversations.CollectionChanged -= Conversations_CollectionChanged;
         Model.PropertyChanged -= Model_PropertyChanged;
@@ -113,6 +119,67 @@ public partial class ChatView : UserControl
         }
     }
 
+    private async void Voice_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recording)
+        {
+            await StopVoiceAndSendAsync();
+            return;
+        }
+        try
+        {
+            _voicePath = Path.Combine(Path.GetTempPath(), $"veil-voice-{Guid.NewGuid()}.wav");
+            _waveWriter = new WaveFileWriter(_voicePath, new WaveFormat(44_100, 1));
+            _waveIn = new WaveInEvent { WaveFormat = _waveWriter.WaveFormat, BufferMilliseconds = 100 };
+            _waveIn.DataAvailable += (_, args) =>
+            {
+                try { _waveWriter?.Write(args.Buffer, 0, args.BytesRecorded); }
+                catch { /* stop will clean up */ }
+            };
+            _waveIn.StartRecording();
+            _recording = true;
+            VoiceButton.Content = "■";
+            VoiceButton.ToolTip = "Send voice message";
+        }
+        catch (Exception error)
+        {
+            StopVoice(discard: true);
+            MessageBox.Show(Window.GetWindow(this), error.Message, "Voice message", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task StopVoiceAndSendAsync()
+    {
+        var path = _voicePath;
+        StopVoice(discard: false);
+        if (path is null || !File.Exists(path)) return;
+        try
+        {
+            await Model.SendAttachmentAsync(path, "audio");
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { /* best effort */ }
+        }
+    }
+
+    private void StopVoice(bool discard)
+    {
+        _recording = false;
+        try { _waveIn?.StopRecording(); } catch { /* already stopped */ }
+        _waveIn?.Dispose();
+        _waveIn = null;
+        _waveWriter?.Dispose();
+        _waveWriter = null;
+        if (discard && _voicePath is not null)
+        {
+            try { File.Delete(_voicePath); } catch { /* best effort */ }
+        }
+        _voicePath = null;
+        VoiceButton.Content = "🎙";
+        VoiceButton.ToolTip = "Record a voice message";
+    }
+
     private async void Send_Click(object sender, RoutedEventArgs e) => await SendCurrentAsync();
 
     private async void Draft_KeyDown(object sender, KeyEventArgs e)
@@ -171,7 +238,7 @@ public partial class ChatView : UserControl
     {
         _pendingPath = path;
         _pendingKind = KindFor(path);
-        PendingName.Text = Path.GetFileName(path);
+        PendingName.Text = _pendingKind == "image" ? "Photo" : _pendingKind == "video" ? "Video" : _pendingKind == "audio" ? "Voice message" : "File";
         PendingMeta.Text = _pendingKind == "image" ? "Photo ready to send"
             : $"{char.ToUpperInvariant(_pendingKind[0])}{_pendingKind[1..]} ready to send";
         PendingPanel.Visibility = Visibility.Visible;
