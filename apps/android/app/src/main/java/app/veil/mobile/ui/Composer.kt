@@ -2,8 +2,10 @@ package app.veil.mobile.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,6 +28,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Movie
@@ -34,13 +40,18 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,7 +73,9 @@ import app.veil.mobile.ui.theme.VeilPanel
 import app.veil.mobile.ui.theme.VeilText
 import app.veil.mobile.ui.theme.VeilViolet
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 private data class PendingAttachment(val uri: Uri, val kind: String, val name: String)
 
@@ -71,36 +84,47 @@ fun Composer(model: AppModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<PendingAttachment?>(null) }
+    val pending = remember { mutableStateListOf<PendingAttachment>() }
+    var voiceFile by remember { mutableStateOf<File?>(null) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.startVoiceRecording()
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-            val kind = when {
-                mime.startsWith("image/") -> "image"
-                mime.startsWith("video/") -> "video"
-                mime.startsWith("audio/") -> "audio"
-                else -> "file"
-            }
-            val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Attachment"
-            // Stage, do not upload. The file is sent only when the user taps Send,
-            // so a caption can be typed and the attachment can still be removed.
-            pending = PendingAttachment(uri, kind, name)
+    fun addPending(uri: Uri) {
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val kind = when {
+            mime.startsWith("image/") -> "image"
+            mime.startsWith("video/") -> "video"
+            mime.startsWith("audio/") -> "audio"
+            else -> "file"
         }
+        val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Attachment"
+        // Stage, do not upload. The file is sent only when the user taps Send.
+        pending.add(PendingAttachment(uri, kind, name))
+    }
+
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        uris.forEach(::addPending)
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.forEach(::addPending)
     }
 
     fun submit() {
         if (model.isUploading) return
-        val selected = pending
-        if (selected != null) {
+        if (pending.isNotEmpty()) {
+            val items = pending.toList()
+            val caption = model.draft
             scope.launch {
-                if (model.sendAttachment(selected.uri, selected.kind, model.draft)) {
-                    model.draft = ""
-                    pending = null
+                var ok = true
+                for ((index, item) in items.withIndex()) {
+                    if (!model.sendAttachment(item.uri, item.kind, if (index == 0) caption else "")) {
+                        ok = false
+                        break
+                    }
+                    pending.remove(item)
                 }
+                if (ok) model.draft = ""
             }
         } else if (model.draft.isNotBlank()) {
             model.sendDraft()
@@ -114,57 +138,57 @@ fun Composer(model: AppModel) {
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
-        pending?.let { selected ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 2.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+        voiceFile?.let { file ->
+            VoicePreviewRow(
+                file = file,
+                onSend = {
+                    model.sendVoiceFile(file)
+                    voiceFile = null
+                },
+                onCancel = {
+                    file.delete()
+                    voiceFile = null
+                },
+            )
+        }
+
+        if (pending.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(VeilElevated),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (selected.kind == "image") {
-                        AsyncImage(
-                            model = selected.uri,
-                            contentDescription = selected.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(58.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (selected.kind == "video") Icons.Outlined.Movie else Icons.Outlined.InsertDriveFile,
-                            contentDescription = null,
-                            tint = VeilViolet,
-                            modifier = Modifier.size(24.dp),
-                        )
+                itemsIndexed(pending) { index, selected ->
+                    Box(modifier = Modifier.size(58.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VeilElevated),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected.kind == "image") {
+                                AsyncImage(
+                                    model = selected.uri,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (selected.kind == "video") Icons.Outlined.Movie else Icons.Outlined.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = VeilViolet,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { pending.removeAt(index) },
+                            modifier = Modifier.align(Alignment.TopEnd).size(22.dp),
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Remove attachment", tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
                     }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        when (selected.kind) {
-                            "image" -> "Photo"
-                            "video" -> "Video"
-                            "audio" -> "Voice message"
-                            else -> "File"
-                        },
-                        color = VeilText,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                    )
-                    Text(
-                        "${selected.kind.replaceFirstChar { it.uppercase() }} ready to send",
-                        color = VeilMuted,
-                        fontSize = 10.sp,
-                    )
-                }
-                IconButton(onClick = { pending = null }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Remove attachment", tint = VeilMuted, modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -189,19 +213,19 @@ fun Composer(model: AppModel) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text("Photo or video", fontSize = 12.sp) },
-                        onClick = { menu = false; picker.launch("*/*") },
+                        onClick = { menu = false; mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                     )
                     DropdownMenuItem(
                         text = { Text("Photo", fontSize = 12.sp) },
-                        onClick = { menu = false; picker.launch("image/*") },
+                        onClick = { menu = false; mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     )
                     DropdownMenuItem(
                         text = { Text("Video", fontSize = 12.sp) },
-                        onClick = { menu = false; picker.launch("video/*") },
+                        onClick = { menu = false; mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
                     )
                     DropdownMenuItem(
                         text = { Text("Any file", fontSize = 12.sp) },
-                        onClick = { menu = false; picker.launch("*/*") },
+                        onClick = { menu = false; filePicker.launch("*/*") },
                     )
                 }
             }
@@ -209,7 +233,7 @@ fun Composer(model: AppModel) {
             IconButton(
                 onClick = {
                     if (model.isRecording) {
-                        model.stopVoiceRecording(true)
+                        voiceFile = model.stopVoiceRecording(false)
                     } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         model.startVoiceRecording()
                     } else {
@@ -237,7 +261,7 @@ fun Composer(model: AppModel) {
                 readOnly = model.isRecording,
                 placeholder = {
                     Text(
-                        if (pending != null) "Add a caption…" else "Message",
+                        if (pending.isNotEmpty()) "Add a caption…" else "Message",
                         color = VeilMuted,
                         fontSize = 13.sp,
                     )
@@ -259,7 +283,7 @@ fun Composer(model: AppModel) {
 
             FilledIconButton(
                 onClick = { submit() },
-                enabled = (pending != null || model.draft.isNotBlank()) && !model.isUploading,
+                enabled = (pending.isNotEmpty() || model.draft.isNotBlank()) && !model.isUploading,
                 modifier = Modifier.size(42.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = VeilViolet,
@@ -274,6 +298,71 @@ fun Composer(model: AppModel) {
                     Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(19.dp))
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun VoicePreviewRow(file: File, onSend: () -> Unit, onCancel: () -> Unit) {
+    val player = remember(file) {
+        MediaPlayer().apply {
+            setDataSource(file.absolutePath)
+            prepare()
+            setOnCompletionListener { seekTo(0); pause() }
+        }
+    }
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableStateOf(0) }
+    var duration by remember { mutableStateOf(player.duration.coerceAtLeast(1)) }
+    LaunchedEffect(player) {
+        while (true) {
+            position = runCatching { player.currentPosition }.getOrDefault(0)
+            duration = runCatching { player.duration.coerceAtLeast(1) }.getOrDefault(duration)
+            delay(200)
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(VeilElevated.copy(alpha = 0.55f))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        IconButton(onClick = {
+            if (playing) player.pause() else player.start()
+            playing = !playing
+        }, modifier = Modifier.size(32.dp)) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "Pause preview" else "Play preview",
+                tint = VeilViolet,
+            )
+        }
+        Slider(
+            value = position.toFloat().coerceIn(0f, duration.toFloat()),
+            onValueChange = {
+                player.seekTo(it.toInt())
+                position = it.toInt()
+            },
+            valueRange = 0f..duration.toFloat(),
+            modifier = Modifier.weight(1f),
+        )
+        Text("${position / 1000}s", color = VeilMuted, fontSize = 9.sp)
+        IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Discard voice message", tint = VeilMuted, modifier = Modifier.size(16.dp))
+        }
+        FilledIconButton(
+            onClick = onSend,
+            modifier = Modifier.size(34.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = VeilViolet, contentColor = Color(0xFF100A1C)),
+        ) {
+            Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send voice message", modifier = Modifier.size(17.dp))
         }
     }
 }

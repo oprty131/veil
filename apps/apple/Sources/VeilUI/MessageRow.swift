@@ -74,9 +74,6 @@ struct MessageRow: View {
                 .padding(.horizontal, 4)
             }
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-            if mine {
-                AvatarView(name: name, url: sender?.avatarUrl, size: 30)
-            }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .padding(.vertical, 4)

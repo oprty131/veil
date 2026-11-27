@@ -2,12 +2,15 @@ package app.veil.mobile.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -50,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +83,8 @@ import app.veil.mobile.ui.theme.VeilViolet
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -237,8 +243,8 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
                 contentDescription = attachment.filename,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .heightIn(max = 280.dp)
+                    .widthIn(max = 340.dp)
+                    .heightIn(max = 380.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable { viewer = true },
             )
@@ -288,6 +294,10 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
 private fun VideoAttachment(path: String) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
+    var thumbnail by remember(path) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path) {
+        thumbnail = withContext(Dispatchers.IO) { loadVideoFrame(path) }
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -299,16 +309,26 @@ private fun VideoAttachment(path: String) {
     ) {
         // Coil's video decoder gives the card an immediate poster frame instead
         // of the black box VideoView showed until playback began.
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(path)
-                .videoFrameMillis(1_000)
-                .crossfade(true)
-                .build(),
-            contentDescription = "Video",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        val frame = thumbnail
+        if (frame != null) {
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = "Video",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(path)
+                    .videoFrameMillis(1_000)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "Video",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Box(
             modifier = Modifier
                 .size(46.dp)
@@ -322,6 +342,26 @@ private fun VideoAttachment(path: String) {
     if (playing) VideoPlayerDialog(path) { playing = false }
 }
 
+private fun loadVideoFrame(path: String): Bitmap? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            retriever.setDataSource(path, emptyMap())
+        } else {
+            retriever.setDataSource(path)
+        }
+        retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+    } catch (error: Throwable) {
+        null
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+private object ActiveMedia {
+    var video: ExoPlayer? = null
+}
+
 @Composable
 private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -331,6 +371,7 @@ private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
     ) {
         Box(Modifier.fillMaxSize()) {
             val player = remember(path) {
+                ActiveMedia.video?.pause()
                 ExoPlayer.Builder(context).build().apply {
                     val uri = if (path.startsWith("http://") || path.startsWith("https://")) {
                         Uri.parse(path)
@@ -342,7 +383,13 @@ private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
                     playWhenReady = true
                 }
             }
-            DisposableEffect(player) { onDispose { player.release() } }
+            DisposableEffect(player) {
+                ActiveMedia.video = player
+                onDispose {
+                    if (ActiveMedia.video === player) ActiveMedia.video = null
+                    player.release()
+                }
+            }
             AndroidView(
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
@@ -430,7 +477,7 @@ private fun FileCard(attachment: Attachment, path: String, context: Context) {
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                when (attachment.kind) {
+                if (attachment.kind == "file") attachment.filename else when (attachment.kind) {
                     "video" -> "Video"
                     "audio" -> "Voice message"
                     "image" -> "Photo"

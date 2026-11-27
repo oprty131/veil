@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import CoreTransferable
 import PhotosUI
 import UniformTypeIdentifiers
@@ -57,19 +58,34 @@ private struct PendingAttachment: Identifiable {
 struct ComposerView: View {
     @EnvironmentObject private var model: AppModel
     let conversation: Conversation
-    @State private var photoItem: PhotosPickerItem?
+    @State private var photoItems: [PhotosPickerItem] = []
     @State private var showAttachments = false
     @State private var showFileImporter = false
-    @State private var pending: PendingAttachment?
+    @State private var pending: [PendingAttachment] = []
     @State private var preview: PreviewImage?
     @StateObject private var voice = VoiceRecorder()
+    @State private var voicePreview: URL?
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             Divider().overlay(VeilTheme.border)
-            if let pending {
-                pendingRow(pending)
+            if let voicePreview {
+                VoicePreviewRow(url: voicePreview, onSend: {
+                    Task {
+                        _ = await model.sendAttachment(voicePreview, kind: "audio")
+                        try? FileManager.default.removeItem(at: voicePreview)
+                        self.voicePreview = nil
+                    }
+                }, onCancel: {
+                    try? FileManager.default.removeItem(at: voicePreview)
+                    self.voicePreview = nil
+                })
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            }
+            if !pending.isEmpty {
+                pendingRow
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
             }
@@ -82,11 +98,7 @@ struct ComposerView: View {
             HStack(alignment: .bottom, spacing: 9) {
                 Button {
                     if voice.isRecording {
-                        guard let url = voice.stop() else { return }
-                        Task {
-                            _ = await model.sendAttachment(url, kind: "audio")
-                            try? FileManager.default.removeItem(at: url)
-                        }
+                        voicePreview = voice.stop()
                     } else {
                         Task {
                             if await voice.requestPermission(), voice.start() { focused = false }
@@ -154,66 +166,70 @@ struct ComposerView: View {
                 model.errorMessage = error.localizedDescription
             }
         }
-        .onChange(of: photoItem) { item in
-            guard let item else { return }
+        .onChange(of: photoItems) { items in
+            guard !items.isEmpty else { return }
             showAttachments = false
-            Task { await importPhoto(item) }
+            let selected = items
+            photoItems = []
+            Task {
+                for item in selected { await importPhoto(item) }
+            }
         }
         .onDisappear {
             voice.cancel()
+            if let voicePreview { try? FileManager.default.removeItem(at: voicePreview) }
+            self.voicePreview = nil
             if !model.isUploading && !model.isSending { discardPending() }
         }
     }
 
     private var placeholder: String {
-        pending == nil ? "Message \(conversation.displayTitle(me: model.me))" : "Add a caption…"
+        pending.isEmpty ? "Message \(conversation.displayTitle(me: model.me))" : "Add a caption…"
     }
 
     private var canSend: Bool {
-        (pending != nil || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        (!pending.isEmpty || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && !model.isUploading
     }
 
-    @ViewBuilder
-    private func pendingRow(_ item: PendingAttachment) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(VeilTheme.elevated)
-                if let preview, item.kind == "image" {
-                    #if os(macOS)
-                    Image(nsImage: preview).resizable().scaledToFill()
-                    #else
-                    Image(uiImage: preview).resizable().scaledToFill()
-                    #endif
-                } else {
-                    Image(systemName: item.kind == "video" ? "film" : "doc")
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(VeilTheme.violet)
+    private var pendingRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(pending) { item in
+                    ZStack(alignment: .topTrailing) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(VeilTheme.elevated)
+                            if item.kind == "image", let image = makePreview(item.url) {
+                                #if os(macOS)
+                                Image(nsImage: image).resizable().scaledToFill()
+                                #else
+                                Image(uiImage: image).resizable().scaledToFill()
+                                #endif
+                            } else {
+                                Image(systemName: item.kind == "video" ? "film" : "doc")
+                                    .font(.system(size: 22, weight: .medium))
+                                    .foregroundStyle(VeilTheme.violet)
+                            }
+                        }
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        Button {
+                            try? FileManager.default.removeItem(at: item.url)
+                            pending.removeAll { $0.id == item.id }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 20, height: 20)
+                                .background(.black.opacity(0.55), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 4, y: -4)
+                    }
                 }
             }
-            .frame(width: 58, height: 58)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.kind == "image" ? "Photo" : item.kind == "video" ? "Video" : item.kind == "audio" ? "Voice message" : "File")
-                    .font(.system(.caption, design: .rounded, weight: .medium))
-                    .foregroundStyle(VeilTheme.text)
-                    .lineLimit(1)
-                Text("\(item.kind.capitalized) ready to send")
-                    .font(.system(.caption2, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
-            }
-            Spacer(minLength: 4)
-            Button { discardPending() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(VeilTheme.muted)
-                    .frame(width: 28, height: 28)
-                    .background(VeilTheme.elevated, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Remove attachment")
         }
     }
 
@@ -237,7 +253,8 @@ struct ComposerView: View {
     // a dismissing menu silently failed on some devices.
     private var attachmentTray: some View {
         HStack(spacing: 8) {
-            PhotosPicker(selection: $photoItem,
+            PhotosPicker(selection: $photoItems,
+                         maxSelectionCount: 10,
                          matching: .any(of: [.images, .videos]),
                          preferredItemEncoding: .current) {
                 trayLabel("Photo or video", icon: "photo.on.rectangle")
@@ -266,13 +283,17 @@ struct ComposerView: View {
     private func send() {
         guard canSend else { return }
         showAttachments = false
-        if let pending {
+        if !pending.isEmpty {
+            let items = pending
             let caption = model.draft
             Task {
-                if await model.sendAttachment(pending.url, kind: pending.kind, caption: caption) {
-                    model.draft = ""
-                    clearPending(removeFile: true)
+                var allSent = true
+                for (index, item) in items.enumerated() {
+                    let sent = await model.sendAttachment(item.url, kind: item.kind, caption: index == 0 ? caption : "")
+                    if !sent { allSent = false; break }
+                    pending.removeAll { $0.id == item.id }
                 }
+                if allSent { model.draft = "" }
             }
         } else {
             Task { await model.sendDraft() }
@@ -286,7 +307,6 @@ struct ComposerView: View {
             }
             // Send the original bytes. Do not transcode or re-compress here.
             stageFile(picked.url, kind: picked.kind, owned: true)
-            photoItem = nil
         } catch {
             // Some iCloud photos have no file representation until they are
             // materialized. Images are small enough to fall back to Data;
@@ -300,8 +320,7 @@ struct ComposerView: View {
                 do {
                     try data.write(to: temp, options: .atomic)
                     stageFile(temp, kind: "image", owned: true)
-                    photoItem = nil
-                    return
+                            return
                 } catch { /* fall through to the readable error below */ }
             }
             model.errorMessage = "That photo or video could not be read. Try picking it again."
@@ -324,8 +343,7 @@ struct ComposerView: View {
                     try FileManager.default.copyItem(at: source, to: dest)
                 }
                 await MainActor.run {
-                    clearPending(removeFile: true)
-                    pending = PendingAttachment(url: dest, kind: kind, name: name)
+                    pending.append(PendingAttachment(url: dest, kind: kind, name: name))
                     preview = makePreview(dest)
                     focused = true
                 }
@@ -349,10 +367,10 @@ struct ComposerView: View {
     }
 
     private func clearPending(removeFile: Bool) {
-        if removeFile, let url = pending?.url {
-            try? FileManager.default.removeItem(at: url)
+        if removeFile {
+            for item in pending { try? FileManager.default.removeItem(at: item.url) }
         }
-        pending = nil
+        pending.removeAll()
         preview = nil
     }
 
@@ -362,5 +380,76 @@ struct ComposerView: View {
         if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true { return "video" }
         if type?.conforms(to: .audio) == true { return "audio" }
         return "file"
+    }
+
+private struct VoicePreviewRow: View {
+    let url: URL
+    let onSend: () -> Void
+    let onCancel: () -> Void
+
+    @State private var player: AVAudioPlayer?
+    @State private var playing = false
+    @State private var position = 0.0
+    @State private var duration = 1.0
+    private let timer = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Button {
+                if player == nil {
+                    player = try? AVAudioPlayer(contentsOf: url)
+                    player?.prepareToPlay()
+                    duration = max(player?.duration ?? 1, 0.1)
+                }
+                if playing { player?.pause() } else { player?.play() }
+                playing.toggle()
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .frame(width: 32, height: 32)
+                    .background(VeilTheme.violet.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+
+            Slider(value: $position, in: 0...max(duration, 0.1)) { editing in
+                if !editing {
+                    player?.currentTime = position
+                    if playing { player?.play() }
+                }
+            }
+            .tint(VeilTheme.violet)
+
+            Text(String(format: "%d:%02d", Int(position) / 60, Int(position) % 60))
+                .font(.system(size: 9, design: .rounded))
+                .foregroundStyle(VeilTheme.muted)
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            Button(action: onSend) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x0B0714))
+                    .frame(width: 32, height: 32)
+                    .background(VeilTheme.violet, in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(VeilTheme.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onAppear {
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+            duration = max(player?.duration ?? 1, 0.1)
+        }
+        .onReceive(timer) { _ in
+            if let player { position = player.currentTime }
+        }
+        .onDisappear { player?.stop() }
     }
 }

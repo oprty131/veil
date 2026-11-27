@@ -35,7 +35,6 @@ struct VeilVideoPlayer: View {
                         expanded: false, onExpand: { expanded = true })
             .frame(maxWidth: maxWidth)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(VeilTheme.border))
             .onAppear { if !isWebM { engine.load(url) } }
             .onDisappear { if !expanded { engine.pause() } }
             .veilPlayerCover(isPresented: $expanded) {
@@ -64,7 +63,7 @@ private struct VideoPlayerBody: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            Color.clear
             if isWebM {
                 WebVideoSurface(url: url)
             } else {
@@ -73,10 +72,6 @@ private struct VideoPlayerBody: View {
             }
 
             if !isWebM {
-                LinearGradient(colors: [.black.opacity(0.55), .clear, .black.opacity(0.7)],
-                               startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-
                 if !engine.ready {
                     ProgressView().tint(.white)
                 }
@@ -166,7 +161,7 @@ private struct VideoPlayerBody: View {
                 .padding(10)
             }
         }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .aspectRatio(isWebM ? 16.0 / 9.0 : engine.aspectRatio, contentMode: .fit)
         .onReceive(timer) { _ in
             if !isWebM { engine.tick() }
             if !scrubbing { scrub = engine.current }
@@ -193,6 +188,7 @@ private struct PlayerLayerView: PlatformViewRepresentable {
     #if os(iOS)
     func makeUIView(context: Context) -> PlayerUIView {
         let view = PlayerUIView()
+        view.backgroundColor = .clear
         view.playerLayer.videoGravity = .resizeAspect
         view.playerLayer.player = player
         return view
@@ -231,6 +227,17 @@ private struct PlayerLayerView: PlatformViewRepresentable {
 }
 
 @MainActor
+@MainActor
+final class VideoPlaybackCenter {
+    static let shared = VideoPlaybackCenter()
+    private weak var active: VeilPlayerEngine?
+    private init() {}
+    func activate(_ engine: VeilPlayerEngine) {
+        if active !== engine { active?.pause() }
+        active = engine
+    }
+}
+
 final class VeilPlayerEngine: ObservableObject {
     let player = AVPlayer()
     @Published var ready = false
@@ -239,6 +246,7 @@ final class VeilPlayerEngine: ObservableObject {
     @Published var current = 0.0
     @Published var muted = false
     @Published var failed = false
+    @Published var aspectRatio: CGFloat = 16.0 / 9.0
 
     private var loadedURL: URL?
     private var source: URL?
@@ -258,6 +266,12 @@ final class VeilPlayerEngine: ObservableObject {
         let item = AVPlayerItem(url: url)
         player.replaceCurrentItem(with: item)
         player.isMuted = muted
+        if let track = item.asset.tracks(withMediaType: .video).first {
+            let transformed = track.naturalSize.applying(track.preferredTransform)
+            let width = abs(transformed.width)
+            let height = abs(transformed.height)
+            if width > 0, height > 0 { aspectRatio = width / height }
+        }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
@@ -287,6 +301,7 @@ final class VeilPlayerEngine: ObservableObject {
             player.pause(); playing = false
         } else {
             if duration > 0, current >= duration - 0.1 { seek(0) }
+            VideoPlaybackCenter.shared.activate(self)
             player.play(); playing = true
         }
     }
@@ -359,14 +374,22 @@ private struct WebVideoSurface: PlatformViewRepresentable {
         html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,system-ui,sans-serif}
         #wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
         video{width:100%;height:100%;object-fit:contain;background:transparent}
+        #bar{position:absolute;left:10px;right:10px;bottom:8px;display:flex;align-items:center;gap:9px;padding:7px 9px;border:1px solid rgba(255,255,255,.16);border-radius:14px;background:rgba(12,10,18,.78);backdrop-filter:blur(12px)}
+        button{border:0;background:rgba(167,139,250,.18);color:#f2eef9;width:30px;height:30px;border-radius:15px;font-size:14px;line-height:1;display:grid;place-items:center}
+        input[type=range]{flex:1;accent-color:#b79cff;height:4px;margin:0}
+        #time{font-size:10px;color:rgba(255,255,255,.8);min-width:76px;text-align:right}
         #err{position:absolute;color:#ffb3c0;font-size:12px;text-align:center;padding:20px}
         </style></head><body><div id=wrap>
-        <video id=v controls playsinline preload=metadata src="\(src)"></video>
+        <video id=v playsinline preload=metadata src="\(src)"></video>
         <div id=err></div>
+        <div id=bar><button id=play>▶</button><input id=seek type=range min=0 max=100 value=0 step=.1><span id=time>0:00 / 0:00</span><button id=mute>🔊</button></div>
         </div><script>
-        const v=document.getElementById('v'),e=document.getElementById('err');
-        v.onerror=()=>{e.textContent='This clip could not be decoded on this device.'};
+        const v=document.getElementById('v'),p=document.getElementById('play'),s=document.getElementById('seek'),t=document.getElementById('time'),m=document.getElementById('mute'),e=document.getElementById('err');
+        const fmt=x=>{if(!isFinite(x)||x<0)return '0:00';let q=Math.round(x),h=Math.floor(q/3600),mm=Math.floor(q%3600/60),ss=q%60;return h?h+':'+String(mm).padStart(2,'0')+':'+String(ss).padStart(2,'0'):mm+':'+String(ss).padStart(2,'0')};
+        function sync(){if(v.duration&&isFinite(v.duration)){s.max=v.duration;s.value=v.currentTime}t.textContent=fmt(v.currentTime)+' / '+fmt(v.duration)}
+        p.onclick=()=>{v.paused?v.play():v.pause()};v.onplay=()=>p.textContent='❚❚';v.onpause=()=>p.textContent='▶';v.ontimeupdate=sync;v.onloadedmetadata=sync;v.onerror=()=>{e.textContent='This clip could not be decoded on this device.'};
+        s.oninput=()=>{v.currentTime=Number(s.value)};m.onclick=()=>{v.muted=!v.muted;m.textContent=v.muted?'🔇':'🔊'};
         </script></body></html>
-        """
+        """        """
     }
 }

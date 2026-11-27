@@ -231,7 +231,7 @@
                                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                         </Border>
                                                                         <StackPanel Grid.Column="1" Margin="8,0,6,0" VerticalAlignment="Center">
-                                                                            <TextBlock Text="Attachment" FontSize="10.5" />
+                                                                            <TextBlock Text="{Binding DisplayName}" FontSize="10.5" TextTrimming="CharacterEllipsis" />
                                                                             <TextBlock Text="{Binding SizeText}" FontSize="9" Foreground="{StaticResource MutedBrush}" />
                                                                         </StackPanel>
                                                                         <Button Grid.Column="2" Content="Open" Height="26" Padding="9,0"

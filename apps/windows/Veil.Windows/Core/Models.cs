@@ -334,6 +334,7 @@ public sealed class AttachmentView : ObservableObject
 
     public Attachment Attachment { get; }
     public string Filename => Attachment.Filename;
+    public string DisplayName => Attachment.Kind == "file" ? Attachment.Filename : "Attachment";
     public string SizeText => FormatBytes(Attachment.Bytes);
     public bool IsImage => Attachment.IsImage;
     public bool IsVideo => Attachment.IsVideo;

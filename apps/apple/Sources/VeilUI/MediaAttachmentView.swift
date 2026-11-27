@@ -70,9 +70,8 @@ struct MediaAttachmentView: View {
         if attachment.isImage {
             if let image {
                 imageView(image)
-                    .frame(maxWidth: 420, maxHeight: 300)
+                    .frame(maxWidth: 420, maxHeight: 420)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(VeilTheme.border))
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .onTapGesture { showViewer = true }
                     .overlay(alignment: .bottomTrailing) {
@@ -127,7 +126,7 @@ struct MediaAttachmentView: View {
                 .frame(width: 34, height: 34)
                 .background(VeilTheme.violet.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
-                Text(attachment.kind == "audio" ? "Voice message" : "File")
+                Text(attachment.kind == "file" ? attachment.filename : "Voice message")
                     .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(VeilTheme.text)
                     .lineLimit(1)

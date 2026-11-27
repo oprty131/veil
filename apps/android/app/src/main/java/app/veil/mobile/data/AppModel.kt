@@ -565,8 +565,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    fun stopVoiceRecording(send: Boolean) {
-        if (!isRecording) return
+    fun stopVoiceRecording(send: Boolean): File? {
+        if (!isRecording) return null
         isRecording = false
         recordingTimer?.cancel()
         recordingTimer = null
@@ -574,17 +574,23 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         voiceRecorder = null
         recordingSeconds = 0
         if (send && file != null && file.length() > 0) {
-            viewModelScope.launch {
-                if (!sendAttachment(Uri.fromFile(file), "audio")) file.delete()
+            sendVoiceFile(file)
+            return null
+        }
+        return file?.takeIf { it.length() > 0 }
+    }
+
+    fun sendVoiceFile(file: File) {
+        viewModelScope.launch {
+            if (!sendAttachment(Uri.fromFile(file), "audio")) {
+                error = "Voice message could not be sent."
             }
-        } else {
-            file?.delete()
+            file.delete()
         }
     }
 
-    fun cancelVoiceRecording() {
-        stopVoiceRecording(false)
-    }
+    fun cancelVoiceRecording(): File? = stopVoiceRecording(false)
+
 
     fun startCall(mode: String) {
         val conversation = selectedConversation ?: return
@@ -724,7 +730,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun clearLocalSession() {
-        cancelVoiceRecording()
+        cancelVoiceRecording()?.delete()
         session = null
         conversations = emptyList()
         messages = emptyMap()
@@ -950,7 +956,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun messageOf(failure: Throwable): String = failure.message ?: "Something went wrong"
 
     override fun onCleared() {
-        cancelVoiceRecording()
+        cancelVoiceRecording()?.delete()
         callManager?.disconnect()
         core?.close()
         core = null
