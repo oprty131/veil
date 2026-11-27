@@ -22,6 +22,10 @@ public partial class ChatView : UserControl
     private WaveFileWriter? _waveWriter;
     private string? _voicePath;
     private bool _recording;
+    private WaveOutEvent? _voiceOut;
+    private AudioFileReader? _voiceReader;
+    private System.Windows.Threading.DispatcherTimer? _voiceTimer;
+    private bool _updatingVoiceSlider;
 
     public ChatView(AppModel model)
     {
@@ -46,6 +50,7 @@ public partial class ChatView : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         StopVoice(discard: true);
+        CloseVoicePreview(delete: true);
         Model.Messages.CollectionChanged -= Messages_CollectionChanged;
         Model.Conversations.CollectionChanged -= Conversations_CollectionChanged;
         Model.PropertyChanged -= Model_PropertyChanged;
@@ -153,14 +158,84 @@ public partial class ChatView : UserControl
         var path = _voicePath;
         StopVoice(discard: false);
         if (path is null || !File.Exists(path)) return;
-        try
+        ShowVoicePreview(path);
+    }
+
+    private void ShowVoicePreview(string path)
+    {
+        CloseVoicePreview(delete: false);
+        _voicePath = path;
+        _voiceReader = new AudioFileReader(path);
+        _voiceOut = new WaveOutEvent();
+        _voiceOut.Init(_voiceReader);
+        VoiceSlider.Maximum = Math.Max(_voiceReader.TotalTime.TotalSeconds, 0.1);
+        VoiceSlider.Value = 0;
+        VoiceTime.Text = $"0:00 / {_voiceReader.TotalTime:mm\:ss}";
+        VoicePanel.Visibility = Visibility.Visible;
+        VoicePlayButton.Content = "▶";
+        _voiceTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _voiceTimer.Tick += (_, _) =>
         {
-            await Model.SendAttachmentAsync(path, "audio");
-        }
-        finally
+            if (_voiceReader is null) return;
+            _updatingVoiceSlider = true;
+            VoiceSlider.Value = _voiceReader.CurrentTime.TotalSeconds;
+            _updatingVoiceSlider = false;
+            VoiceTime.Text = $"{_voiceReader.CurrentTime:mm\:ss} / {_voiceReader.TotalTime:mm\:ss}";
+        };
+        _voiceTimer.Start();
+    }
+
+    private void VoicePreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (_voiceOut is null) return;
+        if (_voiceOut.PlaybackState == PlaybackState.Playing)
         {
-            try { File.Delete(path); } catch { /* best effort */ }
+            _voiceOut.Pause();
+            VoicePlayButton.Content = "▶";
         }
+        else
+        {
+            if (_voiceReader is not null && _voiceReader.CurrentTime >= _voiceReader.TotalTime - TimeSpan.FromMilliseconds(100))
+                _voiceReader.CurrentTime = TimeSpan.Zero;
+            _voiceOut.Play();
+            VoicePlayButton.Content = "❚❚";
+        }
+    }
+
+    private void VoiceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_updatingVoiceSlider && _voiceReader is not null)
+            _voiceReader.CurrentTime = TimeSpan.FromSeconds(e.NewValue);
+    }
+
+    private async void VoiceSend_Click(object sender, RoutedEventArgs e)
+    {
+        var path = _voicePath;
+        CloseVoicePreview(delete: false);
+        if (path is null || !File.Exists(path)) return;
+        try { await Model.SendAttachmentAsync(path, "audio"); }
+        finally { try { File.Delete(path); } catch { /* best effort */ } }
+    }
+
+    private void VoiceCancel_Click(object sender, RoutedEventArgs e) => CloseVoicePreview(delete: true);
+
+    private void CloseVoicePreview(bool delete)
+    {
+        _voiceTimer?.Stop();
+        _voiceTimer = null;
+        _voiceOut?.Stop();
+        _voiceOut?.Dispose();
+        _voiceOut = null;
+        _voiceReader?.Dispose();
+        _voiceReader = null;
+        VoiceSlider.Value = 0;
+        VoicePanel.Visibility = Visibility.Collapsed;
+        VoicePlayButton.Content = "▶";
+        if (delete && _voicePath is not null)
+        {
+            try { File.Delete(_voicePath); } catch { /* best effort */ }
+        }
+        _voicePath = null;
     }
 
     private void StopVoice(bool discard)

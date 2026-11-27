@@ -257,6 +257,30 @@
                 <Border Grid.Row="2" Background="#C40A0A10" BorderBrush="{StaticResource BorderBrush}"
                         BorderThickness="0,1,0,0" Padding="16,11">
                     <StackPanel>
+                        <Border x:Name="VoicePanel" Visibility="Collapsed" Background="#141522"
+                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                CornerRadius="10" Padding="7" Margin="0,0,0,7">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="VoicePlayButton" Content="▶" Width="32" Height="32"
+                                        Style="{StaticResource IconButton}" Click="VoicePreview_Click" />
+                                <Slider x:Name="VoiceSlider" Grid.Column="1" Margin="8,0" Minimum="0" Maximum="1"
+                                        ValueChanged="VoiceSlider_ValueChanged" />
+                                <TextBlock x:Name="VoiceTime" Grid.Column="2" VerticalAlignment="Center"
+                                           FontSize="9.5" Foreground="{StaticResource MutedBrush}" Margin="0,0,8,0" />
+                                <Button Grid.Column="3" Content="×" Width="30" Height="30" FontSize="16"
+                                        Background="Transparent" BorderThickness="0" Foreground="{StaticResource MutedBrush}"
+                                        Click="VoiceCancel_Click" ToolTip="Discard voice message" />
+                                <Button Grid.Column="4" Content="↑" Width="34" Height="30"
+                                        Style="{StaticResource PrimaryButton}" Click="VoiceSend_Click" ToolTip="Send voice message" />
+                            </Grid>
+                        </Border>
                         <Border x:Name="PendingPanel" Visibility="Collapsed" Background="#141522"
                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
                                 CornerRadius="10" Padding="7" Margin="0,0,0,7">
