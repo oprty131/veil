@@ -21,8 +21,8 @@ const checksums = [
   "f8d0cfbd38800d6ebded35a016bbfa15b10005f57447c90e3eb8cbe9b9fdcf26  Veil-iOS.ipa",
   "e92587d7e3a6a71d7722ea7c64ab809c2ba7626a1930335112494a77f2b7495c  Veil-macOS-arm64.dmg",
   "6e79837159834ec1a3da5e69383c48c9fced4a5714c9735b401eb68e8d437782  Veil-macOS-x64.dmg",
-  "0a0f63e2abad53b3629e2b63210a0e4cbcb82e20bd62611f6d819dd766a28fbc  Veil-Windows-x64.exe",
-  "ff42c49d5cd084da882a2726ef95af139f0bee03a28bc7e484cce8b71daff9b5  Veil-Windows-arm64.exe",
+  "0e7ba943addb06dc4b6f33fda06b07e996b2b194bee759c7eb50a2066121011c  Veil-Windows-x64.exe",
+  "0448faa7dfe79f4feaaa31ba8ffbb85954f1bfa3d4d799fe3d304e79a6bf350a  Veil-Windows-arm64.exe",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
@@ -60,16 +60,16 @@ const releases: Record<string, Release> = {
   },
   "Veil-Windows-x64.exe": {
     key: "downloads/Veil-Windows-x64.exe",
-    size: 53608912,
-    sha256: "0a0f63e2abad53b3629e2b63210a0e4cbcb82e20bd62611f6d819dd766a28fbc",
+    size: 53610155,
+    sha256: "0e7ba943addb06dc4b6f33fda06b07e996b2b194bee759c7eb50a2066121011c",
     type: "application/vnd.microsoft.portable-executable",
     filename: "Veil-Windows-x64.exe",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-Windows-arm64.exe": {
     key: "downloads/Veil-Windows-arm64.exe",
-    size: 48032715,
-    sha256: "ff42c49d5cd084da882a2726ef95af139f0bee03a28bc7e484cce8b71daff9b5",
+    size: 48034029,
+    sha256: "0448faa7dfe79f4feaaa31ba8ffbb85954f1bfa3d4d799fe3d304e79a6bf350a",
     type: "application/vnd.microsoft.portable-executable",
     filename: "Veil-Windows-arm64.exe",
     cacheControl: "public, max-age=31536000, immutable",
