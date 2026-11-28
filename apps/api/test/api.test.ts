@@ -177,16 +177,24 @@ test("auth: register, login, refresh, logout", async () => {
   const refreshed = await api("/v1/auth/refresh", {
     body: { refreshToken: login.refreshToken, deviceId: login.deviceId },
   });
-  assert.notEqual(refreshed.refreshToken, login.refreshToken);
+  assert.notEqual(refreshed.accessToken, login.accessToken);
+  // The refresh token is stable on purpose: rotating it signs people out when
+  // a response is lost or two refreshes race.
+  assert.equal(refreshed.refreshToken, login.refreshToken, "refresh token does not rotate");
   const me = await api("/v1/users/me", { token: refreshed.accessToken });
   assert.equal(me.id, reg.user.id);
 
-  const oldRefresh = await fetch(base + "/v1/auth/refresh", {
+  const secondRefresh = await api("/v1/auth/refresh", {
+    body: { refreshToken: login.refreshToken, deviceId: login.deviceId },
+  });
+  assert.ok(secondRefresh.accessToken, "same refresh token keeps working");
+
+  const wrongDevice = await fetch(base + "/v1/auth/refresh", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ refreshToken: login.refreshToken, deviceId: login.deviceId }),
+    body: JSON.stringify({ refreshToken: login.refreshToken, deviceId: randomUUID() }),
   });
-  assert.equal(oldRefresh.status, 401);
+  assert.equal(wrongDevice.status, 401);
 
   await api("/v1/auth/logout", { method: "POST", token: refreshed.accessToken });
   const afterLogout = await fetch(base + "/v1/users/me", { headers: { authorization: "Bearer " + refreshed.accessToken } });
@@ -264,6 +272,22 @@ test("chat: conversations, messages, idempotency, receipts", async () => {
   await api("/v1/conversations/" + conv.id + "/read", { token: bob.accessToken, body: { upToSeq: latest } });
   const afterRead = await api("/v1/conversations", { token: bob.accessToken });
   assert.equal(afterRead.find((c: any) => c.id === conv.id).unreadCount, 0);
+
+  const reply = await api("/v1/conversations/" + conv.id + "/messages", {
+    token: bob.accessToken,
+    body: {
+      clientId: randomUUID(),
+      type: "text",
+      body: { text: "a reply" },
+      replyTo: first.message.id,
+    },
+  });
+  assert.equal(reply.message.replyTo, first.message.id, "reply target is stored");
+
+  const withReply = await api("/v1/conversations/" + conv.id + "/messages?limit=30", { token: alice.accessToken });
+  const replied = withReply.messages.find((m: any) => m.id === reply.message.id);
+  assert.equal(replied.body.text, "a reply");
+  assert.equal(replied.replyTo, first.message.id);
 
   const edited = await api("/v1/messages/" + first.message.id, {
     method: "PATCH",

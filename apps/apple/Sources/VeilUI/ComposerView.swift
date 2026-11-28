@@ -410,7 +410,15 @@ struct ComposerView: View {
                 if owned {
                     try FileManager.default.moveItem(at: source, to: dest)
                 } else {
-                    try FileManager.default.copyItem(at: source, to: dest)
+                    do {
+                        try FileManager.default.copyItem(at: source, to: dest)
+                    } catch {
+                        // Some Files providers refuse a straight copy but will
+                        // still hand over the bytes. This is the difference
+                        // between "picked a PDF" and "nothing happened".
+                        let data = try Data(contentsOf: source, options: .mappedIfSafe)
+                        try data.write(to: dest, options: .atomic)
+                    }
                 }
                 await MainActor.run {
                     let attributes = try? FileManager.default.attributesOfItem(atPath: dest.path)
