@@ -17,59 +17,59 @@ type Release = {
 };
 
 const checksums = [
-  "869ba28eef15231ef666ff8b6f0cf5b82795e06de0bbde694a31b1a8d9a3fda6  Veil-android.apk",
-  "b2259fbf06d61fe50503d116c3494b262c98afc5bcd5516238556147cea4c609  Veil-iOS.ipa",
-  "86ca3b3824a46d04539fddf7ba5cf625ba46c4821ae05ce93945e2682d8082ec  Veil-macOS-arm64.dmg",
-  "3caec8f37b22e5d0f655055175e7b9de80626a8f88950cd11f0236a86329d983  Veil-macOS-x64.dmg",
-  "2afc2b3e36534c6f739f7f172c1e92bfe93f3858ae437ef91933b54b1e7cbcac  Veil-Windows-x64.exe",
-  "4c0d98b54f53994e122a13e25e655cd7fa41f440c029ef2ec375c25bf8354bcf  Veil-Windows-arm64.exe",
+  "6ece889be02881f3e3a1edc0af74192cfce0dd256b9f3998471983338e4fb602  Veil-android.apk",
+  "b0c393344e6a8085d8b97032466ca923806be98de01275acf29797339b897507  Veil-iOS.ipa",
+  "fd1f1fc2fa16e43c883bb81f542279dd81b012282424c44877781b11ca49b140  Veil-macOS-arm64.dmg",
+  "8611677153857b1ae6df7ff0a3617830783ec7b32bdacca2d81c976938b989ae  Veil-macOS-x64.dmg",
+  "748b6f92042a63690e794a800bd1235a65dbb75c0bc47800130e32ca94ab574f  Veil-Windows-x64.exe",
+  "d51b03442d7c91e38259cd205c5e391d4a3aa1c28b1eccac3357c0810c9b5e4b  Veil-Windows-arm64.exe",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
   "Veil-android.apk": {
     key: "downloads/Veil-android.apk",
-    size: 86219928,
-    sha256: "869ba28eef15231ef666ff8b6f0cf5b82795e06de0bbde694a31b1a8d9a3fda6",
+    size: 86293392,
+    sha256: "6ece889be02881f3e3a1edc0af74192cfce0dd256b9f3998471983338e4fb602",
     type: "application/vnd.android.package-archive",
     filename: "Veil-android.apk",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
-    size: 10643697,
-    sha256: "b2259fbf06d61fe50503d116c3494b262c98afc5bcd5516238556147cea4c609",
+    size: 10673259,
+    sha256: "b0c393344e6a8085d8b97032466ca923806be98de01275acf29797339b897507",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS-arm64.dmg": {
     key: "downloads/Veil-macOS-arm64.dmg",
-    size: 19621662,
-    sha256: "86ca3b3824a46d04539fddf7ba5cf625ba46c4821ae05ce93945e2682d8082ec",
+    size: 19646199,
+    sha256: "fd1f1fc2fa16e43c883bb81f542279dd81b012282424c44877781b11ca49b140",
     type: "application/x-apple-diskimage",
     filename: "Veil-macOS-arm64.dmg",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS-x64.dmg": {
     key: "downloads/Veil-macOS-x64.dmg",
-    size: 19879182,
-    sha256: "3caec8f37b22e5d0f655055175e7b9de80626a8f88950cd11f0236a86329d983",
+    size: 19906684,
+    sha256: "8611677153857b1ae6df7ff0a3617830783ec7b32bdacca2d81c976938b989ae",
     type: "application/x-apple-diskimage",
     filename: "Veil-macOS-x64.dmg",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-Windows-x64.exe": {
     key: "downloads/Veil-Windows-x64.exe",
-    size: 53639565,
-    sha256: "2afc2b3e36534c6f739f7f172c1e92bfe93f3858ae437ef91933b54b1e7cbcac",
+    size: 53638432,
+    sha256: "748b6f92042a63690e794a800bd1235a65dbb75c0bc47800130e32ca94ab574f",
     type: "application/vnd.microsoft.portable-executable",
     filename: "Veil-Windows-x64.exe",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-Windows-arm64.exe": {
     key: "downloads/Veil-Windows-arm64.exe",
-    size: 48063763,
-    sha256: "4c0d98b54f53994e122a13e25e655cd7fa41f440c029ef2ec375c25bf8354bcf",
+    size: 48064333,
+    sha256: "d51b03442d7c91e38259cd205c5e391d4a3aa1c28b1eccac3357c0810c9b5e4b",
     type: "application/vnd.microsoft.portable-executable",
     filename: "Veil-Windows-arm64.exe",
     cacheControl: "public, max-age=31536000, immutable",
@@ -93,7 +93,12 @@ function headers(reply: FastifyReply, release: Release): void {
 
 export function registerDownloadRoutes(app: FastifyInstance): void {
   app.get("/downloads/:name", async (req, reply) => {
-    const { name } = req.params as { name: string };
+    const requested = (req.params as { name: string }).name;
+    // Edge caches keep release files for a year, so the site links carry a
+    // version in the filename. Strip it back to the stored release name.
+    const versioned = /^(.*)-\d+\.\d+\.\d+(\.[A-Za-z0-9]+)$/.exec(requested);
+    const base = versioned ? (versioned[1] ?? "") + (versioned[2] ?? "") : "";
+    const name = base && releases[base] ? base : requested;
     const release = releases[name];
     if (!release) throw notFound("Download not found");
     headers(reply, release);
