@@ -82,6 +82,8 @@ fn upload_many_creates_one_message_with_all_attachments() {
     let png = dir.join("pixel.png");
     // 1x1 transparent PNG.
     std::fs::write(&png, base64_png()).expect("png");
+    let second = dir.join("pixel-2.png");
+    std::fs::write(&second, base64_png()).expect("png");
     let note = dir.join("note.txt");
     std::fs::write(&note, b"batch upload attachment\n").expect("txt");
 
@@ -91,20 +93,22 @@ fn upload_many_creates_one_message_with_all_attachments() {
         "caption": "batch",
         "attachments": [
             { "path": png.to_string_lossy(), "filename": "pixel.png", "mime": "image/png", "kind": "image" },
+            { "path": second.to_string_lossy(), "filename": "pixel-2.png", "mime": "image/png", "kind": "image" },
             { "path": note.to_string_lossy(), "filename": "note.txt", "mime": "text/plain", "kind": "file" }
         ]
     }));
     let attachments = message["attachments"].as_array().expect("attachments array");
-    assert_eq!(attachments.len(), 2, "expected both attachments on one message: {}", message);
+    assert_eq!(attachments.len(), 3, "expected every attachment on one message: {}", message);
     let ids: Vec<&str> = attachments.iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert_ne!(ids[0], ids[1], "attachments must be distinct");
+    assert_ne!(ids[1], ids[2], "attachments must be distinct");
     assert_eq!(message["body"]["caption"], "batch");
     let message_id = message["id"].as_str().unwrap().to_string();
 
     let reopened = call(&core, "chat.open", json!({ "conversationId": id, "limit": 5 }));
     let found = reopened["messages"].as_array().unwrap().iter()
         .find(|m| m["id"] == message_id.as_str()).expect("message persisted");
-    assert_eq!(found["attachments"].as_array().unwrap().len(), 2);
+    assert_eq!(found["attachments"].as_array().unwrap().len(), 3);
 
     call(&core, "message.delete", json!({ "id": message_id }));
     call(&core, "auth.logout", json!({}));
