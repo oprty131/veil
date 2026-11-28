@@ -347,7 +347,7 @@ struct ComposerView: View {
                 .frame(width: 2, height: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 10, design: .rounded, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(VeilTheme.violet)
                     .lineLimit(1)
                 Text(snippet)

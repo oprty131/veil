@@ -166,7 +166,7 @@ struct MessageRow: View {
                 .frame(width: 2, height: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                    .font(.system(size: 10, design: .rounded, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(VeilTheme.violet)
                     .lineLimit(1)
                 Text(target.map(Self.snippet) ?? "Original message")
