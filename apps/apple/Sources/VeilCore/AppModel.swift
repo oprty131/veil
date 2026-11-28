@@ -22,9 +22,9 @@ public final class AppModel: ObservableObject {
     public var isSending: Bool { sendingCount > 0 }
     @Published public private(set) var isUploading = false
     @Published public private(set) var uploads: [String: UploadState] = [:]
+    public let maxAttachments = 10
     @Published public var replyingTo: Message?
     @Published public var editing: Message?
-    private var stagedFiles: [String: [URL]] = [:]
     private var embedCache: [String: EmbedInfo?] = [:]
     @Published public private(set) var realtimeConnected = false
     @Published public private(set) var onlineUserIds: Set<String> = []
@@ -317,8 +317,48 @@ public final class AppModel: ObservableObject {
     /// Sends every picked item as ONE message. The bubble appears instantly with
     /// local previews; uploads run in the native core with progress events and
     /// can be cancelled from the bubble.
+    private final class PendingItem {
+        let localId: String
+        var url: URL
+        var filename: String
+        var mime: String
+        let kind: String
+        var uploadedId: String?
+
+        init(localId: String, url: URL, filename: String, mime: String, kind: String) {
+            self.localId = localId
+            self.url = url
+            self.filename = filename
+            self.mime = mime
+            self.kind = kind
+        }
+    }
+
+    private final class PendingSend {
+        let clientId: String
+        let conversationId: String
+        var caption: String
+        var replyId: String?
+        var items: [PendingItem]
+        var sending = false
+
+        init(clientId: String, conversationId: String, caption: String, replyId: String?, items: [PendingItem]) {
+            self.clientId = clientId
+            self.conversationId = conversationId
+            self.caption = caption
+            self.replyId = replyId
+            self.items = items
+        }
+    }
+
+    /// Sends every picked item as ONE message. The bubble appears immediately and
+    /// each attachment uploads on its own with its own spinner, cancel and retry.
     public func sendAttachments(_ items: [OutgoingAttachment], caption: String? = nil, replyTo: Message? = nil) {
         guard let core, let id = selectedId, !items.isEmpty else { return }
+        guard items.count <= maxAttachments else {
+            errorMessage = "You can attach up to \(maxAttachments) files per message."
+            return
+        }
         let clientId = UUID().uuidString.lowercased()
         let trimmed = (caption ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let type: String
@@ -350,113 +390,149 @@ public final class AppModel: ObservableObject {
         )
         self.replyingTo = nil
         insert(optimistic)
-        uploads[clientId] = UploadState(uploadId: clientId, total: items.count)
-        let replyId = replyTo?.id
+
+        let pendingItems = items.enumerated().map { index, item in
+            PendingItem(localId: "local-\(clientId)-\(index)", url: item.url,
+                        filename: item.filename, mime: "", kind: item.kind)
+        }
+        let send = PendingSend(clientId: clientId, conversationId: id, caption: trimmed,
+                               replyId: replyTo?.id, items: pendingItems)
+        pendingSends[clientId] = send
+        for item in pendingItems {
+            uploads[item.localId] = UploadState(uploadId: item.localId, clientId: clientId)
+        }
 
         Task {
-            do {
-                let staged = try await Self.stage(items, into: clientId)
-                self.stagedFiles[clientId] = staged.files
-                guard self.uploads[clientId] != nil else {
-                    staged.files.forEach { try? FileManager.default.removeItem(at: $0) }
-                    return
+            for item in send.items {
+                do {
+                    let staged = try await Self.stageOne(item.url, name: item.filename, clientId: clientId)
+                    item.url = staged.url
+                    item.filename = staged.filename
+                    item.mime = staged.mime
+                } catch {
+                    uploads[item.localId]?.failed = error.localizedDescription
+                    continue
                 }
-                _ = try await core.send("message.uploadMany", [
-                    "conversationId": id,
-                    "clientId": clientId,
-                    "uploadId": clientId,
-                    "caption": trimmed,
-                    "replyTo": replyId ?? NSNull(),
-                    "attachments": staged.payload,
-                ])
-            } catch {
-                // Failed before the core even started (unreadable file).
-                self.uploads[clientId] = nil
-                self.stagedFiles.removeValue(forKey: clientId)?.forEach { try? FileManager.default.removeItem(at: $0) }
-                if let local = self.messages[id]?.first(where: { $0.clientId == clientId }) {
-                    self.removeMessage(local)
-                }
-                if trimmed.isEmpty, self.draft.isEmpty { self.draft = trimmed }
-                self.errorMessage = error.localizedDescription
+                startUpload(send, item)
             }
         }
     }
 
-    private struct StagedUpload {
-        let payload: [[String: String]]
-        let files: [URL]
-    }
-
-    private nonisolated static func stage(_ items: [OutgoingAttachment], into clientId: String) async throws -> StagedUpload {
-        var payload: [[String: String]] = []
-        var files: [URL] = []
-        for (index, item) in items.enumerated() {
-            let accessed = item.url.startAccessingSecurityScopedResource()
-            defer { if accessed { item.url.stopAccessingSecurityScopedResource() } }
-            let source: URL
-            if item.url.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
-                source = item.url
-            } else {
-                let copy = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(clientId)-\(index)-\(item.filename)")
-                if FileManager.default.fileExists(atPath: copy.path) {
-                    try? FileManager.default.removeItem(at: copy)
-                }
-                try FileManager.default.copyItem(at: item.url, to: copy)
-                source = copy
-            }
-            files.append(source)
-            let mime = UTType(filenameExtension: item.url.pathExtension)?.preferredMIMEType
-                ?? (item.kind == "video" ? "video/mp4" : item.kind == "audio" ? "audio/mp4" : "application/octet-stream")
-            payload.append([
-                "path": source.path,
-                "filename": item.filename,
-                "mime": mime,
-                "kind": item.kind,
-            ])
-        }
-        return StagedUpload(payload: payload, files: files)
-    }
-
-    public func cancelUpload(_ clientId: String) {
-        uploads[clientId] = nil
-        stagedFiles.removeValue(forKey: clientId)?.forEach { try? FileManager.default.removeItem(at: $0) }
-        if let conversation = selectedId, let local = messages[conversation]?.first(where: { $0.clientId == clientId }) {
-            removeMessage(local)
-        }
+    private func startUpload(_ send: PendingSend, _ item: PendingItem) {
         guard let core else { return }
-        Task { _ = try? await core.send("message.cancelUpload", ["uploadId": clientId]) }
-    }
-
-    public func retryUpload(_ clientId: String) {
-        guard let core, let files = stagedFiles[clientId] else { return }
-        guard let conversation = selectedId,
-              let message = messages[conversation]?.first(where: { $0.clientId == clientId }),
-              files.count == message.attachments.count else { return }
-        uploads[clientId] = UploadState(uploadId: clientId, total: files.count)
-        let payload: [[String: String]] = files.enumerated().map { index, file in
-            let attachment = message.attachments[index]
-            let mime = attachment.mime.isEmpty
-                ? (attachment.kind == "video" ? "video/mp4" : attachment.kind == "audio" ? "audio/mp4" : attachment.kind == "image" ? "image/jpeg" : "application/octet-stream")
-                : attachment.mime
-            return ["path": file.path, "filename": attachment.filename, "mime": mime, "kind": attachment.kind]
-        }
-        let caption = message.body.caption ?? ""
-        let replyId = message.replyTo
+        uploads[item.localId] = UploadState(uploadId: item.localId, clientId: send.clientId)
         Task {
             do {
-                _ = try await core.send("message.uploadMany", [
-                    "conversationId": conversation,
-                    "clientId": clientId,
-                    "uploadId": clientId,
-                    "caption": caption,
-                    "replyTo": replyId ?? NSNull(),
-                    "attachments": payload,
+                _ = try await core.send("message.uploadOne", [
+                    "path": item.url.path,
+                    "filename": item.filename,
+                    "mime": item.mime,
+                    "kind": item.kind,
+                    "uploadId": item.localId,
                 ])
             } catch {
-                uploads[clientId]?.failed = error.localizedDescription
+                uploads[item.localId]?.failed = error.localizedDescription
             }
         }
+    }
+
+    public func cancelAttachment(_ clientId: String, _ localId: String) {
+        guard let send = pendingSends[clientId],
+              let item = send.items.first(where: { $0.localId == localId }) else { return }
+        send.items.removeAll { $0.localId == localId }
+        uploads[localId] = nil
+        removeAttachment(clientId, localId)
+        if let core {
+            Task { _ = try? await core.send("message.cancelUpload", ["uploadId": localId]) }
+        }
+        try? FileManager.default.removeItem(at: item.url)
+        maybeSend(send)
+    }
+
+    public func retryAttachment(_ clientId: String, _ localId: String) {
+        guard let send = pendingSends[clientId],
+              let item = send.items.first(where: { $0.localId == localId }) else { return }
+        startUpload(send, item)
+    }
+
+    private func maybeSend(_ send: PendingSend) {
+        guard !send.sending else { return }
+        if send.items.isEmpty {
+            if let local = messages[send.conversationId]?.first(where: { $0.clientId == send.clientId }) {
+                removeMessage(local)
+            }
+            pendingSends[send.clientId] = nil
+            return
+        }
+        guard send.items.allSatisfy({ $0.uploadedId != nil }) else { return }
+        send.sending = true
+        let ids = send.items.compactMap { $0.uploadedId }
+        let caption = send.caption
+        let replyId = send.replyId
+        Task {
+            guard let core else { return }
+            do {
+                let message = try await core.sendDecodable(Message.self, command: "message.send", [
+                    "clientId": send.clientId,
+                    "conversationId": send.conversationId,
+                    "type": "file",
+                    "body": ["caption": caption, "attachmentIds": ids],
+                    "replyTo": replyId ?? NSNull(),
+                ])
+                insert(message)
+                for item in send.items { try? FileManager.default.removeItem(at: item.url) }
+                pendingSends[send.clientId] = nil
+            } catch {
+                send.sending = false
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func removeAttachment(_ clientId: String, _ localId: String) {
+        guard let conversation = selectedId,
+              let message = messages[conversation]?.first(where: { $0.clientId == clientId }) else { return }
+        let remaining = message.attachments.filter { $0.id != localId }
+        replaceMessage(Message(id: message.id, seq: message.seq, conversationId: message.conversationId,
+                              senderId: message.senderId, clientId: message.clientId, type: message.type,
+                              body: message.body, attachments: remaining, replyTo: message.replyTo,
+                              createdAt: message.createdAt, editedAt: message.editedAt,
+                              deletedAt: message.deletedAt, archived: message.archived))
+    }
+
+    private func replaceAttachment(_ clientId: String, _ localId: String, _ attachment: Attachment) {
+        guard let conversation = selectedId,
+              let message = messages[conversation]?.first(where: { $0.clientId == clientId }) else { return }
+        let updated = message.attachments.map { $0.id == localId ? attachment : $0 }
+        replaceMessage(Message(id: message.id, seq: message.seq, conversationId: message.conversationId,
+                              senderId: message.senderId, clientId: message.clientId, type: message.type,
+                              body: message.body, attachments: updated, replyTo: message.replyTo,
+                              createdAt: message.createdAt, editedAt: message.editedAt,
+                              deletedAt: message.deletedAt, archived: message.archived))
+    }
+
+    private struct StagedOne {
+        let url: URL
+        let filename: String
+        let mime: String
+    }
+
+    private nonisolated static func stageOne(_ source: URL, name: String, clientId: String) async throws -> StagedOne {
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        let safe = name.replacingOccurrences(of: "/", with: "_")
+        let target: URL
+        if source.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            target = source
+        } else {
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(clientId)-\(UUID().uuidString)-\(safe)")
+            try FileManager.default.copyItem(at: source, to: copy)
+            target = copy
+        }
+        let mime = UTType(filenameExtension: target.pathExtension)?.preferredMIMEType
+            ?? (name.lowercased().hasSuffix(".mp4") ? "video/mp4" : "application/octet-stream")
+        return StagedOne(url: target, filename: safe, mime: mime)
     }
 
     public func reply(to message: Message) {
@@ -884,26 +960,26 @@ public final class AppModel: ObservableObject {
             insert(message)
         case .messageUpdated(let message):
             replaceMessage(message)
-        case .uploadProgress(let id, let completed, let total):
-            if var state = uploads[id] {
-                state.completed = completed
-                state.total = total
-                uploads[id] = state
+        case .attachmentUploaded(let uploadId, let attachment):
+            if let send = pendingSends.values.first(where: { $0.items.contains(where: { $0.localId == uploadId }) }),
+               let item = send.items.first(where: { $0.localId == uploadId }) {
+                item.uploadedId = attachment.id
+                replaceAttachment(send.clientId, uploadId, attachment)
+                uploads[uploadId] = nil
+                maybeSend(send)
+            } else {
+                uploads[uploadId] = nil
             }
-        case .uploadFinished(let id, let message):
-            uploads[id] = nil
-            stagedFiles.removeValue(forKey: id)?.forEach { try? FileManager.default.removeItem(at: $0) }
-            insert(message)
-        case .uploadFailed(let id, let reason):
-            if var state = uploads[id] {
-                state.failed = reason
-                uploads[id] = state
-            }
-        case .uploadCancelled(let id):
-            uploads[id] = nil
-            stagedFiles.removeValue(forKey: id)?.forEach { try? FileManager.default.removeItem(at: $0) }
-            if let conversation = selectedId, let local = messages[conversation]?.first(where: { $0.clientId == id }) {
-                removeMessage(local)
+        case .attachmentFailed(let uploadId, let reason):
+            uploads[uploadId]?.failed = reason
+        case .attachmentCancelled(let uploadId):
+            uploads[uploadId] = nil
+            if let send = pendingSends.values.first(where: { $0.items.contains(where: { $0.localId == uploadId }) }),
+               let item = send.items.first(where: { $0.localId == uploadId }) {
+                send.items.removeAll { $0.localId == uploadId }
+                try? FileManager.default.removeItem(at: item.url)
+                removeAttachment(send.clientId, uploadId)
+                maybeSend(send)
             }
         case .typing(let conversationId, let userId, let state):
             guard userId != me else { return }

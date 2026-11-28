@@ -94,12 +94,15 @@ fun Composer(model: AppModel) {
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val pending = remember { mutableStateListOf<OutgoingAttachment>() }
-    var voiceFile by remember { mutableStateOf<File?>(null) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.startVoiceRecording()
     }
 
     fun addPending(uri: Uri) {
+        if (pending.size >= 10) {
+            model.error = "You can attach up to 10 files per message."
+            return
+        }
         val resolver = context.contentResolver
         val mime = resolver.getType(uri) ?: "application/octet-stream"
         val kind = when {
@@ -157,20 +160,6 @@ fun Composer(model: AppModel) {
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
-        voiceFile?.let { file ->
-            VoicePreviewRow(
-                file = file,
-                onSend = {
-                    model.sendVoiceFile(file)
-                    voiceFile = null
-                },
-                onCancel = {
-                    file.delete()
-                    voiceFile = null
-                },
-            )
-        }
-
         model.replyingTo?.let { target ->
             ReplyBanner(
                 title = "Replying to",
@@ -210,6 +199,8 @@ fun Composer(model: AppModel) {
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
+                        } else if (selected.kind == "audio") {
+                            PendingVoiceChip(selected.uri, selected.filename)
                         } else {
                             Row(
                                 modifier = Modifier
@@ -294,7 +285,22 @@ fun Composer(model: AppModel) {
             IconButton(
                 onClick = {
                     if (model.isRecording) {
-                        voiceFile = model.stopVoiceRecording(false)
+                        model.stopVoiceRecording(false)?.let { file ->
+                            if (pending.size >= 10) {
+                                model.error = "You can attach up to 10 files per message."
+                                file.delete()
+                            } else {
+                                pending.add(
+                                    OutgoingAttachment(
+                                        Uri.fromFile(file),
+                                        "audio",
+                                        "Voice message",
+                                        file.length(),
+                                        localFile = file,
+                                    ),
+                                )
+                            }
+                        }
                     } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         model.startVoiceRecording()
                     } else {
@@ -494,6 +500,62 @@ private fun VoicePreviewRow(file: File, onSend: () -> Unit, onCancel: () -> Unit
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = VeilViolet, contentColor = Color(0xFF100A1C)),
         ) {
             Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send voice message", modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+@Composable
+private fun PendingVoiceChip(uri: Uri, filename: String) {
+    val context = LocalContext.current
+    val player = remember(uri) {
+        MediaPlayer().apply {
+            runCatching {
+                if (uri.scheme == "file") setDataSource(uri.path) else setDataSource(context, uri)
+                prepare()
+            }
+            setOnCompletionListener { seekTo(0); pause() }
+        }
+    }
+    var playing by remember { mutableStateOf(false) }
+    var duration by remember { mutableStateOf(runCatching { player.duration }.getOrDefault(0)) }
+    LaunchedEffect(player) {
+        while (true) {
+            duration = runCatching { player.duration.coerceAtLeast(0) }.getOrDefault(duration)
+            delay(300)
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    Row(
+        modifier = Modifier
+            .width(190.dp)
+            .height(64.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(VeilViolet.copy(alpha = 0.12f))
+            .clickable {
+                if (playing) player.pause() else player.start()
+                playing = !playing
+            }
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(50))
+                .background(VeilViolet),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "Pause voice message" else "Play voice message",
+                tint = Color(0xFF100A1C),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text("Voice message", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(VeilFormat.duration(duration), color = VeilMuted, fontSize = 9.sp)
         }
     }
 }

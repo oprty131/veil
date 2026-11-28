@@ -12,6 +12,7 @@ import UIKit
 struct MediaGrid: View {
     @EnvironmentObject private var model: AppModel
     let attachments: [Attachment]
+    var clientId: String? = nil
 
     private var columns: Int { attachments.count == 3 ? 3 : 2 }
     private var cell: CGFloat { columns == 3 ? 96 : 150 }
@@ -24,7 +25,8 @@ struct MediaGrid: View {
                         MediaAttachmentView(
                             attachment: attachment,
                             sizeOverride: CGSize(width: cell, height: cell),
-                            fill: true
+                            fill: true,
+                            clientId: clientId
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }

@@ -59,6 +59,8 @@ sealed class Phase {
     data class Failed(val message: String) : Phase()
 }
 
+private const val MAX_ATTACHMENTS = 10
+
 class AppModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
     private val serial = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
@@ -104,7 +106,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var editing by mutableStateOf<Message?>(null)
         private set
-    private val stagedFiles = mutableMapOf<String, List<File>>()
     var realtimeConnected by mutableStateOf(false)
         private set
     var onlineUserIds by mutableStateOf<Set<String>>(emptySet())
@@ -415,8 +416,38 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * with local previews; uploads run in the native core so the composer never
      * blocks and the X on the bubble can abort the transfer.
      */
+    private class PendingItem(
+        val localId: String,
+        var file: File?,
+        var filename: String,
+        var mime: String,
+        var kind: String,
+        var uploadedId: String? = null,
+        var cancelled: Boolean = false,
+    )
+
+    private class PendingSend(
+        val clientId: String,
+        val conversationId: String,
+        var caption: String,
+        var replyTo: String?,
+        val items: MutableList<PendingItem> = mutableListOf(),
+        var sending: Boolean = false,
+    )
+
+    private val pendingSends = mutableMapOf<String, PendingSend>()
+
+    /**
+     * Sends every picked item as ONE message. The bubble appears instantly and
+     * each attachment uploads on its own, with its own spinner, cancel and
+     * retry. The message is delivered once every remaining attachment is up.
+     */
     fun sendAttachments(items: List<OutgoingAttachment>, caption: String = "", replyTo: Message? = null) {
         if (items.isEmpty()) return
+        if (items.size > MAX_ATTACHMENTS) {
+            error = "You can attach up to $MAX_ATTACHMENTS files per message."
+            return
+        }
         val conversationId = selectedId ?: return
         val clientId = UUID.randomUUID().toString()
         val optimistic = Message(
@@ -451,123 +482,130 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         )
         this.replyingTo = null
         insert(optimistic)
-        uploads = uploads + (clientId to UploadState(clientId, items.size))
-        stageAndUpload(clientId, conversationId, items, caption.trim(), replyTo?.id)
-    }
 
-    private fun stageAndUpload(
-        clientId: String,
-        conversationId: String,
-        items: List<OutgoingAttachment>,
-        caption: String,
-        replyToId: String?,
-    ) {
+        val pending = PendingSend(clientId, conversationId, caption.trim(), replyTo?.id)
+        pendingSends[clientId] = pending
+        items.forEachIndexed { index, item ->
+            pending.items.add(PendingItem("local-$clientId-$index", null, item.filename, "", item.kind))
+        }
+        uploads = uploads + pending.items.associate { it.localId to UploadState(it.localId, clientId) }
+
         viewModelScope.launch {
             val app = getApplication<Application>()
             val resolver = app.contentResolver
-            val staged = mutableListOf<File>()
-            try {
-                val array = JSONArray()
-                items.forEachIndexed { index, item ->
+            items.forEachIndexed { index, item ->
+                val target = pending.items.getOrNull(index) ?: return@forEachIndexed
+                try {
                     val name = item.filename.replace('/', '_').replace('\\', '_').take(80)
-                    val mime = resolver.getType(item.uri) ?: when (item.kind) {
+                    target.filename = name
+                    target.mime = resolver.getType(item.uri) ?: when (item.kind) {
                         "image" -> "image/jpeg"
                         "video" -> "video/mp4"
                         "audio" -> "audio/mp4"
                         else -> "application/octet-stream"
                     }
                     val upload = File(app.cacheDir, "$clientId-$index-$name")
-                    staged.add(upload)
                     withContext(Dispatchers.IO) {
                         resolver.openInputStream(item.uri)?.use { input ->
                             upload.outputStream().use { output -> input.copyTo(output) }
                         } ?: throw IllegalStateException("That file could not be opened")
                     }
-                    array.put(
-                        JSONObject()
-                            .put("path", upload.absolutePath)
-                            .put("filename", name)
-                            .put("mime", mime)
-                            .put("kind", item.kind),
-                    )
+                    target.file = upload
+                } catch (failure: Throwable) {
+                    uploads = uploads + (target.localId to UploadState(target.localId, clientId, messageOf(failure)))
                 }
-                if (uploads[clientId]?.cancelled == true) {
-                    staged.forEach { it.delete() }
-                    return@launch
-                }
-                stagedFiles[clientId] = staged.toList()
+            }
+            pending.items.filter { it.file != null && it.uploadedId == null }.forEach { startUpload(pending, it) }
+            maybeSend(pending)
+        }
+    }
+
+    private fun startUpload(send: PendingSend, item: PendingItem) {
+        val file = item.file ?: return
+        uploads = uploads + (item.localId to UploadState(item.localId, send.clientId))
+        viewModelScope.launch {
+            runCatching {
                 callJson<JsonElement>(
-                    "message.uploadMany",
+                    "message.uploadOne",
                     JSONObject()
-                        .put("conversationId", conversationId)
-                        .put("clientId", clientId)
-                        .put("uploadId", clientId)
-                        .put("caption", caption)
-                        .put("replyTo", replyToId ?: JSONObject.NULL)
-                        .put("attachments", array),
+                        .put("path", file.absolutePath)
+                        .put("filename", item.filename)
+                        .put("mime", item.mime)
+                        .put("kind", item.kind)
+                        .put("uploadId", item.localId),
                 )
+            }.onFailure { failure ->
+                uploads = uploads + (item.localId to UploadState(item.localId, send.clientId, messageOf(failure)))
+            }
+        }
+    }
+
+    fun cancelAttachment(clientId: String, localId: String) {
+        val send = pendingSends[clientId] ?: return
+        val item = send.items.firstOrNull { it.localId == localId } ?: return
+        item.cancelled = true
+        item.file?.delete()
+        send.items.remove(item)
+        uploads = uploads - localId
+        removeAttachment(clientId, localId)
+        viewModelScope.launch {
+            runCatching { call<JsonElement>("message.cancelUpload", mapOf("uploadId" to localId)) }
+        }
+        maybeSend(send)
+    }
+
+    fun retryAttachment(clientId: String, localId: String) {
+        val send = pendingSends[clientId] ?: return
+        val item = send.items.firstOrNull { it.localId == localId } ?: return
+        if (item.file == null) return
+        startUpload(send, item)
+    }
+
+    private fun maybeSend(send: PendingSend) {
+        if (send.sending) return
+        if (send.items.isEmpty()) {
+            selectedMessages.firstOrNull { it.clientId == send.clientId }?.let(::removeMessage)
+            pendingSends.remove(send.clientId)
+            return
+        }
+        if (send.items.any { it.uploadedId == null }) return
+        send.sending = true
+        val ids = send.items.mapNotNull { it.uploadedId }
+        viewModelScope.launch {
+            try {
+                val message = call<Message>(
+                    "message.send",
+                    mapOf(
+                        "clientId" to send.clientId,
+                        "conversationId" to send.conversationId,
+                        "type" to "file",
+                        "body" to mapOf(
+                            "caption" to send.caption,
+                            "attachmentIds" to ids,
+                        ),
+                        "replyTo" to send.replyTo,
+                    ),
+                )
+                insert(message)
+                send.items.forEach { it.file?.delete() }
+                pendingSends.remove(send.clientId)
             } catch (failure: Throwable) {
-                uploads = uploads - clientId
-                staged.forEach { it.delete() }
-                selectedMessages.firstOrNull { it.clientId == clientId }?.let(::removeMessage)
-                if (caption.isNotBlank() && draft.isBlank()) draft = caption
+                send.sending = false
                 error = messageOf(failure)
             }
         }
     }
 
-    fun cancelUpload(clientId: String) {
-        uploads = uploads - clientId
-        selectedMessages.firstOrNull { it.clientId == clientId }?.let(::removeMessage)
-        stagedFiles.remove(clientId)?.forEach { it.delete() }
-        viewModelScope.launch {
-            runCatching { call<JsonElement>("message.cancelUpload", mapOf("uploadId" to clientId)) }
-        }
+    private fun removeAttachment(clientId: String, localId: String) {
+        val message = selectedMessages.firstOrNull { it.clientId == clientId } ?: return
+        val remaining = message.attachments.filterNot { it.id == localId }
+        replaceMessage(message.copy(attachments = remaining))
     }
 
-    fun retryUpload(clientId: String) {
-        val files = stagedFiles[clientId] ?: return
+    private fun replaceAttachment(clientId: String, localId: String, attachment: Attachment) {
         val message = selectedMessages.firstOrNull { it.clientId == clientId } ?: return
-        val conversationId = message.conversationId
-        val caption = message.body.caption ?: ""
-        val names = message.attachments.map { it.filename to it.kind }
-        if (files.size != names.size) return
-        uploads = uploads + (clientId to UploadState(clientId, files.size))
-        viewModelScope.launch {
-            try {
-                val array = JSONArray()
-                files.forEachIndexed { index, file ->
-                    val (name, kind) = names[index]
-                    val mime = message.attachments[index].mime.ifBlank {
-                        when (kind) {
-                            "image" -> "image/jpeg"
-                            "video" -> "video/mp4"
-                            "audio" -> "audio/mp4"
-                            else -> "application/octet-stream"
-                        }
-                    }
-                    array.put(
-                        JSONObject()
-                            .put("path", file.absolutePath)
-                            .put("filename", name)
-                            .put("mime", mime)
-                            .put("kind", kind),
-                    )
-                }
-                callJson<JsonElement>(
-                    "message.uploadMany",
-                    JSONObject()
-                        .put("conversationId", conversationId)
-                        .put("clientId", clientId)
-                        .put("uploadId", clientId)
-                        .put("caption", caption)
-                        .put("replyTo", message.replyTo ?: JSONObject.NULL)
-                        .put("attachments", array),
-                )
-            } catch (failure: Throwable) {
-                uploads = uploads + (clientId to UploadState(clientId, files.size, failed = messageOf(failure)))
-            }
-        }
+        val updated = message.attachments.map { if (it.id == localId) attachment else it }
+        replaceMessage(message.copy(attachments = updated))
     }
 
     fun reply(message: Message) {
@@ -1071,34 +1109,38 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            "upload.progress" -> {
-                val id = data.optString("uploadId")
-                uploads[id]?.let { current ->
-                    uploads = uploads + (id to current.copy(
-                        completed = data.optInt("completed", current.completed),
-                        total = data.optInt("total", current.total).coerceAtLeast(1),
-                    ))
+            "attachment.uploaded" -> {
+                val uploadId = data.optString("uploadId")
+                val attachment = data.optJSONObject("attachment")?.let { decode<Attachment>(it) }
+                val send = pendingSends.values.firstOrNull { pending -> pending.items.any { it.localId == uploadId } }
+                if (send != null && attachment != null) {
+                    val item = send.items.firstOrNull { it.localId == uploadId }
+                    if (item != null) {
+                        item.uploadedId = attachment.id
+                        replaceAttachment(send.clientId, uploadId, attachment)
+                    }
+                    uploads = uploads - uploadId
+                    maybeSend(send)
+                } else {
+                    uploads = uploads - uploadId
                 }
             }
-            "upload.finished" -> {
-                val id = data.optString("uploadId")
-                data.optJSONObject("message")?.let { payload ->
-                    decode<Message>(payload)?.let(::insert)
-                }
-                uploads = uploads - id
-                stagedFiles.remove(id)?.forEach { it.delete() }
-            }
-            "upload.cancelled" -> {
-                val id = data.optString("uploadId")
-                uploads = uploads - id
-                stagedFiles.remove(id)?.forEach { it.delete() }
-                selectedMessages.firstOrNull { it.clientId == id }?.let(::removeMessage)
-            }
-            "upload.failed" -> {
-                val id = data.optString("uploadId")
+            "attachment.failed" -> {
+                val uploadId = data.optString("uploadId")
                 val reason = data.optJSONObject("error")?.optString("message").orEmpty()
-                uploads[id]?.let { current ->
-                    uploads = uploads + (id to current.copy(failed = reason.ifBlank { "Upload failed" }))
+                uploads[uploadId]?.let { current ->
+                    uploads = uploads + (uploadId to current.copy(failed = reason.ifBlank { "Upload failed" }))
+                }
+            }
+            "attachment.cancelled" -> {
+                val uploadId = data.optString("uploadId")
+                uploads = uploads - uploadId
+                pendingSends.values.firstOrNull { pending -> pending.items.any { it.localId == uploadId } }?.let { send ->
+                    val item = send.items.firstOrNull { it.localId == uploadId }
+                    send.items.remove(item)
+                    item?.file?.delete()
+                    removeAttachment(send.clientId, uploadId)
+                    maybeSend(send)
                 }
             }
             "session.expired" -> {

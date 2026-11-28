@@ -72,13 +72,12 @@ public struct EmbedInfo: Equatable, Sendable {
 /// Progress for an attachment message that is still uploading.
 public struct UploadState: Equatable, Sendable {
     public let uploadId: String
-    public var total: Int
-    public var completed: Int = 0
+    public let clientId: String
     public var failed: String? = nil
 
-    public init(uploadId: String, total: Int) {
+    public init(uploadId: String, clientId: String) {
         self.uploadId = uploadId
-        self.total = total
+        self.clientId = clientId
     }
 }
 

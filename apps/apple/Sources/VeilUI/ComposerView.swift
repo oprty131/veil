@@ -71,20 +71,6 @@ struct ComposerView: View {
     var body: some View {
         VStack(spacing: 0) {
             Divider().overlay(VeilTheme.border)
-            if let voicePreview {
-                VoicePreviewRow(url: voicePreview, onSend: {
-                    Task {
-                        _ = await model.sendAttachment(voicePreview, kind: "audio")
-                        try? FileManager.default.removeItem(at: voicePreview)
-                        self.voicePreview = nil
-                    }
-                }, onCancel: {
-                    try? FileManager.default.removeItem(at: voicePreview)
-                    self.voicePreview = nil
-                })
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-            }
             if let reply = model.replyingTo {
                 composerBanner(
                     title: "Replying to " + (reply.senderId == model.me ? "yourself" : (conversation.members.first { $0.id == reply.senderId }?.displayName ?? "message")),
@@ -112,7 +98,11 @@ struct ComposerView: View {
             HStack(alignment: .bottom, spacing: 9) {
                 Button {
                     if voice.isRecording {
-                        voicePreview = voice.stop()
+                        if let url = voice.stop() {
+                            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+                            pending.append(PendingAttachment(url: url, kind: "audio", name: "Voice message", size: size))
+                            focused = true
+                        }
                     } else {
                         Task {
                             if await voice.requestPermission(), voice.start() { focused = false }
@@ -222,7 +212,9 @@ struct ComposerView: View {
             HStack(spacing: 8) {
                 ForEach(pending) { item in
                     ZStack(alignment: .topTrailing) {
-                        if item.kind == "image", let image = makePreview(item.url) {
+                        if item.kind == "audio" {
+                            PendingVoiceChip(url: item.url)
+                        } else if item.kind == "image", let image = makePreview(item.url) {
                             ZStack {
                                 #if os(macOS)
                                 Image(nsImage: image).resizable().scaledToFill()
@@ -434,6 +426,11 @@ struct ComposerView: View {
                     }
                 }
                 await MainActor.run {
+                    guard pending.count < 10 else {
+                        model.errorMessage = "You can attach up to 10 files per message."
+                        try? FileManager.default.removeItem(at: dest)
+                        return
+                    }
                     let attributes = try? FileManager.default.attributesOfItem(atPath: dest.path)
                     let size = (attributes?[.size] as? NSNumber)?.int64Value
                     pending.append(PendingAttachment(url: dest, kind: kind, name: name, size: size))
@@ -549,6 +546,51 @@ private struct VoicePreviewRow: View {
 
     private func toggle() {
         prepare()
+        if playing {
+            player?.pause()
+            playing = false
+        } else {
+            player?.play()
+            playing = true
+        }
+    }
+}
+
+private struct PendingVoiceChip: View {
+    let url: URL
+    @State private var player: AVAudioPlayer?
+    @State private var playing = false
+    @State private var duration = 0.0
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(hex: 0x0B0714))
+                .frame(width: 30, height: 30)
+                .background(VeilTheme.violet, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Voice message")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(VeilTheme.text)
+                Text(VeilFormat.duration(milliseconds: Int(duration * 1000)))
+                    .font(.system(size: 9, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(width: 190, height: 64, alignment: .leading)
+        .background(VeilTheme.violet.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { toggle() }
+        .onAppear {
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+            duration = player?.duration ?? 0
+        }
+    }
+
+    private func toggle() {
         if playing {
             player?.pause()
             playing = false

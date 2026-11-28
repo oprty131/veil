@@ -14,6 +14,7 @@ struct MediaAttachmentView: View {
     let attachment: Attachment
     var sizeOverride: CGSize? = nil
     var fill: Bool = false
+    var clientId: String? = nil
     @State private var localURL: URL?
     @State private var image: MediaImage?
     @State private var displayURL: URL?
@@ -84,6 +85,41 @@ struct MediaAttachmentView: View {
                 await loadRemoteImage(remote)
             } else {
                 await load()
+            }
+        }
+        .overlay {
+            if let clientId, let state = model.uploads[attachment.id] {
+                ZStack {
+                    Color.black.opacity(0.38)
+                    if state.failed != nil {
+                        VStack(spacing: 2) {
+                            Text("Upload failed")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("Tap to retry")
+                                .font(.system(size: 9, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.retryAttachment(clientId, attachment.id) }
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        model.cancelAttachment(clientId, attachment.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(.black.opacity(0.6), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(4)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
         .veilImageCover(isPresented: $showViewer) {

@@ -283,10 +283,10 @@ fun MessageBubble(
                     }
                     if (!deleted) {
                         if (message.attachments.size > 1) {
-                            MediaGrid(message.attachments, model)
+                            MediaGrid(message.attachments, model, message.clientId)
                         } else {
                             message.attachments.forEach { attachment ->
-                                AttachmentView(attachment, model)
+                                AttachmentView(attachment, model, message.clientId)
                             }
                         }
                     }
@@ -316,11 +316,6 @@ fun MessageBubble(
                     }
                     if (!deleted && caption != null && message.attachments.isNotEmpty()) {
                         Text(caption, color = VeilText.copy(alpha = 0.9f), fontSize = 12.sp)
-                    }
-                    val clientId = message.clientId
-                    val upload = clientId?.let { model.uploads[it] }
-                    if (upload != null) {
-                        UploadStatus(upload, onCancel = { model.cancelUpload(upload.uploadId) }, onRetry = { model.retryUpload(upload.uploadId) })
                     }
                 }
 
@@ -368,7 +363,7 @@ fun MessageBubble(
                 }
             }
 
-            val uploading = message.clientId?.let { model.uploads.containsKey(it) } == true
+            val uploading = message.attachments.any { model.uploads.containsKey(it.id) }
             val sending = message.id.startsWith("local-") && !uploading
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val stamp = when {
@@ -418,43 +413,9 @@ private fun ReplyQuote(name: String, snippet: String, onOpen: (() -> Unit)?) {
     }
 }
 
-@Composable
-private fun UploadStatus(upload: app.veil.mobile.data.UploadState, onCancel: () -> Unit, onRetry: () -> Unit) {
-    val failed = upload.failed != null
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (failed) app.veil.mobile.ui.theme.VeilDanger.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.05f))
-            .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (failed) "Upload failed · tap to retry" else "Uploading ${upload.completed} of ${upload.total}…",
-            color = if (failed) app.veil.mobile.ui.theme.VeilDanger else VeilMuted,
-            fontSize = 10.sp,
-            modifier = Modifier.weight(1f).then(if (failed) Modifier.clickable { onRetry() } else Modifier),
-        )
-        if (!failed) {
-            CircularProgressIndicator(
-                progress = { upload.completed.toFloat() / upload.total.coerceAtLeast(1).toFloat() },
-                modifier = Modifier.size(15.dp),
-                strokeWidth = 2.dp,
-                color = VeilViolet,
-                trackColor = VeilViolet.copy(alpha = 0.18f),
-            )
-            Spacer(Modifier.width(7.dp))
-        }
-        IconButton(onClick = onCancel, modifier = Modifier.size(24.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = "Cancel upload", tint = VeilMuted, modifier = Modifier.size(14.dp))
-        }
-    }
-}
-
 private val anyLink = Regex("https?://[^\\s]+")
-private val singleLink = Regex("^https?://\\S+$")
 
-/** First supported-looking link in a message, even when it has a caption. */
+/** First link in a message, even when it has a caption around it. */
 private fun firstLink(text: String): String? {
     val match = anyLink.find(text) ?: return null
     return match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':', '\'')
@@ -513,19 +474,6 @@ private fun LinkEmbed(text: String, model: AppModel) {
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = "Play link", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
-                if (frame != null) {
-                    Text(
-                        "Video",
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(7.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
             }
             if (playing) VideoPlayerDialog(resolved.url) { playing = false }
         }
@@ -539,8 +487,11 @@ private fun LinkEmbed(text: String, model: AppModel) {
         }
         else -> {
             val context = LocalContext.current
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Text(
+                "Open link",
+                color = VeilViolet,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(VeilElevated.copy(alpha = 0.5f))
@@ -552,15 +503,13 @@ private fun LinkEmbed(text: String, model: AppModel) {
                         }
                     }
                     .padding(horizontal = 9.dp, vertical = 7.dp),
-            ) {
-                Text("Open link", color = VeilViolet, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
+            )
         }
     }
 }
 
 @Composable
-private fun MediaGrid(attachments: List<Attachment>, model: AppModel) {
+private fun MediaGrid(attachments: List<Attachment>, model: AppModel, clientId: String?) {
     val columns = if (attachments.size == 3) 3 else 2
     Column(
         modifier = Modifier.widthIn(max = 344.dp).fillMaxWidth(),
@@ -578,7 +527,7 @@ private fun MediaGrid(attachments: List<Attachment>, model: AppModel) {
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(10.dp)),
                     ) {
-                        MediaCell(attachment, model)
+                        MediaCell(attachment, model, clientId)
                     }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -588,7 +537,7 @@ private fun MediaGrid(attachments: List<Attachment>, model: AppModel) {
 }
 
 @Composable
-private fun MediaCell(attachment: Attachment, model: AppModel) {
+private fun MediaCell(attachment: Attachment, model: AppModel, clientId: String?) {
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var viewer by remember(attachment.id) { mutableStateOf(false) }
     var playing by remember(attachment.id) { mutableStateOf(false) }
@@ -596,8 +545,8 @@ private fun MediaCell(attachment: Attachment, model: AppModel) {
 
     LaunchedEffect(attachment.id) {
         val local = attachment.url.startsWith("content://") || attachment.url.startsWith("file://")
-        path = if (local || (attachment.isImage && attachment.url.startsWith("http")) || (attachment.isVideo && attachment.url.startsWith("http"))) {
-            attachment.url
+        path = if (local || attachment.isImage || attachment.isVideo) {
+            if (attachment.url.startsWith("http") || local) attachment.url else model.mediaPath(attachment)
         } else {
             model.mediaPath(attachment)
         }
@@ -632,21 +581,75 @@ private fun MediaCell(attachment: Attachment, model: AppModel) {
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
+            UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
             if (playing) VideoPlayerDialog(source) { playing = false }
         }
     } else {
-        AsyncImage(
-            model = modelAny,
-            contentDescription = attachment.filename,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().clickable { viewer = true },
-        )
+        Box(Modifier.fillMaxSize()) {
+            AsyncImage(
+                model = modelAny,
+                contentDescription = attachment.filename,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clickable { viewer = true },
+            )
+            UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
+        }
         if (viewer) ImageViewerDialog(model = modelAny, filename = attachment.filename) { viewer = false }
     }
 }
 
 @Composable
-private fun AttachmentView(attachment: Attachment, model: AppModel) {
+private fun androidx.compose.foundation.layout.BoxScope.UploadScrim(
+    state: app.veil.mobile.data.UploadState?,
+    clientId: String?,
+    localId: String,
+    model: AppModel,
+) {
+    if (state == null) return
+    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.38f))) {
+        if (state.failed != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = clientId != null) { clientId?.let { model.retryAttachment(it, localId) } }
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Upload failed", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("Tap to retry", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp)
+            }
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(20.dp),
+                strokeWidth = 2.dp,
+                color = Color.White,
+            )
+        }
+        if (clientId != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable { model.cancelAttachment(clientId, localId) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = "Cancel upload",
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: String? = null) {
     val context = LocalContext.current
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
@@ -695,16 +698,22 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
                 else -> null
             }
             if (card != null) {
-                Image(
-                    painter = painter,
-                    contentDescription = attachment.filename,
-                    contentScale = ContentScale.Fit,
+                Box(
                     modifier = Modifier
                         .size(card.first, card.second)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.Black.copy(alpha = 0.10f))
-                        .clickable { viewer = true },
-                )
+                        .clip(RoundedCornerShape(14.dp)),
+                ) {
+                    Image(
+                        painter = painter,
+                        contentDescription = attachment.filename,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.10f))
+                            .clickable { viewer = true },
+                    )
+                    UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
+                }
             } else {
                 Box(
                     modifier = Modifier

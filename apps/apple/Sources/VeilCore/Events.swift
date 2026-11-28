@@ -42,10 +42,9 @@ public enum VeilEvent {
     case callRing(CallSummary)
     case callState(CallSummary)
     case callSignal(callId: String, from: String, data: [String: Any])
-    case uploadProgress(uploadId: String, completed: Int, total: Int)
-    case uploadFinished(uploadId: String, message: Message)
-    case uploadFailed(uploadId: String, reason: String)
-    case uploadCancelled(uploadId: String)
+    case attachmentUploaded(uploadId: String, attachment: Attachment)
+    case attachmentFailed(uploadId: String, reason: String)
+    case attachmentCancelled(uploadId: String)
     case sessionExpired
     case realtimeConnected
     case realtimeDisconnected
@@ -93,21 +92,15 @@ public enum VeilEvent {
                 from: payload["from"] as? String ?? "",
                 data: payload["data"] as? [String: Any] ?? [:]
             )
-        case "upload.progress":
-            return .uploadProgress(
-                uploadId: payload["uploadId"] as? String ?? "",
-                completed: payload["completed"] as? Int ?? 0,
-                total: payload["total"] as? Int ?? 1
-            )
-        case "upload.finished":
-            if let frame = decode(EventFrame.self) {
-                return .uploadFinished(uploadId: payload["uploadId"] as? String ?? "", message: frame.message)
+        case "attachment.uploaded":
+            if let attachment = decode(AttachmentFrame.self)?.attachment {
+                return .attachmentUploaded(uploadId: payload["uploadId"] as? String ?? "", attachment: attachment)
             }
-        case "upload.failed":
+        case "attachment.failed":
             let reason = (payload["error"] as? [String: Any])?["message"] as? String ?? "Upload failed"
-            return .uploadFailed(uploadId: payload["uploadId"] as? String ?? "", reason: reason)
-        case "upload.cancelled":
-            return .uploadCancelled(uploadId: payload["uploadId"] as? String ?? "")
+            return .attachmentFailed(uploadId: payload["uploadId"] as? String ?? "", reason: reason)
+        case "attachment.cancelled":
+            return .attachmentCancelled(uploadId: payload["uploadId"] as? String ?? "")
         case "session.expired":
             return .sessionExpired
         case "realtime.connected":
@@ -124,6 +117,7 @@ public enum VeilEvent {
 }
 
 private struct EventFrame: Codable { let message: Message }
+private struct AttachmentFrame: Codable { let attachment: Attachment }
 private struct TypingFrame: Codable { let conversationId: String; let userId: String; let state: String }
 private struct ReadFrame: Codable { let conversationId: String; let userId: String; let upToSeq: String }
 private struct PresenceFrame: Codable { let userId: String; let online: Bool; let lastSeenAt: String? }

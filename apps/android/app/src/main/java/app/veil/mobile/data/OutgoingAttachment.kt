@@ -1,19 +1,20 @@
 package app.veil.mobile.data
 
 import android.net.Uri
+import java.io.File
 
 data class OutgoingAttachment(
     val uri: Uri,
     val kind: String,
     val filename: String,
     val size: Long? = null,
+    /** Present for recordings that already live in the app cache. */
+    val localFile: File? = null,
 )
 
-/** Progress for an attachment message that is still uploading. */
+/** State for one attachment that is being uploaded inside a message. */
 data class UploadState(
     val uploadId: String,
-    val total: Int,
-    val completed: Int = 0,
+    val clientId: String,
     val failed: String? = null,
-    val cancelled: Boolean = false,
 )

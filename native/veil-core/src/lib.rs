@@ -169,6 +169,42 @@ impl Core {
         });
     }
 
+    fn spawn_single_upload(self: &Arc<Self>, path: String, filename: String, mime: String, upload_id: String) {
+        use std::time::Duration;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.uploads.lock().unwrap().insert(upload_id.clone(), Arc::clone(&cancel));
+        let core = Arc::clone(self);
+        let id = upload_id.clone();
+        self.runtime.as_ref().unwrap().spawn(async move {
+            let mut upload = Box::pin(core.api.upload(std::path::Path::new(&path), &filename, &mime));
+            let result = loop {
+                tokio::select! {
+                    value = &mut upload => break value,
+                    _ = tokio::time::sleep(Duration::from_millis(150)) => {
+                        if cancel.load(Ordering::SeqCst) {
+                            break Err(CoreError::Cancelled);
+                        }
+                    }
+                }
+            };
+            core.uploads.lock().unwrap().remove(&id);
+            match result {
+                Ok(attachment) => core.emit(
+                    "attachment.uploaded",
+                    json!({ "uploadId": id, "attachment": attachment }),
+                ),
+                Err(CoreError::Cancelled) => core.emit(
+                    "attachment.cancelled",
+                    json!({ "uploadId": id }),
+                ),
+                Err(error) => core.emit(
+                    "attachment.failed",
+                    json!({ "uploadId": id, "error": error.payload() }),
+                ),
+            }
+        });
+    }
+
     async fn upload_many(&self, args: UploadManyArgs, cancel: Arc<AtomicBool>) -> Result<Message, CoreError> {
         use std::time::Duration;
         let total = args.attachments.len();
@@ -351,6 +387,14 @@ impl Core {
                     struct Args { url: String }
                     let args: Args = parse(args)?;
                     Ok(self.api.resolve_embed(&args.url).await?)
+                }
+                "message.uploadOne" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { path: String, filename: String, mime: String, kind: String, upload_id: String }
+                    let args: Args = parse(args)?;
+                    self.spawn_single_upload(args.path, args.filename, args.mime, args.upload_id.clone());
+                    Ok(json!({ "uploadId": args.upload_id, "started": true }))
                 }
                 "message.edit" => {
                     #[derive(Deserialize)]

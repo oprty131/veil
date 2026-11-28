@@ -165,7 +165,7 @@ export const SendMessageInput = z.object({
 export const ListMessagesQuery = z.object({
   before: z.string().regex(/^\d+$/).optional(),
   after: z.string().regex(/^\d+$/).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(40),
+  limit: z.coerce.number().int().min(1).max(500).default(40),
 });
 
 export const CallStartInput = z.object({

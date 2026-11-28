@@ -50,7 +50,6 @@ struct MessageRow: View {
                             replyQuote(replyId)
                         }
                         content
-                        uploadStatus
                     }
                         .padding(.horizontal, mediaOnly ? 0 : 10)
                         .padding(.vertical, mediaOnly ? 0 : 7)
@@ -126,49 +125,11 @@ struct MessageRow: View {
     }
 
     private var footerStamp: String {
-        if message.id.hasPrefix("local-"), message.clientId.flatMap({ model.uploads[$0] }) == nil {
+        if message.attachments.contains(where: { model.uploads[$0.id] != nil }) {
             return "Sending…"
         }
+        if message.id.hasPrefix("local-") { return "Sending…" }
         return VeilFormat.clock(message.createdAt)
-    }
-
-    @ViewBuilder private var uploadStatus: some View {
-        if let clientId = message.clientId, let upload = model.uploads[clientId] {
-            HStack(spacing: 6) {
-                if let failed = upload.failed {
-                    Text("Upload failed · tap to retry")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(VeilTheme.danger)
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.retryUpload(clientId) }
-                    Spacer(minLength: 6)
-                } else {
-                    ProgressView(value: Double(upload.completed), total: Double(max(upload.total, 1)))
-                        .progressViewStyle(.circular)
-                        .controlSize(.mini)
-                        .tint(VeilTheme.violet)
-                    Text("Uploading \(upload.completed)/\(upload.total)")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted)
-                    Spacer(minLength: 6)
-                }
-                Button {
-                    model.cancelUpload(clientId)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(VeilTheme.muted)
-                        .frame(width: 22, height: 22)
-                        .background(VeilTheme.elevated.opacity(0.9), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Cancel upload")
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
     }
 
     @ViewBuilder private func replyQuote(_ id: String) -> some View {
@@ -221,10 +182,10 @@ struct MessageRow: View {
         case "image", "video":
             VStack(alignment: .leading, spacing: 7) {
                 if message.attachments.count > 1 {
-                    MediaGrid(attachments: message.attachments)
+                    MediaGrid(attachments: message.attachments, clientId: message.clientId)
                 } else {
                     ForEach(message.attachments) { attachment in
-                        MediaAttachmentView(attachment: attachment)
+                        MediaAttachmentView(attachment: attachment, clientId: message.clientId)
                     }
                 }
                 if let caption = message.body.caption, !caption.isEmpty {
@@ -237,10 +198,10 @@ struct MessageRow: View {
         case "file", "audio":
             VStack(alignment: .leading, spacing: 6) {
                 if message.attachments.count > 1 {
-                    MediaGrid(attachments: message.attachments)
+                    MediaGrid(attachments: message.attachments, clientId: message.clientId)
                 } else {
                     ForEach(message.attachments) { attachment in
-                        MediaAttachmentView(attachment: attachment)
+                        MediaAttachmentView(attachment: attachment, clientId: message.clientId)
                     }
                 }
                 if let caption = message.body.caption, !caption.isEmpty {
