@@ -275,9 +275,15 @@ impl Core {
                     #[serde(rename_all = "camelCase")]
                     struct Args { conversation_id: String, #[serde(default)] before: Option<String>, #[serde(default = "default_limit")] limit: i64 }
                     let args: Args = parse(args)?;
-                    let page = self.api.messages(&args.conversation_id, args.before.as_deref(), args.limit).await?;
+                    // Fetch the page and the conversation together; opening a
+                    // chat used to wait for two serial round trips.
+                    let (page, conversation) = tokio::join!(
+                        self.api.messages(&args.conversation_id, args.before.as_deref(), args.limit),
+                        self.api.conversation(&args.conversation_id),
+                    );
+                    let page = page?;
                     Ok(serde_json::to_value(OpenResult {
-                        conversation: self.api.conversation(&args.conversation_id).await.ok(),
+                        conversation: conversation.ok(),
                         messages: page.messages,
                         has_more: page.has_more,
                     })?)

@@ -292,7 +292,6 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     }
     val messages = model.messages[conversation.id].orEmpty()
     val listState = rememberLazyListState()
-    val hasMore = model.hasMore[conversation.id] == true
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
 
@@ -313,7 +312,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         lastSeenMessage = latest
         if (first || nearBottom) {
             delay(16)
-            val target = messages.size - 1 + if (hasMore) 1 else 0
+            val target = messages.size - 1
             // Jump instead of animating six screens of history on every new
             // message; the animation was a visible source of jank.
             listState.scrollToItem(target.coerceAtLeast(0))
@@ -362,8 +361,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             val index = messages.indexOfFirst { it.id == id }
             if (index < 0) return
             scope.launch {
-                val extra = if (hasMore) 1 else 0
-                listState.animateScrollToItem((index + extra).coerceAtLeast(0))
+                listState.animateScrollToItem(index.coerceAtLeast(0))
                 highlighted = id
             }
         }
@@ -373,21 +371,6 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            if (hasMore) {
-                item(key = "older") {
-                    TextButton(
-                        onClick = { model.loadOlder(conversation.id) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (model.loadingConversation == conversation.id) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = VeilMuted)
-                        } else {
-                            Text("Load earlier messages", color = VeilMuted, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-
             itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
                 if (index == 0 || !VeilFormat.sameDay(messages[index - 1].createdAt, message.createdAt)) {
                     DayDivider(VeilFormat.dayLabel(message.createdAt))

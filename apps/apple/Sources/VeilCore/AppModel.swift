@@ -202,7 +202,7 @@ public final class AppModel: ObservableObject {
         do {
             let result = try await core.sendDecodable(OpenResult.self, command: "chat.open", [
                 "conversationId": id,
-                "limit": 60,
+                "limit": 150,
             ])
             messages[id] = merge(messages[id] ?? [], result.messages).sorted(by: messageOrder)
             hasMore[id] = result.hasMore
@@ -210,6 +210,25 @@ public final class AppModel: ObservableObject {
             await markRead(id)
         } catch {
             errorMessage = error.localizedDescription
+            return
+        }
+        // Pull the rest of the history while the conversation is on screen, so
+        // there is no "load earlier" step.
+        var guardCount = 0
+        while hasMore[id] == true, guardCount < 12, let first = messages[id]?.first?.seq {
+            guardCount += 1
+            do {
+                let page = try await core.sendDecodable(MessagePage.self, command: "chat.older", [
+                    "conversationId": id,
+                    "before": first,
+                    "limit": 400,
+                ])
+                messages[id] = merge(messages[id] ?? [], page.messages).sorted(by: messageOrder)
+                hasMore[id] = page.hasMore
+                if page.messages.isEmpty { break }
+            } catch {
+                break
+            }
         }
     }
 

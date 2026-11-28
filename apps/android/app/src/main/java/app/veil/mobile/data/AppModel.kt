@@ -301,12 +301,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             loadingConversation = id
             try {
-                val result = call<OpenResult>("chat.open", mapOf("conversationId" to id, "limit" to 60))
-                val merged = ((messages[id] ?: emptyList()) + result.messages)
-                    .associateBy { it.id }
-                    .values
-                    .sortedBy { it.seq.toLongOrNull() ?: 0L }
-                messages = messages + (id to merged)
+                val result = call<OpenResult>("chat.open", mapOf("conversationId" to id, "limit" to 150))
+                mergeHistory(id, result.messages)
                 hasMore = hasMore + (id to result.hasMore)
                 result.conversation?.let(::replaceConversation)
                 markRead(id)
@@ -315,7 +311,29 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 loadingConversation = null
             }
+            // Everything else arrives in the background, so opening a DM shows
+            // its whole history without a "load earlier" tap.
+            var guard = 0
+            while (hasMore[id] == true && guard < 12) {
+                guard += 1
+                val before = messages[id]?.firstOrNull()?.seq ?: break
+                val page = runCatching {
+                    call<MessagePage>("chat.older", mapOf("conversationId" to id, "before" to before, "limit" to 400))
+                }.getOrNull() ?: break
+                mergeHistory(id, page.messages)
+                hasMore = hasMore + (id to page.hasMore)
+                if (!page.hasMore || page.messages.isEmpty()) break
+            }
         }
+    }
+
+    private fun mergeHistory(id: String, incoming: List<Message>) {
+        if (incoming.isEmpty()) return
+        val merged = ((messages[id] ?: emptyList()) + incoming)
+            .associateBy { it.id }
+            .values
+            .sortedBy { it.seq.toLongOrNull() ?: 0L }
+        messages = messages + (id to merged)
     }
 
     fun loadOlder(id: String) {

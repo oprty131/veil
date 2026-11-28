@@ -113,25 +113,6 @@ struct ConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if model.hasMore[conversation.id] == true {
-                        Button {
-                            Task { await model.loadOlder(conversation.id) }
-                        } label: {
-                            HStack(spacing: 7) {
-                                if model.loadingConversation == conversation.id {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "arrow.up.circle")
-                                }
-                                Text("Load earlier messages")
-                            }
-                            .font(.system(.caption, design: .rounded, weight: .medium))
-                            .foregroundStyle(VeilTheme.muted)
-                            .padding(.vertical, 13)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                         if index == 0 || !sameDay(messages[index - 1], message) {
                             DayDivider(iso: message.createdAt)

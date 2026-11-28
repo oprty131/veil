@@ -98,6 +98,15 @@ struct EmbedCard: View {
                         .font(.system(size: 10, design: .rounded))
                         .foregroundStyle(VeilTheme.muted)
                 }
+            } else if let destination = URL(string: url) {
+                Link(destination: destination) {
+                    Text("Open link")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(VeilTheme.violet)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
             }
         }
         .task(id: url) {

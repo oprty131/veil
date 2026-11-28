@@ -19,11 +19,12 @@ struct MediaAttachmentView: View {
     @State private var displayURL: URL?
     @State private var showViewer = false
     @State private var failed = false
+    @State private var probedSize: CGSize?
 
     /// Discord-like media card: fill most of the chat width, never a full
     /// portrait screen. iOS previously rendered videos at their natural size,
     /// so a phone clip filled the whole window.
-    private var cardSize: CGSize { sizeOverride ?? mediaSize }
+    private var cardSize: CGSize { sizeOverride ?? probedSize ?? mediaSize }
 
     private var mediaSize: CGSize {
         #if os(macOS)
@@ -41,7 +42,7 @@ struct MediaAttachmentView: View {
             h = maxHeight
             w = h * CGFloat(width) / CGFloat(height)
         }
-        return CGSize(width: max(150, w), height: max(110, h))
+        return CGSize(width: max(60, w), height: max(40, h))
     }
 
     var body: some View {
@@ -70,6 +71,10 @@ struct MediaAttachmentView: View {
         }
         .task(id: attachment.id) {
             failed = false
+            probedSize = nil
+            if attachment.width == nil, attachment.isVideo, let remote = remotePlaybackURL {
+                probedSize = await Self.videoCardSize(remote)
+            }
             if attachment.isVideo, let remote = remotePlaybackURL {
                 // Video starts immediately over HTTP range requests instead of
                 // waiting for the Rust core to download the whole file first.
@@ -84,6 +89,24 @@ struct MediaAttachmentView: View {
         .veilImageCover(isPresented: $showViewer) {
             viewer
         }
+    }
+
+    private static func videoCardSize(_ url: URL) async -> CGSize? {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform) else { return nil }
+        let size = natural.applying(transform)
+        let width = abs(size.width)
+        let height = abs(size.height)
+        guard width > 0, height > 0 else { return nil }
+        var w = min(316, width)
+        var h = w * height / width
+        if h > 330 {
+            h = 330
+            w = h * width / height
+        }
+        return CGSize(width: max(140, w), height: max(110, h))
     }
 
     @ViewBuilder private var viewer: some View {

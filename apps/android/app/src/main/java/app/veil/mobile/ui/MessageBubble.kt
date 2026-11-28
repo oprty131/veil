@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -128,6 +129,27 @@ private fun mediaWidth(attachment: Attachment): androidx.compose.ui.unit.Dp =
  * the bubble, the height from the real aspect ratio, capped so a tall phone
  * clip still fits on screen. No cropping, no letterboxing.
  */
+/** Shrink a natural size into the card limits without ever changing its shape. */
+private fun fitCard(
+    naturalWidth: androidx.compose.ui.unit.Dp,
+    naturalHeight: androidx.compose.ui.unit.Dp,
+): Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> {
+    val maxWidth = 340.dp
+    val maxHeight = 440.dp
+    if (naturalWidth <= 0.dp || naturalHeight <= 0.dp) return maxWidth to (maxWidth * 9f / 16f)
+    var w = naturalWidth
+    var h = naturalHeight
+    if (w > maxWidth) {
+        h = h * (maxWidth / w)
+        w = maxWidth
+    }
+    if (h > maxHeight) {
+        w = w * (maxHeight / h)
+        h = maxHeight
+    }
+    return w to h
+}
+
 private fun mediaCardSize(attachment: Attachment): Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> {
     val maxWidth = mediaWidth(attachment)
     val maxHeight = 440.dp
@@ -288,9 +310,7 @@ fun MessageBubble(
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp,
                             )
-                            if (singleLink.matches(text.trim())) {
-                                LinkEmbed(text.trim(), model)
-                            }
+                            firstLink(text)?.let { link -> LinkEmbed(link, model) }
                         }
                         else -> Unit
                     }
@@ -431,7 +451,14 @@ private fun UploadStatus(upload: app.veil.mobile.data.UploadState, onCancel: () 
     }
 }
 
+private val anyLink = Regex("https?://[^\\s]+")
 private val singleLink = Regex("^https?://\\S+$")
+
+/** First supported-looking link in a message, even when it has a caption. */
+private fun firstLink(text: String): String? {
+    val match = anyLink.find(text) ?: return null
+    return match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':', '\'')
+}
 
 @Composable
 private fun LinkEmbed(text: String, model: AppModel) {
@@ -471,7 +498,7 @@ private fun LinkEmbed(text: String, model: AppModel) {
                     Image(
                         bitmap = frame.asImageBitmap(),
                         contentDescription = resolved.title,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -509,6 +536,25 @@ private fun LinkEmbed(text: String, model: AppModel) {
             CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = VeilMuted)
             Spacer(Modifier.width(6.dp))
             Text("Loading preview…", color = VeilMuted, fontSize = 10.sp)
+        }
+        else -> {
+            val context = LocalContext.current
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(VeilElevated.copy(alpha = 0.5f))
+                    .clickable {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(text)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+            ) {
+                Text("Open link", color = VeilViolet, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -638,17 +684,38 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
                 localPath.startsWith("file://") -> Uri.parse(localPath)
                 else -> File(localPath)
             }
-            val (cardWidth, cardHeight) = mediaCardSize(attachment)
-            AsyncImage(
-                model = imageModel,
-                contentDescription = attachment.filename,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .size(cardWidth, cardHeight)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.10f))
-                    .clickable { viewer = true },
-            )
+            val painter = coil.compose.rememberAsyncImagePainter(model = imageModel)
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val intrinsic = painter.intrinsicSize
+            val card: Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp>? = when {
+                attachment.width != null && attachment.height != null -> mediaCardSize(attachment)
+                intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f -> with(density) {
+                    fitCard(intrinsic.width.toDp(), intrinsic.height.toDp())
+                }
+                else -> null
+            }
+            if (card != null) {
+                Image(
+                    painter = painter,
+                    contentDescription = attachment.filename,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(card.first, card.second)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.10f))
+                        .clickable { viewer = true },
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(240.dp, 160.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilMuted)
+                }
+            }
             if (viewer) {
                 ImageViewerDialog(model = imageModel, filename = attachment.filename) { viewer = false }
             }
@@ -701,21 +768,26 @@ private fun VideoAttachment(path: String, attachment: Attachment) {
             thumbnail = withContext(Dispatchers.IO) { VideoThumbnails.loadNow(path) }
         }
     }
-    val (videoWidth, videoHeight) = mediaCardSize(attachment)
+    val frame = thumbnail
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val videoCard = when {
+        attachment.width != null && attachment.height != null -> mediaCardSize(attachment)
+        frame != null -> with(density) { fitCard(frame.width.toDp(), frame.height.toDp()) }
+        else -> 300.dp to 180.dp
+    }
     Box(
         modifier = Modifier
-            .size(videoWidth, videoHeight)
+            .size(videoCard.first, videoCard.second)
             .clip(RoundedCornerShape(14.dp))
             .background(Color.Black.copy(alpha = 0.18f))
             .clickable { playing = true },
         contentAlignment = Alignment.Center,
     ) {
-        val frame = thumbnail
         if (frame != null) {
             Image(
                 bitmap = frame.asImageBitmap(),
                 contentDescription = "Video",
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -726,7 +798,7 @@ private fun VideoAttachment(path: String, attachment: Attachment) {
                     .crossfade(true)
                     .build(),
                 contentDescription = "Video",
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }

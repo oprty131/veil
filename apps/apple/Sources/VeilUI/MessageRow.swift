@@ -199,12 +199,12 @@ struct MessageRow: View {
         .onTapGesture { onJump?(id) }
     }
 
-    static func singleLink(_ text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"),
-              !trimmed.contains(" "),
-              URL(string: trimmed) != nil else { return nil }
-        return trimmed
+    static func firstLink(_ text: String) -> String? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..., in: text)
+        return detector.firstMatch(in: text, options: [], range: range)?.url?.absoluteString
     }
 
     private static func snippet(_ message: Message) -> String {
@@ -265,7 +265,7 @@ struct MessageRow: View {
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                if let link = Self.singleLink(text) {
+                if let link = Self.firstLink(text) {
                     EmbedCard(url: link)
                 }
             } else {
