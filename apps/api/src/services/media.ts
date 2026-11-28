@@ -35,6 +35,83 @@ function kindFor(mime: string, filename = ""): "image" | "video" | "audio" | "fi
   return "file";
 }
 
+/**
+ * Store an already-downloaded file (social link media) the same way a chat
+ * upload is stored: Telegram first, B2 second, local disk only when nothing
+ * else is configured. The temporary file is removed afterwards.
+ */
+export async function storeLocalFile(
+  filePath: string,
+  filename: string,
+  mime: string,
+  uploaderId: string,
+): Promise<UploadedAttachment> {
+  const info = await stat(filePath);
+  const bytes = Number(info.size);
+  if (!bytes) throw badRequest("Empty media file");
+  if (bytes > config.maxUploadBytes) throw badRequest("That video is too large to cache");
+  const digest = await new Promise<string>((resolve, reject) => {
+    const hash = createHash("sha256");
+    createReadStream(filePath)
+      .on("data", (chunk) => hash.update(chunk))
+      .on("end", () => resolve(hash.digest("hex")))
+      .on("error", reject);
+  });
+  const safe = safeName(filename);
+  let storage = "local";
+  let key = "embed/" + digest + (path.extname(safe) || ".mp4");
+
+  if (telegramGatewayEnabled()) {
+    const sent = await uploadToTelegramGateway({
+      path: filePath,
+      filename: safe,
+      mime,
+      bytes,
+      attachmentId: digest.slice(0, 32),
+    });
+    storage = "telegram";
+    key = "tg:" + sent.botId + ":" + sent.messageId;
+  } else if (b2Enabled()) {
+    await b2Put(key, createReadStream(filePath), mime, bytes);
+    storage = "b2";
+  } else {
+    const absolute = storagePath(key);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    await rename(filePath, absolute);
+    return {
+      id: digest.slice(0, 32),
+      kind: kindFor(mime, safe),
+      filename: safe,
+      mime,
+      bytes,
+      width: null,
+      height: null,
+      durationMs: null,
+      url: "/v1/media/" + digest.slice(0, 32),
+      sha256: digest,
+    };
+  }
+
+  const row = await one<{ id: string }>(
+    "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
+      "values ($1,$2,$3,$4,$5,$6,$7,$8) returning id",
+    [uploaderId, kindFor(mime, safe), safe, mime, bytes, storage, key, digest],
+  );
+  if (!row) throw new Error("failed to record cached media");
+  return {
+    id: row.id,
+    kind: kindFor(mime, safe),
+    filename: safe,
+    mime,
+    bytes,
+    width: null,
+    height: null,
+    durationMs: null,
+    url: "/v1/media/" + row.id,
+    sha256: digest,
+  };
+}
+
 export function storagePath(key: string): string {
   const resolved = path.resolve(config.mediaDir, key);
   if (!resolved.startsWith(path.resolve(config.mediaDir) + path.sep)) throw badRequest("Invalid storage key");
