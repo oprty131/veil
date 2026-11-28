@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import AVFoundation
 import VeilCore
 #if os(macOS)
 import AppKit
@@ -50,6 +51,8 @@ struct EmbedCard: View {
     @State private var info: EmbedInfo?
     @State private var loading = true
     @State private var playing = false
+    @State private var poster: CGImage?
+    @State private var aspect: CGFloat = 16.0 / 9.0
 
     var body: some View {
         Group {
@@ -57,28 +60,37 @@ struct EmbedCard: View {
                 Button {
                     playing = true
                 } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color(hex: 0x0B0714))
-                            .frame(width: 34, height: 34)
-                            .background(VeilTheme.violet, in: Circle())
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Play video")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundStyle(VeilTheme.text)
-                            Text(info.title)
-                                .font(.system(size: 10, design: .rounded))
-                                .foregroundStyle(VeilTheme.muted)
-                                .lineLimit(1)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.black.opacity(0.22))
+                        if let poster {
+                            Image(decorative: poster, scale: 1)
+                                .resizable()
+                                .scaledToFill()
                         }
-                        Spacer(minLength: 4)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 46, height: 46)
+                            .background(.black.opacity(0.5), in: Circle())
                     }
-                    .padding(9)
-                    .frame(maxWidth: 300, alignment: .leading)
-                    .background(VeilTheme.violet.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(width: 300, height: 300 / max(aspect, 0.5))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .task(id: info.url) {
+                    if let media = URL(string: info.url) {
+                        let asset = AVURLAsset(url: media)
+                        let generator = AVAssetImageGenerator(asset: asset)
+                        generator.appliesPreferredTrackTransform = true
+                        if let image = try? await generator.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image {
+                            poster = image
+                            if image.width > 0, image.height > 0 {
+                                aspect = CGFloat(image.width) / CGFloat(image.height)
+                            }
+                        }
+                    }
+                }
             } else if loading {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)

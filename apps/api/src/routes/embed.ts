@@ -83,6 +83,32 @@ export function registerEmbedRoutes(app: FastifyInstance, deps: { cache: Cache }
     const cached = await deps.cache.get<Record<string, unknown>>(key).catch(() => null);
     if (cached) return cached;
 
+    // Preferred path: the Oracle gateway downloads the clip once and serves a
+    // seekable mp4. Cobalt's tunnel is a one-shot stream without range support,
+    // which is why phones called it "unplayable".
+    const gateway = config.telegramGateway.fallbackUrl.replace(/\/$/, "");
+    if (gateway && config.telegramGateway.secret) {
+      try {
+        const stored = await fetch(gateway + "/internal/embed", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-veil-origin-secret": config.telegramGateway.secret,
+          },
+          body: JSON.stringify({ url: input.url }),
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (stored.ok) {
+          const data = (await stored.json()) as { url?: string; bytes?: number };
+          if (data.url) {
+            return { status: "ok" as const, kind: "video" as const, url: data.url, bytes: data.bytes ?? null };
+          }
+        }
+      } catch {
+        // fall through to the direct cobalt tunnel below
+      }
+    }
+
     const body = JSON.stringify({
       url: input.url,
       videoQuality: "720",

@@ -123,6 +123,26 @@ private fun mediaAspect(attachment: Attachment): Float {
 private fun mediaWidth(attachment: Attachment): androidx.compose.ui.unit.Dp =
     if (isPortrait(attachment)) 258.dp else 344.dp
 
+/**
+ * Explicit card size that keeps the picture's own shape: the width comes from
+ * the bubble, the height from the real aspect ratio, capped so a tall phone
+ * clip still fits on screen. No cropping, no letterboxing.
+ */
+private fun mediaCardSize(attachment: Attachment): Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> {
+    val maxWidth = mediaWidth(attachment)
+    val maxHeight = 440.dp
+    val width = attachment.width ?: 0
+    val height = attachment.height ?: 0
+    if (width <= 0 || height <= 0) return maxWidth to (maxWidth * 9f / 16f)
+    var w = maxWidth
+    var h = w * height.toFloat() / width.toFloat()
+    if (h > maxHeight) {
+        h = maxHeight
+        w = h * width.toFloat() / height.toFloat()
+    }
+    return w to h
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
@@ -425,28 +445,59 @@ private fun LinkEmbed(text: String, model: AppModel) {
     val resolved = info
     when {
         resolved != null -> {
-            Row(
+            var poster by remember(resolved.url) { mutableStateOf<Bitmap?>(null) }
+            var aspect by remember(resolved.url) { mutableStateOf(16f / 9f) }
+            LaunchedEffect(resolved.url) {
+                withContext(Dispatchers.IO) {
+                    val frame = VideoThumbnails.loadNow(resolved.url)
+                    if (frame != null) {
+                        poster = frame
+                        aspect = frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f)
+                    }
+                }
+            }
+            val cardWidth = 300.dp
+            val cardHeight = cardWidth / aspect.coerceIn(0.55f, 2f)
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 320.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(VeilViolet.copy(alpha = 0.12f))
-                    .clickable { playing = true }
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .size(cardWidth, cardHeight)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.22f))
+                    .clickable { playing = true },
+                contentAlignment = Alignment.Center,
             ) {
+                val frame = poster
+                if (frame != null) {
+                    Image(
+                        bitmap = frame.asImageBitmap(),
+                        contentDescription = resolved.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = VeilViolet)
+                }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(46.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(VeilViolet),
+                        .background(Color.Black.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play link", tint = Color(0xFF100A1C), modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play link", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
-                Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Play video", color = VeilText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(resolved.title, color = VeilMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (frame != null) {
+                    Text(
+                        "Video",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(7.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
             }
             if (playing) VideoPlayerDialog(resolved.url) { playing = false }
@@ -587,16 +638,15 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
                 localPath.startsWith("file://") -> Uri.parse(localPath)
                 else -> File(localPath)
             }
+            val (cardWidth, cardHeight) = mediaCardSize(attachment)
             AsyncImage(
                 model = imageModel,
                 contentDescription = attachment.filename,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .widthIn(max = mediaWidth(attachment))
-                    .fillMaxWidth()
-                    .aspectRatio(mediaAspect(attachment))
-                    .heightIn(max = 430.dp)
+                    .size(cardWidth, cardHeight)
                     .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.10f))
                     .clickable { viewer = true },
             )
             if (viewer) {
@@ -651,12 +701,10 @@ private fun VideoAttachment(path: String, attachment: Attachment) {
             thumbnail = withContext(Dispatchers.IO) { VideoThumbnails.loadNow(path) }
         }
     }
+    val (videoWidth, videoHeight) = mediaCardSize(attachment)
     Box(
         modifier = Modifier
-            .widthIn(max = mediaWidth(attachment))
-            .fillMaxWidth()
-            .aspectRatio(mediaAspect(attachment))
-            .heightIn(max = 430.dp)
+            .size(videoWidth, videoHeight)
             .clip(RoundedCornerShape(14.dp))
             .background(Color.Black.copy(alpha = 0.18f))
             .clickable { playing = true },

@@ -11,6 +11,7 @@ import re
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from contextlib import asynccontextmanager
@@ -349,6 +350,16 @@ async def lifespan(app: FastAPI):
 
 
 COBALT_URL = os.environ.get("VEIL_COBALT_URL", "http://127.0.0.1:9000").rstrip("/")
+EMBED_DIR = Path(os.environ.get("VEIL_EMBED_DIR", "/var/lib/veil-telegram/embed"))
+EMBED_PUBLIC_BASE = os.environ.get("VEIL_EMBED_PUBLIC_BASE", "https://media-origin.peeky.cc/embed").rstrip("/")
+EMBED_MAX_BYTES = int(os.environ.get("VEIL_EMBED_MAX_BYTES", str(260 * 1024 * 1024)))
+EMBED_ALLOWED = {
+    "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "twitter.com", "x.com",
+    "reddit.com", "redd.it", "facebook.com", "fb.watch", "vimeo.com", "dailymotion.com",
+    "dai.ly", "twitch.tv", "soundcloud.com", "pinterest.com", "bilibili.com",
+    "snapchat.com", "tumblr.com", "ok.ru", "rutube.ru", "streamable.com", "loom.com", "bsky.app",
+}
+_embed_locks: dict[str, asyncio.Lock] = {}
 
 
 def _cobalt_forward(path: str, query: str, method: str, headers: dict, body: bytes):
@@ -384,6 +395,89 @@ def _cobalt_forward(path: str, query: str, method: str, headers: dict, body: byt
 
 app = FastAPI(title="Veil Telegram Media Gateway", lifespan=lifespan)
 
+
+
+@app.post("/internal/embed")
+async def embed_media(request: Request):
+    """Resolve a social link with cobalt and cache the file for range playback.
+
+    Cobalt's tunnel is a one-shot stream without seek support, which made
+    phones report "unplayable". Downloading once and serving the mp4 with
+    range requests fixes playback, seeking and poster extraction.
+    """
+    require_origin(request)
+    body = await request.json()
+    url = str(body.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="bad url")
+    host = (urllib.parse.urlsplit(url).hostname or "").lower().removeprefix("www.")
+    if not any(host == entry or host.endswith("." + entry) for entry in EMBED_ALLOWED):
+        raise HTTPException(status_code=400, detail="unsupported host")
+
+    digest = hashlib.sha256(url.encode()).hexdigest()[:32]
+    EMBED_DIR.mkdir(parents=True, exist_ok=True)
+    target = EMBED_DIR / (digest + ".mp4")
+    public = EMBED_PUBLIC_BASE + "/" + target.name
+    if target.exists() and target.stat().st_size > 0:
+        return {"url": public, "bytes": target.stat().st_size, "cached": True}
+
+    lock = _embed_locks.setdefault(digest, asyncio.Lock())
+    async with lock:
+        if target.exists() and target.stat().st_size > 0:
+            return {"url": public, "bytes": target.stat().st_size, "cached": True}
+        resolved = await asyncio.to_thread(
+            _cobalt_resolve, {"url": url, "videoQuality": "1080", "youtubeVideoCodec": "h264"}
+        )
+        if not resolved:
+            raise HTTPException(status_code=502, detail="could not resolve that link")
+        data = await asyncio.to_thread(_download_capped, resolved, EMBED_MAX_BYTES)
+        if data is None:
+            raise HTTPException(status_code=502, detail="download failed or file too large")
+        payload, size = data
+        temp = target.with_suffix(".part")
+        temp.write_bytes(payload)
+        temp.replace(target)
+        return {"url": public, "bytes": size, "cached": False}
+
+
+def _cobalt_resolve(payload: dict) -> Optional[str]:
+    request = urllib.request.Request(
+        COBALT_URL + "/",
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={"accept": "application/json", "content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read().decode())
+    except Exception as error:  # noqa: BLE001 - surface as a soft failure
+        log.warning("cobalt resolve failed: %s", error)
+        return None
+    if result.get("status") not in ("tunnel", "redirect"):
+        log.info("cobalt status %s", result.get("status"))
+        return None
+    return result.get("url")
+
+
+def _download_capped(url: str, limit: int):
+    sink = bytearray()
+    request = urllib.request.Request(url, headers={"user-agent": "Veil/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            while True:
+                chunk = response.read(512 * 1024)
+                if not chunk:
+                    break
+                sink.extend(chunk)
+                if len(sink) > limit:
+                    return None
+    except Exception as error:  # noqa: BLE001
+        log.warning("cobalt download failed: %s", error)
+        return None
+    # A tiny body is usually an error page, not a video.
+    if len(sink) < 10_000 or not sink[4:8] == b"ftyp":
+        return None
+    return bytes(sink), len(sink)
 
 @app.api_route("/cobalt/{path:path}", methods=["GET", "POST", "HEAD"])
 async def cobalt_proxy(path: str, request: Request):

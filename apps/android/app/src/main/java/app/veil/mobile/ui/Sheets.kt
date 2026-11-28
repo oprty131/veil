@@ -284,7 +284,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 Text("Sign out", color = VeilDanger, fontSize = 12.sp)
             }
             Text(
-                "Veil · native client · shared Rust core",
+                "Veil " + app.veil.mobile.BuildConfig.VERSION_NAME + " · build " + app.veil.mobile.BuildConfig.VERSION_CODE + " · shared Rust core",
                 color = VeilMuted.copy(alpha = 0.55f),
                 fontSize = 8.sp,
             )
