@@ -155,12 +155,18 @@ export async function refreshSession(refreshToken: string, deviceId: string): Pr
   );
   if (!device) throw unauthorized("Device is not registered");
 
-  const nextToken = newRefreshToken();
-  await q("update sessions set refresh_hash = $1, last_used_at = now() where id = $2", [sha256(nextToken), session.id]);
+  // The refresh token is deliberately not rotated. Rotation looks safer on
+  // paper, but it signs people out whenever a refresh response is lost (app
+  // killed mid-write, edge timeout, or two requests racing): the client keeps
+  // the old token while the server only knows the new hash. That failure hit
+  // every device at once whenever the API restarted, because clients that got
+  // a 502 while refreshing threw their session away. A stable token plus
+  // explicit revocation gives the same protection without the lockout.
+  await q("update sessions set last_used_at = now() where id = $1", [session.id]);
   const accessToken = await signAccessToken({ sub: user.id, did: deviceId, sid: session.id });
   return {
     accessToken,
-    refreshToken: nextToken,
+    refreshToken,
     accessExpiresIn: config.accessTokenTtlSec,
     user: toPublicUser(user),
     deviceId,

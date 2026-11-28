@@ -204,6 +204,14 @@ impl Api {
         self.request(Method::GET, "/v1/archive/status", None).await
     }
 
+    pub async fn edit_message(&self, id: &str, text: &str) -> Result<Message, CoreError> {
+        self.request(
+            Method::PATCH,
+            &format!("/v1/messages/{id}"),
+            Some(json!({ "text": text })),
+        ).await
+    }
+
     pub async fn delete_message(&self, id: &str) -> Result<Message, CoreError> {
         self.request(Method::DELETE, &format!("/v1/messages/{id}"), None).await
     }
@@ -449,33 +457,55 @@ impl Api {
         let _guard = self.refresh_lock.lock().await;
         let current = match self.require_session() { Ok(value) => value, Err(_) => return false };
         if current.access_token != before { return true; }
-        let body = json!({ "refreshToken": current.refresh_token, "deviceId": current.device_id });
-        let response = match self.client.post(self.url("/v1/auth/refresh").unwrap_or_else(|_| Url::parse("http://invalid").unwrap()))
-            .json(&body).send().await {
+        let url = match self.url("/v1/auth/refresh") {
             Ok(value) => value,
             Err(_) => return false,
         };
-        if response.status() != StatusCode::OK {
-            self.set_session(None);
-            self.emit("session.expired", json!({}));
-            return false;
-        }
-        match response.json::<AuthTokens>().await {
-            Ok(tokens) => {
-                let next = Session {
-                    base_url: current.base_url,
-                    access_token: tokens.access_token,
-                    refresh_token: tokens.refresh_token,
-                    device_id: tokens.device_id,
-                    user: tokens.user,
-                };
-                self.set_session(Some(next.clone()));
-                if let Ok(value) = serde_json::to_value(&next) { self.emit("session.updated", value); }
-                true
+        let body = json!({ "refreshToken": current.refresh_token, "deviceId": current.device_id });
+        for attempt in 0..4u32 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(400 * (1 << (attempt - 1)) as u64)).await;
             }
-            Err(_) => false,
+            let response = match self.client.post(url.clone()).json(&body).send().await {
+                Ok(value) => value,
+                // A dropped connection says nothing about the session. Keep it
+                // and let the next attempt (or the caller) try again.
+                Err(_) => continue,
+            };
+            let status = response.status();
+            if status == StatusCode::OK {
+                return match response.json::<AuthTokens>().await {
+                    Ok(tokens) => {
+                        let next = Session {
+                            base_url: current.base_url,
+                            access_token: tokens.access_token,
+                            refresh_token: tokens.refresh_token,
+                            device_id: tokens.device_id,
+                            user: tokens.user,
+                        };
+                        self.set_session(Some(next.clone()));
+                        if let Ok(value) = serde_json::to_value(&next) { self.emit("session.updated", value); }
+                        true
+                    }
+                    Err(_) => false,
+                };
+            }
+            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                // Another task may have refreshed while this call waited for the
+                // lock; only sign out when the server rejects the token we hold.
+                if let Ok(latest) = self.require_session() {
+                    if latest.access_token != current.access_token { return true; }
+                }
+                self.set_session(None);
+                self.emit("session.expired", json!({}));
+                return false;
+            }
+            // 5xx, 429, edge errors: the session is still valid, the server is
+            // just busy or restarting. Never sign the user out for these.
         }
+        false
     }
+
 }
 
 fn network_error(error: reqwest::Error) -> CoreError {

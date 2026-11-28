@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Reply
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -64,6 +67,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -94,6 +100,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
+/** Discord-like card ratio: fill the bubble width, clamp extreme shapes. */
+private fun mediaAspect(attachment: Attachment): Float {
+    val width = attachment.width ?: return 16f / 9f
+    val height = attachment.height ?: return 16f / 9f
+    if (width <= 0 || height <= 0) return 16f / 9f
+    return (width.toFloat() / height.toFloat()).coerceIn(0.82f, 1.9f)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(message: Message, conversation: Conversation, model: AppModel) {
@@ -118,7 +132,7 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
         }
         Column(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 330.dp),
+            modifier = Modifier.widthIn(max = if (message.attachments.isNotEmpty()) 344.dp else 330.dp),
         ) {
             if (!mine) {
                 Text(
@@ -149,6 +163,16 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                         ),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    if (!deleted && message.replyTo != null) {
+                        val target = model.selectedMessages.firstOrNull { it.id == message.replyTo }
+                        ReplyQuote(
+                            name = target?.senderId?.let { id ->
+                                conversation.members.firstOrNull { it.id == id }?.displayName
+                            } ?: "Message",
+                            snippet = target?.let { replySnippet(it) } ?: "Original message",
+                            onOpen = null,
+                        )
+                    }
                     if (!deleted) {
                         message.attachments.forEach { attachment ->
                             AttachmentView(attachment, model)
@@ -178,9 +202,34 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                     if (!deleted && caption != null && message.attachments.isNotEmpty()) {
                         Text(caption, color = VeilText.copy(alpha = 0.9f), fontSize = 12.sp)
                     }
+                    val clientId = message.clientId
+                    val upload = clientId?.let { model.uploads[it] }
+                    if (upload != null) {
+                        UploadStatus(upload, onCancel = { model.cancelUpload(upload.uploadId) }, onRetry = { model.retryUpload(upload.uploadId) })
+                    }
                 }
 
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!deleted) {
+                        DropdownMenuItem(
+                            text = { Text("Reply", fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Outlined.Reply, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                model.reply(message)
+                                menu = false
+                            },
+                        )
+                    }
+                    if (mine && !deleted && message.attachments.isEmpty() && text != null) {
+                        DropdownMenuItem(
+                            text = { Text("Edit message", fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                model.startEdit(message)
+                                menu = false
+                            },
+                        )
+                    }
                     if (!deleted && text != null) {
                         DropdownMenuItem(
                             text = { Text("Copy text", fontSize = 12.sp) },
@@ -204,10 +253,78 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                 }
             }
 
-            val sending = message.id.startsWith("local-")
+            val uploading = message.clientId?.let { model.uploads.containsKey(it) } == true
+            val sending = message.id.startsWith("local-") && !uploading
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (sending) "Sending…" else VeilFormat.clock(message.createdAt), color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
+                val stamp = when {
+                    sending -> "Sending…"
+                    message.editedAt != null -> VeilFormat.clock(message.createdAt) + " · edited"
+                    else -> VeilFormat.clock(message.createdAt)
+                }
+                Text(stamp, color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
             }
+        }
+    }
+}
+
+private fun replySnippet(message: Message): String =
+    message.body.text ?: message.body.caption ?: when {
+        message.attachments.any { it.isAudio } -> "Voice message"
+        message.attachments.any { it.isVideo } -> "Video"
+        message.attachments.any { it.isImage } -> "Photo"
+        message.attachments.isNotEmpty() -> message.attachments.first().filename
+        else -> "Message"
+    }
+
+@Composable
+private fun ReplyQuote(name: String, snippet: String, onOpen: (() -> Unit)?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .then(if (onOpen != null) Modifier.clickable { onOpen() } else Modifier)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(2.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(VeilViolet),
+        )
+        Spacer(Modifier.width(7.dp))
+        Column {
+            Text(name, color = VeilViolet, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(snippet, color = VeilMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun UploadStatus(upload: app.veil.mobile.data.UploadState, onCancel: () -> Unit, onRetry: () -> Unit) {
+    val failed = upload.failed != null
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (failed) app.veil.mobile.ui.theme.VeilDanger.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.05f))
+            .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (failed) "Upload failed · tap to retry" else "Uploading ${upload.completed} of ${upload.total}…",
+            color = if (failed) app.veil.mobile.ui.theme.VeilDanger else VeilMuted,
+            fontSize = 10.sp,
+            modifier = Modifier.weight(1f).then(if (failed) Modifier.clickable { onRetry() } else Modifier),
+        )
+        if (!failed) {
+            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.6.dp, color = VeilViolet)
+            Spacer(Modifier.width(6.dp))
+        }
+        IconButton(onClick = onCancel, modifier = Modifier.size(24.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Cancel upload", tint = VeilMuted, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -222,7 +339,8 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
     LaunchedEffect(attachment.id) {
         // Play videos directly from the signed, range-capable URL. Downloading
         // the whole file first made large videos look broken and delayed playback.
-        if ((attachment.isVideo || attachment.isImage) && attachment.url.startsWith("http")) {
+        val local = attachment.url.startsWith("content://") || attachment.url.startsWith("file://")
+        if (local || ((attachment.isVideo || attachment.isImage) && attachment.url.startsWith("http"))) {
             path = attachment.url
             failed = false
         } else {
@@ -245,22 +363,27 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
         }
         localPath == null -> Text("Attachment unavailable", color = VeilMuted, fontSize = 11.sp)
         attachment.isImage -> {
-            val imageModel: Any = if (localPath.startsWith("http")) localPath else File(localPath)
+            val imageModel: Any = when {
+                localPath.startsWith("http") || localPath.startsWith("content://") -> localPath
+                localPath.startsWith("file://") -> Uri.parse(localPath)
+                else -> File(localPath)
+            }
             AsyncImage(
                 model = imageModel,
                 contentDescription = attachment.filename,
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .widthIn(max = 340.dp)
-                    .heightIn(max = 380.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .fillMaxWidth()
+                    .aspectRatio(mediaAspect(attachment))
+                    .heightIn(max = 360.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { viewer = true },
             )
             if (viewer) {
                 ImageViewerDialog(model = imageModel, filename = attachment.filename) { viewer = false }
             }
         }
-        attachment.isVideo -> key(localPath) { VideoAttachment(localPath) }
+        attachment.isVideo -> key(localPath) { VideoAttachment(localPath, attachment) }
         attachment.isAudio -> key(localPath) { AudioAttachment(localPath) }
         else -> FileCard(attachment, localPath, context)
     }
@@ -299,7 +422,7 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
 }
 
 @Composable
-private fun VideoAttachment(path: String) {
+private fun VideoAttachment(path: String, attachment: Attachment) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
     var thumbnail by remember(path) { mutableStateOf(VideoThumbnails.cached(path)) }
@@ -311,14 +434,13 @@ private fun VideoAttachment(path: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .aspectRatio(mediaAspect(attachment))
+            .heightIn(max = 360.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.Black.copy(alpha = 0.18f))
             .clickable { playing = true },
         contentAlignment = Alignment.Center,
     ) {
-        // Coil's video decoder gives the card an immediate poster frame instead
-        // of the black box VideoView showed until playback began.
         val frame = thumbnail
         if (frame != null) {
             Image(
@@ -341,12 +463,26 @@ private fun VideoAttachment(path: String) {
         }
         Box(
             modifier = Modifier
-                .size(46.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.Black.copy(alpha = 0.55f)),
+                .background(Color.Black.copy(alpha = 0.5f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(30.dp))
+        }
+        val duration = attachment.durationMs
+        if (duration != null && duration > 0) {
+            Text(
+                VeilFormat.duration(duration.toInt()),
+                color = Color.White,
+                fontSize = 9.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+            )
         }
     }
     if (playing) VideoPlayerDialog(path) { playing = false }
@@ -418,10 +554,10 @@ private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
                 ActiveMedia.video?.pause()
                 ActiveMedia.pauseAudio()
                 ExoPlayer.Builder(context).build().apply {
-                    val uri = if (path.startsWith("http://") || path.startsWith("https://")) {
-                        Uri.parse(path)
-                    } else {
-                        Uri.fromFile(File(path))
+                    val uri = when {
+                        path.startsWith("http://") || path.startsWith("https://") ||
+                            path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                        else -> Uri.fromFile(File(path))
                     }
                     setMediaItem(MediaItem.fromUri(uri))
                     prepare()
@@ -462,7 +598,10 @@ private fun AudioAttachment(path: String) {
     var playing by remember { mutableStateOf(false) }
     val player = remember(path) {
         ExoPlayer.Builder(context).build().apply {
-            val uri = if (path.startsWith("http://") || path.startsWith("https://")) Uri.parse(path) else Uri.fromFile(File(path))
+            val uri = when {
+                path.startsWith("http") || path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                else -> Uri.fromFile(File(path))
+            }
             setMediaItem(MediaItem.fromUri(uri))
             prepare()
         }
@@ -489,55 +628,81 @@ private fun AudioAttachment(path: String) {
         while (true) {
             position = runCatching { player.currentPosition }.getOrDefault(0)
             duration = runCatching { player.duration.coerceAtLeast(0) }.getOrDefault(0)
-            delay(200)
+            delay(150)
         }
     }
-    Column(
-        modifier = Modifier
-            .widthIn(max = 280.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.16f))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = {
-                    if (playing) {
-                        player.pause()
-                        playing = false
-                        if (ActiveMedia.audio === player) ActiveMedia.audio = null
-                    } else {
-                        // Only one clip may sound at a time: a voice message
-                        // pauses any playing video and the previous voice note.
-                        ActiveMedia.video?.pause()
-                        ActiveMedia.audio?.let { if (it !== player) it.pause() }
-                        ActiveMedia.audio = player
-                        player.play()
-                        playing = true
-                    }
-                },
-                modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (playing) "Pause voice message" else "Play voice message",
-                    tint = VeilViolet,
-                )
-            }
-            Spacer(Modifier.width(5.dp))
-            Text("Voice message", color = VeilText, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
-            Text(VeilFormat.duration(position.toInt()), color = VeilMuted, fontSize = 9.sp)
+    val bars = remember(path) { waveformBars(path) }
+    val total = if (duration > 0) duration else 1L
+    val progress = (position.toFloat() / total).coerceIn(0f, 1f)
+
+    fun toggle() {
+        if (playing) {
+            player.pause()
+            playing = false
+            if (ActiveMedia.audio === player) ActiveMedia.audio = null
+        } else {
+            ActiveMedia.video?.pause()
+            ActiveMedia.audio?.let { if (it !== player) it.pause() }
+            ActiveMedia.audio = player
+            player.play()
+            playing = true
         }
-        Slider(
-            value = position.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
-            onValueChange = {
-                player.seekTo(it.toLong())
-                position = it.toLong()
-            },
-            valueRange = 0f..duration.toFloat().coerceAtLeast(1f),
-            modifier = Modifier.height(20.dp),
-        )
+    }
+
+    fun seek(fraction: Float) {
+        val target = (total * fraction.coerceIn(0f, 1f)).toLong()
+        player.seekTo(target)
+        position = target
+    }
+
+    Row(
+        modifier = Modifier
+            .widthIn(max = 262.dp)
+            .width(238.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black.copy(alpha = 0.14f))
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(50))
+                .background(VeilViolet)
+                .clickable { toggle() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "Pause voice message" else "Play voice message",
+                tint = Color(0xFF100A1C),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Waveform(
+                progress = progress,
+                bars = bars,
+                playedColor = VeilViolet,
+                restColor = VeilMuted.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .pointerInput(total) {
+                        detectTapGestures { offset -> seek(offset.x / size.width) }
+                    }
+                    .pointerInput(total) {
+                        detectHorizontalDragGestures { change, _ -> seek(change.position.x / size.width) }
+                    },
+            )
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(VeilFormat.duration(position.toInt()), color = VeilText.copy(alpha = 0.9f), fontSize = 9.sp)
+                Spacer(Modifier.weight(1f))
+                Text(VeilFormat.duration(duration.toInt().coerceAtLeast(0)), color = VeilMuted, fontSize = 9.sp)
+            }
+        }
     }
 }
 

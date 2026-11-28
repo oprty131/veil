@@ -43,6 +43,11 @@ public enum VeilFormat {
         return formatter.string(from: date)
     }
 
+    public static func duration(milliseconds: Int) -> String {
+        let total = max(0, milliseconds / 1000)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     public static func bytes(_ value: Int) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file

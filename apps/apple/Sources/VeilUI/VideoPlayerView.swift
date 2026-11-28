@@ -27,7 +27,7 @@ private typealias VideoPoster = UIImage
 struct VeilVideoPlayer: View {
     let url: URL
     let mime: String
-    var maxWidth: CGFloat = 420
+    var size: CGSize = CGSize(width: 320, height: 180)
 
     @StateObject private var engine = VeilPlayerEngine()
     @State private var expanded = false
@@ -55,9 +55,8 @@ struct VeilVideoPlayer: View {
                     .frame(width: 44, height: 44)
                     .background(.black.opacity(0.52), in: Circle())
             }
-            .frame(maxWidth: maxWidth)
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .task(id: url) {

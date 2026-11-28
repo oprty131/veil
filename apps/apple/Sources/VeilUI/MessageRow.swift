@@ -43,7 +43,13 @@ struct MessageRow: View {
                         .padding(.vertical, 8)
                         .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
                 } else {
-                    content
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let replyId = message.replyTo {
+                            replyQuote(replyId)
+                        }
+                        content
+                        uploadStatus
+                    }
                         .padding(.horizontal, mediaOnly ? 0 : 10)
                         .padding(.vertical, mediaOnly ? 0 : 7)
                         .background {
@@ -62,7 +68,7 @@ struct MessageRow: View {
                 }
 
                 HStack(spacing: 5) {
-                    Text(message.id.hasPrefix("local-") ? "Sending…" : VeilFormat.clock(message.createdAt))
+                    Text(footerStamp)
                         .font(.system(size: 8, design: .rounded))
                         .foregroundStyle(VeilTheme.muted.opacity(0.65))
                     if message.editedAt != nil {
@@ -79,6 +85,20 @@ struct MessageRow: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .contextMenu {
+            if !deleted {
+                Button {
+                    model.reply(to: message)
+                } label: {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+            }
+            if !deleted, mine, message.attachments.isEmpty, let text = message.body.text, !text.isEmpty {
+                Button {
+                    model.startEdit(message)
+                } label: {
+                    Label("Edit message", systemImage: "pencil")
+                }
+            }
             if !deleted, let text = message.body.text, !text.isEmpty {
                 Button("Copy text") { PlatformPasteboard.copy(text) }
             }
@@ -90,6 +110,84 @@ struct MessageRow: View {
                 }
             }
         }
+    }
+
+    private var footerStamp: String {
+        if message.id.hasPrefix("local-"), message.clientId.flatMap({ model.uploads[$0] }) == nil {
+            return "Sending…"
+        }
+        return VeilFormat.clock(message.createdAt)
+    }
+
+    @ViewBuilder private var uploadStatus: some View {
+        if let clientId = message.clientId, let upload = model.uploads[clientId] {
+            HStack(spacing: 6) {
+                if let failed = upload.failed {
+                    Text("Upload failed · tap to retry")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(VeilTheme.danger)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.retryUpload(clientId) }
+                    Spacer(minLength: 6)
+                } else {
+                    ProgressView().controlSize(.mini)
+                    Text("Uploading \(upload.completed) of \(upload.total)…")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                    Spacer(minLength: 6)
+                }
+                Button {
+                    model.cancelUpload(clientId)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(VeilTheme.muted)
+                        .frame(width: 22, height: 22)
+                        .background(VeilTheme.elevated.opacity(0.9), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel upload")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    @ViewBuilder private func replyQuote(_ id: String) -> some View {
+        let target = model.messages[message.conversationId]?.first { $0.id == id }
+        let name = target?.senderId == model.me
+            ? "You"
+            : (conversation.members.first { $0.id == target?.senderId }?.displayName ?? "Message")
+        HStack(spacing: 7) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(VeilTheme.violet)
+                .frame(width: 2, height: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(.system(size: 10, design: .rounded, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .lineLimit(1)
+                Text(target.map(Self.snippet) ?? "Original message")
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private static func snippet(_ message: Message) -> String {
+        if let text = message.body.text, !text.isEmpty { return text }
+        if let caption = message.body.caption, !caption.isEmpty { return caption }
+        if message.attachments.contains(where: { $0.isAudio }) { return "Voice message" }
+        if message.attachments.contains(where: { $0.isVideo }) { return "Video" }
+        if message.attachments.contains(where: { $0.isImage }) { return "Photo" }
+        return message.attachments.first?.filename ?? "Message"
     }
 
     @ViewBuilder private var content: some View {

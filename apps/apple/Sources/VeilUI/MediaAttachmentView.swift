@@ -18,6 +18,28 @@ struct MediaAttachmentView: View {
     @State private var showViewer = false
     @State private var failed = false
 
+    /// Discord-like media card: fill most of the chat width, never a full
+    /// portrait screen. iOS previously rendered videos at their natural size,
+    /// so a phone clip filled the whole window.
+    private var mediaSize: CGSize {
+        #if os(macOS)
+        let maxWidth: CGFloat = 380
+        #else
+        let maxWidth = min(316.0, UIScreen.main.bounds.width * 0.78)
+        #endif
+        let maxHeight: CGFloat = 330
+        guard let width = attachment.width, let height = attachment.height, width > 0, height > 0 else {
+            return CGSize(width: maxWidth, height: maxWidth * 9 / 16)
+        }
+        var w = maxWidth
+        var h = w * CGFloat(height) / CGFloat(width)
+        if h > maxHeight {
+            h = maxHeight
+            w = h * CGFloat(width) / CGFloat(height)
+        }
+        return CGSize(width: max(150, w), height: max(110, h))
+    }
+
     var body: some View {
         Group {
             if failed {
@@ -70,7 +92,8 @@ struct MediaAttachmentView: View {
         if attachment.isImage {
             if let image {
                 imageView(image)
-                    .frame(maxWidth: 420, maxHeight: 420)
+                    .frame(width: mediaSize.width, height: mediaSize.height)
+                    .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .onTapGesture { showViewer = true }
@@ -88,7 +111,7 @@ struct MediaAttachmentView: View {
             }
         } else if attachment.isVideo {
             VStack(alignment: .leading, spacing: 6) {
-                VeilVideoPlayer(url: url, mime: attachment.mime)
+                VeilVideoPlayer(url: url, mime: attachment.mime, size: mediaSize)
             }
         } else if attachment.isAudio {
             VeilAudioPlayer(url: url)
@@ -101,7 +124,7 @@ struct MediaAttachmentView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(VeilTheme.elevated.opacity(0.65))
-                .frame(width: 220, height: 150)
+                .frame(width: mediaSize.width, height: mediaSize.height)
             ProgressView().tint(VeilTheme.violet)
         }
     }
@@ -224,57 +247,119 @@ private struct VeilAudioPlayer: View {
     @State private var playing = false
     @State private var position = 0.0
     @State private var duration = 1.0
-    private let timer = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
+    @State private var dragging = false
+    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
+    private var bars: [CGFloat] { VoiceBars.heights(seed: url.lastPathComponent) }
 
     var body: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 9) {
-                Button {
-                    if player == nil {
-                        player = try? AVAudioPlayer(contentsOf: url)
-                        player?.prepareToPlay()
-                        duration = max(player?.duration ?? 1, 0.1)
-                    }
-                    if playing { player?.pause() } else { player?.play() }
-                    playing.toggle()
-                } label: {
-                    Image(systemName: playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(VeilTheme.violet)
-                        .frame(width: 30, height: 30)
-                        .background(VeilTheme.violet.opacity(0.14), in: Circle())
-                }
-                .buttonStyle(.plain)
-                Image(systemName: "waveform")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(VeilTheme.violet)
-                Text("Voice message")
-                    .font(.system(.caption, design: .rounded))
-                    .foregroundStyle(VeilTheme.text)
-                Spacer()
-                Text(String(format: "%d:%02d", Int(position) / 60, Int(position) % 60))
-                    .font(.system(size: 9, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
+        HStack(spacing: 10) {
+            Button(action: toggle) {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x0B0714))
+                    .frame(width: 36, height: 36)
+                    .background(VeilTheme.violet, in: Circle())
             }
-            Slider(value: $position, in: 0...max(duration, 0.1)) { editing in
-                if !editing {
-                    player?.currentTime = position
-                    if playing { player?.play() }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 3) {
+                VoiceWaveform(bars: bars, progress: duration > 0 ? position / duration : 0) { fraction in
+                    seek(fraction)
+                }
+                .frame(height: 26)
+                HStack(spacing: 0) {
+                    Text(VeilFormat.duration(milliseconds: Int(position * 1000)))
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.text.opacity(0.9))
+                    Spacer(minLength: 8)
+                    Text(VeilFormat.duration(milliseconds: Int(duration * 1000)))
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
                 }
             }
-            .tint(VeilTheme.violet)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(VeilTheme.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onAppear {
-            player = try? AVAudioPlayer(contentsOf: url)
-            player?.prepareToPlay()
-            duration = max(player?.duration ?? 1, 0.1)
-        }
+        .padding(.vertical, 8)
+        .frame(width: 236)
+        .background(Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear(perform: prepare)
         .onReceive(timer) { _ in
-            if let player { position = player.currentTime }
+            guard let player, !dragging else { return }
+            position = player.currentTime
+            if playing && !player.isPlaying { playing = false }
         }
         .onDisappear { player?.stop() }
+    }
+
+    private func prepare() {
+        guard player == nil else { return }
+        player = try? AVAudioPlayer(contentsOf: url)
+        player?.prepareToPlay()
+        duration = max(player?.duration ?? 1, 0.1)
+    }
+
+    private func toggle() {
+        prepare()
+        if playing {
+            player?.pause()
+            playing = false
+        } else {
+            if player?.currentTime ?? 0 >= duration - 0.05 { player?.currentTime = 0 }
+            player?.play()
+            playing = true
+        }
+    }
+
+    private func seek(_ fraction: Double) {
+        prepare()
+        let clamped = min(max(fraction, 0), 1)
+        position = clamped * duration
+        player?.currentTime = position
+    }
+}
+
+/// Stable pseudo-random bars so a clip always draws the same waveform.
+enum VoiceBars {
+    static func heights(seed: String, count: Int = 34) -> [CGFloat] {
+        var state = UInt64(bitPattern: Int64(seed.hashValue | 1))
+        return (0..<count).map { _ in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let value = Double((state >> 33) & 0x7fff) / 32767.0
+            return CGFloat(0.28 + value * 0.72)
+        }
+    }
+}
+
+struct VoiceWaveform: View {
+    let bars: [CGFloat]
+    let progress: Double
+    var onSeek: ((Double) -> Void)? = nil
+    @State private var width: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { geo in
+            Canvas { context, size in
+                guard !bars.isEmpty else { return }
+                let gap: CGFloat = 2.5
+                let barWidth = max(1.5, (size.width - gap * CGFloat(bars.count - 1)) / CGFloat(bars.count))
+                for (index, value) in bars.enumerated() {
+                    let height = size.height * value
+                    let x = CGFloat(index) * (barWidth + gap)
+                    let rect = CGRect(x: x, y: (size.height - height) / 2, width: barWidth, height: height)
+                    let played = (Double(index) + 0.5) / Double(bars.count) <= progress
+                    context.fill(
+                        Path(roundedRect: rect, cornerRadius: barWidth / 2),
+                        with: .color(played ? VeilTheme.violet : VeilTheme.muted.opacity(0.4))
+                    )
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if let onSeek { onSeek(min(max(value.location.x / max(geo.size.width, 1), 0), 1)) }
+                    }
+            )
+        }
     }
 }

@@ -85,6 +85,19 @@ struct ComposerView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
             }
+            if let reply = model.replyingTo {
+                composerBanner(
+                    title: "Replying to " + (reply.senderId == model.me ? "yourself" : (conversation.members.first { $0.id == reply.senderId }?.displayName ?? "message")),
+                    snippet: snippet(reply)
+                ) { model.cancelReply() }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            }
+            if let edit = model.editing {
+                composerBanner(title: "Editing message", snippet: edit.body.text ?? "") { model.cancelEdit() }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+            }
             if !pending.isEmpty {
                 pendingRow
                     .padding(.horizontal, 16)
@@ -140,7 +153,7 @@ struct ComposerView: View {
                             .fill(LinearGradient(colors: [Color(hex: 0xC4B5FD), VeilTheme.violet],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                             .frame(width: 38, height: 38)
-                        Image(systemName: "arrow.up")
+                        Image(systemName: model.editing != nil ? "checkmark" : "arrow.up")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(Color(hex: 0x0B0714))
                     }
@@ -154,11 +167,11 @@ struct ComposerView: View {
             .padding(.vertical, 12)
             .background(.ultraThinMaterial.opacity(0.65))
         }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url):
+            case .success(let urls):
                 showAttachments = false
-                stageFile(url, kind: fileKind(url))
+                for url in urls { stageFile(url, kind: fileKind(url)) }
             case .failure(let error):
                 model.errorMessage = error.localizedDescription
             }
@@ -181,12 +194,14 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
-        pending.isEmpty ? "Message \(conversation.displayTitle(me: model.me))" : "Add a caption…"
+        if model.editing != nil { return "Edit message" }
+        if !pending.isEmpty { return "Add a caption…" }
+        if model.replyingTo != nil { return "Reply" }
+        return "Message \(conversation.displayTitle(me: model.me))"
     }
 
     private var canSend: Bool {
-        (!pending.isEmpty || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && !model.isUploading
+        !pending.isEmpty || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var pendingRow: some View {
@@ -269,10 +284,13 @@ struct ComposerView: View {
                 trayLabel("Photo or video", icon: "photo.on.rectangle")
             }
             Button {
-                showAttachments = false
-                showFileImporter = true
+                // Present after the tray settles; presenting while the tray is
+                // being dismissed is what swallowed the picker on iOS.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                    showFileImporter = true
+                }
             } label: {
-                trayLabel("File", icon: "doc")
+                trayLabel("Files", icon: "doc")
             }
             .buttonStyle(.plain)
             Spacer(minLength: 0)
@@ -291,22 +309,65 @@ struct ComposerView: View {
 
     private func send() {
         guard canSend else { return }
+        if model.editing != nil {
+            let text = model.draft
+            showAttachments = false
+            Task { await model.submitEdit(text) }
+            return
+        }
         showAttachments = false
         if !pending.isEmpty {
-            let items = pending
-            let caption = model.draft
-            let outgoing = items.map {
-                AppModel.OutgoingAttachment(url: $0.url, kind: $0.kind, filename: $0.name)
+            let outgoing = pending.map {
+                AppModel.OutgoingAttachment(url: $0.url, kind: $0.kind, filename: $0.name, size: $0.size.map(Int.init))
             }
-            Task {
-                if await model.sendAttachments(outgoing, caption: caption) {
-                    pending.removeAll()
-                    model.draft = ""
-                }
-            }
+            model.sendAttachments(outgoing, caption: model.draft, replyTo: model.replyingTo)
+            // The core owns these files now (it deletes them when the upload
+            // finishes or is cancelled), so only drop the references here.
+            pending.removeAll()
+            preview = nil
+            model.draft = ""
         } else {
             Task { await model.sendDraft() }
         }
+    }
+
+    private func snippet(_ message: Message) -> String {
+        if let text = message.body.text, !text.isEmpty { return text }
+        if let caption = message.body.caption, !caption.isEmpty { return caption }
+        if message.attachments.contains(where: { $0.isAudio }) { return "Voice message" }
+        if message.attachments.contains(where: { $0.isVideo }) { return "Video" }
+        if message.attachments.contains(where: { $0.isImage }) { return "Photo" }
+        return message.attachments.first?.filename ?? "Message"
+    }
+
+    private func composerBanner(title: String, snippet: String, onCancel: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(VeilTheme.violet)
+                .frame(width: 2, height: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10, design: .rounded, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .lineLimit(1)
+                Text(snippet)
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 22, height: 22)
+                    .background(VeilTheme.elevated, in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(VeilTheme.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func importPhoto(_ item: PhotosPickerItem) async {
@@ -403,38 +464,33 @@ private struct VoicePreviewRow: View {
     @State private var playing = false
     @State private var position = 0.0
     @State private var duration = 1.0
-    private let timer = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
+    @State private var dragging = false
+    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
+    private var bars: [CGFloat] { VoiceBars.heights(seed: url.lastPathComponent) }
 
     var body: some View {
-        HStack(spacing: 9) {
-            Button {
-                if player == nil {
-                    player = try? AVAudioPlayer(contentsOf: url)
-                    player?.prepareToPlay()
-                    duration = max(player?.duration ?? 1, 0.1)
-                }
-                if playing { player?.pause() } else { player?.play() }
-                playing.toggle()
-            } label: {
+        HStack(spacing: 10) {
+            Button(action: toggle) {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(VeilTheme.violet)
-                    .frame(width: 32, height: 32)
-                    .background(VeilTheme.violet.opacity(0.14), in: Circle())
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x0B0714))
+                    .frame(width: 36, height: 36)
+                    .background(VeilTheme.violet, in: Circle())
             }
             .buttonStyle(.plain)
 
-            Slider(value: $position, in: 0...max(duration, 0.1)) { editing in
-                if !editing {
+            VStack(alignment: .leading, spacing: 3) {
+                VoiceWaveform(bars: bars, progress: min(max(position / max(duration, 0.1), 0), 1)) { fraction in
+                    prepare()
+                    position = fraction * duration
                     player?.currentTime = position
-                    if playing { player?.play() }
                 }
+                .frame(height: 24)
+                Text("Voice message · \(VeilFormat.duration(milliseconds: Int(position * 1000))) / \(VeilFormat.duration(milliseconds: Int(duration * 1000)))")
+                    .font(.system(size: 9, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
             }
-            .tint(VeilTheme.violet)
 
-            Text(String(format: "%d:%02d", Int(position) / 60, Int(position) % 60))
-                .font(.system(size: 9, design: .rounded))
-                .foregroundStyle(VeilTheme.muted)
             Button(action: onCancel) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
@@ -452,16 +508,32 @@ private struct VoicePreviewRow: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(VeilTheme.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onAppear {
-            player = try? AVAudioPlayer(contentsOf: url)
-            player?.prepareToPlay()
-            duration = max(player?.duration ?? 1, 0.1)
-        }
+        .padding(.vertical, 8)
+        .background(VeilTheme.violet.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear(perform: prepare)
         .onReceive(timer) { _ in
-            if let player { position = player.currentTime }
+            guard let player, !dragging else { return }
+            position = player.currentTime
+            if playing && !player.isPlaying { playing = false }
         }
         .onDisappear { player?.stop() }
+    }
+
+    private func prepare() {
+        guard player == nil else { return }
+        player = try? AVAudioPlayer(contentsOf: url)
+        player?.prepareToPlay()
+        duration = max(player?.duration ?? 1, 0.1)
+    }
+
+    private func toggle() {
+        prepare()
+        if playing {
+            player?.pause()
+            playing = false
+        } else {
+            player?.play()
+            playing = true
+        }
     }
 }

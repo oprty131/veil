@@ -9,6 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.filled.Pause
@@ -64,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,16 +135,16 @@ fun Composer(model: AppModel) {
     }
 
     fun submit() {
-        if (model.isUploading) return
+        if (model.editing != null) {
+            model.submitEdit(model.draft)
+            return
+        }
         if (pending.isNotEmpty()) {
-            val items = pending.toList()
-            val caption = model.draft
-            scope.launch {
-                if (model.sendAttachments(items, caption)) {
-                    pending.clear()
-                    model.draft = ""
-                }
-            }
+            // The bubble appears instantly; the upload runs behind it with its
+            // own progress and an X to cancel.
+            model.sendAttachments(pending.toList(), model.draft, model.replyingTo)
+            pending.clear()
+            model.draft = ""
         } else if (model.draft.isNotBlank()) {
             model.sendDraft()
         }
@@ -161,6 +168,23 @@ fun Composer(model: AppModel) {
                     file.delete()
                     voiceFile = null
                 },
+            )
+        }
+
+        model.replyingTo?.let { target ->
+            ReplyBanner(
+                title = "Replying to",
+                name = target.senderId?.let { id -> model.selectedConversation?.members?.firstOrNull { it.id == id }?.displayName } ?: "message",
+                snippet = target.body.text ?: target.body.caption ?: target.attachments.firstOrNull()?.filename ?: "Attachment",
+                onCancel = { model.cancelReply() },
+            )
+        }
+        model.editing?.let { target ->
+            ReplyBanner(
+                title = "Editing message",
+                name = "",
+                snippet = target.body.text.orEmpty(),
+                onCancel = { model.cancelEdit() },
             )
         }
 
@@ -298,7 +322,12 @@ fun Composer(model: AppModel) {
                 readOnly = model.isRecording,
                 placeholder = {
                     Text(
-                        if (pending.isNotEmpty()) "Add a caption…" else "Message",
+                        when {
+                            model.editing != null -> "Edit message"
+                            pending.isNotEmpty() -> "Add a caption…"
+                            model.replyingTo != null -> "Reply"
+                            else -> "Message"
+                        },
                         color = VeilMuted,
                         fontSize = 13.sp,
                     )
@@ -320,7 +349,7 @@ fun Composer(model: AppModel) {
 
             FilledIconButton(
                 onClick = { submit() },
-                enabled = (pending.isNotEmpty() || model.draft.isNotBlank()) && !model.isUploading,
+                enabled = pending.isNotEmpty() || model.draft.isNotBlank(),
                 modifier = Modifier.size(42.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = VeilViolet,
@@ -329,12 +358,50 @@ fun Composer(model: AppModel) {
                     disabledContentColor = VeilMuted,
                 ),
             ) {
-                Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(19.dp))
+                Icon(
+                    if (model.editing != null) Icons.Outlined.Check else Icons.Outlined.ArrowUpward,
+                    contentDescription = "Send",
+                    modifier = Modifier.size(19.dp),
+                )
             }
         }
     }
 }
 
+
+@Composable
+private fun ReplyBanner(title: String, name: String, snippet: String, onCancel: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(VeilElevated.copy(alpha = 0.6f))
+            .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(2.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(VeilViolet),
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                listOf(title, name).filter { it.isNotBlank() }.joinToString(" "),
+                color = VeilViolet,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(snippet, color = VeilMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Cancel", tint = VeilMuted, modifier = Modifier.size(15.dp))
+        }
+    }
+}
 
 @Composable
 private fun VoicePreviewRow(file: File, onSend: () -> Unit, onCancel: () -> Unit) {
@@ -352,41 +419,72 @@ private fun VoicePreviewRow(file: File, onSend: () -> Unit, onCancel: () -> Unit
         while (true) {
             position = runCatching { player.currentPosition }.getOrDefault(0)
             duration = runCatching { player.duration.coerceAtLeast(1) }.getOrDefault(duration)
-            delay(200)
+            delay(150)
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    val bars = remember(file.path) { waveformBars(file.path) }
+    val progress = (position.toFloat() / duration.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(VeilElevated.copy(alpha = 0.55f))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(VeilViolet.copy(alpha = 0.10f))
+            .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        IconButton(onClick = {
-            if (playing) player.pause() else player.start()
-            playing = !playing
-        }, modifier = Modifier.size(32.dp)) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(50))
+                .background(VeilViolet)
+                .clickable {
+                    if (playing) player.pause() else player.start()
+                    playing = !playing
+                },
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = if (playing) "Pause preview" else "Play preview",
-                tint = VeilViolet,
+                tint = Color(0xFF100A1C),
+                modifier = Modifier.size(18.dp),
             )
         }
-        Slider(
-            value = position.toFloat().coerceIn(0f, duration.toFloat()),
-            onValueChange = {
-                player.seekTo(it.toInt())
-                position = it.toInt()
-            },
-            valueRange = 0f..duration.toFloat(),
-            modifier = Modifier.weight(1f),
-        )
-        Text("${position / 1000}s", color = VeilMuted, fontSize = 9.sp)
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Waveform(
+                progress = progress,
+                bars = bars,
+                playedColor = VeilViolet,
+                restColor = VeilMuted.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .pointerInput(duration) {
+                        detectTapGestures { offset ->
+                            val target = (duration * (offset.x / size.width).coerceIn(0f, 1f)).toInt()
+                            player.seekTo(target)
+                            position = target
+                        }
+                    }
+                    .pointerInput(duration) {
+                        detectHorizontalDragGestures { change, _ ->
+                            val target = (duration * (change.position.x / size.width).coerceIn(0f, 1f)).toInt()
+                            player.seekTo(target)
+                            position = target
+                        }
+                    },
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Voice message · ${VeilFormat.duration(position)} / ${VeilFormat.duration(duration)}",
+                color = VeilMuted,
+                fontSize = 9.sp,
+            )
+        }
         IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Outlined.Close, contentDescription = "Discard voice message", tint = VeilMuted, modifier = Modifier.size(16.dp))
         }

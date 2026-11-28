@@ -17,8 +17,32 @@ use serde_json::{json, Value};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::runtime::Runtime;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadItem {
+    path: String,
+    filename: String,
+    mime: String,
+    kind: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadManyArgs {
+    conversation_id: String,
+    client_id: String,
+    #[serde(default)]
+    caption: Option<String>,
+    #[serde(default)]
+    reply_to: Option<String>,
+    #[serde(default)]
+    upload_id: Option<String>,
+    attachments: Vec<UploadItem>,
+}
 
 #[derive(Debug, Deserialize)]
 struct Request {
@@ -80,6 +104,7 @@ pub struct Core {
     runtime: Option<Runtime>,
     api: Api,
     realtime: Mutex<Option<RealtimeHandle>>,
+    uploads: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl Core {
@@ -91,7 +116,12 @@ impl Core {
             .build()
             .map_err(|e| CoreError::Io(e.to_string()))?;
         let api = Api::new(app_dir.join("media"), sink);
-        Ok(Arc::new(Self { runtime: Some(runtime), api, realtime: Mutex::new(None) }))
+        Ok(Arc::new(Self {
+            runtime: Some(runtime),
+            api,
+            realtime: Mutex::new(None),
+            uploads: Mutex::new(std::collections::HashMap::new()),
+        }))
     }
 
     fn emit(&self, event: &str, data: Value) {
@@ -112,6 +142,86 @@ impl Core {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
         let task = self.runtime.as_ref().unwrap().spawn(async move { realtime::run(core, flag, receiver).await });
         *self.realtime.lock().unwrap() = Some(RealtimeHandle { stop, task, sender });
+    }
+
+    fn spawn_upload_many(self: &Arc<Self>, args: UploadManyArgs, upload_id: String) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.uploads.lock().unwrap().insert(upload_id.clone(), Arc::clone(&cancel));
+        let core = Arc::clone(self);
+        let task_id = upload_id.clone();
+        self.runtime.as_ref().unwrap().spawn(async move {
+            let result = core.upload_many(args, Arc::clone(&cancel)).await;
+            core.uploads.lock().unwrap().remove(&task_id);
+            match result {
+                Ok(message) => core.emit(
+                    "upload.finished",
+                    json!({ "uploadId": task_id, "message": message }),
+                ),
+                Err(CoreError::Cancelled) => core.emit(
+                    "upload.cancelled",
+                    json!({ "uploadId": task_id }),
+                ),
+                Err(error) => core.emit(
+                    "upload.failed",
+                    json!({ "uploadId": task_id, "error": error.payload() }),
+                ),
+            }
+        });
+    }
+
+    async fn upload_many(&self, args: UploadManyArgs, cancel: Arc<AtomicBool>) -> Result<Message, CoreError> {
+        use std::time::Duration;
+        let total = args.attachments.len();
+        let mut ids = Vec::with_capacity(total);
+        let mut kind: Option<String> = None;
+        let mut mixed = false;
+        for (index, item) in args.attachments.iter().enumerate() {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(CoreError::Cancelled);
+            }
+            let mut upload = Box::pin(self.api.upload(
+                std::path::Path::new(&item.path),
+                &item.filename,
+                &item.mime,
+            ));
+            // Poll the cancel flag while the request is in flight. Dropping the
+            // future aborts the HTTP body, which is what the X button promises.
+            let attachment = loop {
+                tokio::select! {
+                    result = &mut upload => break result?,
+                    _ = tokio::time::sleep(Duration::from_millis(150)) => {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Err(CoreError::Cancelled);
+                        }
+                    }
+                }
+            };
+            ids.push(attachment.id);
+            match &kind {
+                None => kind = Some(item.kind.clone()),
+                Some(first) if *first != item.kind => mixed = true,
+                _ => {}
+            }
+            self.emit(
+                "upload.progress",
+                json!({
+                    "uploadId": args.upload_id.clone().unwrap_or_default(),
+                    "completed": index + 1,
+                    "total": total,
+                }),
+            );
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CoreError::Cancelled);
+        }
+        let payload = SendPayload {
+            client_id: args.client_id,
+            conversation_id: args.conversation_id,
+            kind: if mixed { "file".into() } else { kind.unwrap_or_else(|| "file".into()) },
+            body: MessageBody { caption: args.caption, attachment_ids: Some(ids), ..Default::default() },
+            reply_to: args.reply_to,
+        };
+        self.api.send(payload).await
     }
 
     fn dispatch(self: &Arc<Self>, request: Request) -> impl std::future::Future<Output = Result<Value, CoreError>> + '_ {
@@ -210,42 +320,45 @@ impl Core {
                     Ok(serde_json::to_value(message)?)
                 }
                 "message.uploadMany" => {
-                    #[derive(Deserialize)]
-                    #[serde(rename_all = "camelCase")]
-                    struct Item { path: String, filename: String, mime: String, kind: String }
-                    #[derive(Deserialize)]
-                    #[serde(rename_all = "camelCase")]
-                    struct Args {
-                        conversation_id: String,
-                        client_id: String,
-                        #[serde(default)] caption: Option<String>,
-                        attachments: Vec<Item>,
-                    }
-                    let args: Args = parse(args)?;
+                    let args: UploadManyArgs = parse(args)?;
                     if args.attachments.is_empty() {
                         return Err(CoreError::BadRequest("No attachments".into()));
                     }
-                    let mut ids = Vec::with_capacity(args.attachments.len());
-                    let mut kind: Option<String> = None;
-                    let mut mixed = false;
-                    for item in &args.attachments {
-                        let attachment = self.api.upload(std::path::Path::new(&item.path), &item.filename, &item.mime).await?;
-                        ids.push(attachment.id);
-                        match &kind {
-                            None => kind = Some(item.kind.clone()),
-                            Some(first) if *first != item.kind => mixed = true,
-                            _ => {}
+                    match args.upload_id.clone() {
+                        Some(upload_id) => {
+                            // The composer shows the message immediately and
+                            // watches for progress events, so the upload must
+                            // not block the command channel.
+                            self.spawn_upload_many(args, upload_id.clone());
+                            Ok(json!({ "uploadId": upload_id, "started": true }))
+                        }
+                        None => {
+                            let message = self
+                                .upload_many(args, Arc::new(AtomicBool::new(false)))
+                                .await?;
+                            Ok(serde_json::to_value(message)?)
                         }
                     }
-                    let payload = SendPayload {
-                        client_id: args.client_id,
-                        conversation_id: args.conversation_id,
-                        kind: if mixed { "file".into() } else { kind.unwrap_or_else(|| "file".into()) },
-                        body: MessageBody { caption: args.caption, attachment_ids: Some(ids), ..Default::default() },
-                        reply_to: None,
-                    };
-                    let message = self.api.send(payload).await?;
+                }
+                "message.edit" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String, text: String }
+                    let args: Args = parse(args)?;
+                    let message = self.api.edit_message(&args.id, &args.text).await?;
                     Ok(serde_json::to_value(message)?)
+                }
+                "message.cancelUpload" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { upload_id: String }
+                    let args: Args = parse(args)?;
+                    let flag = self.uploads.lock().unwrap().get(&args.upload_id).cloned();
+                    if let Some(flag) = flag {
+                        flag.store(true, Ordering::SeqCst);
+                        Ok(json!({ "ok": true }))
+                    } else {
+                        Ok(json!({ "ok": false }))
+                    }
                 }
                 "chat.read" => {
                     #[derive(Deserialize)]

@@ -42,6 +42,10 @@ public enum VeilEvent {
     case callRing(CallSummary)
     case callState(CallSummary)
     case callSignal(callId: String, from: String, data: [String: Any])
+    case uploadProgress(uploadId: String, completed: Int, total: Int)
+    case uploadFinished(uploadId: String, message: Message)
+    case uploadFailed(uploadId: String, reason: String)
+    case uploadCancelled(uploadId: String)
     case sessionExpired
     case realtimeConnected
     case realtimeDisconnected
@@ -89,6 +93,21 @@ public enum VeilEvent {
                 from: payload["from"] as? String ?? "",
                 data: payload["data"] as? [String: Any] ?? [:]
             )
+        case "upload.progress":
+            return .uploadProgress(
+                uploadId: payload["uploadId"] as? String ?? "",
+                completed: payload["completed"] as? Int ?? 0,
+                total: payload["total"] as? Int ?? 1
+            )
+        case "upload.finished":
+            if let frame = decode(EventFrame.self) {
+                return .uploadFinished(uploadId: payload["uploadId"] as? String ?? "", message: frame.message)
+            }
+        case "upload.failed":
+            let reason = (payload["error"] as? [String: Any])?["message"] as? String ?? "Upload failed"
+            return .uploadFailed(uploadId: payload["uploadId"] as? String ?? "", reason: reason)
+        case "upload.cancelled":
+            return .uploadCancelled(uploadId: payload["uploadId"] as? String ?? "")
         case "session.expired":
             return .sessionExpired
         case "realtime.connected":

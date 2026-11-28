@@ -31,6 +31,33 @@ public struct Attachment: Codable, Identifiable, Hashable, Sendable {
     public var isImage: Bool { kind == "image" }
     public var isVideo: Bool { kind == "video" }
     public var isAudio: Bool { kind == "audio" }
+
+    public init(id: String, kind: String, filename: String, mime: String, bytes: Int,
+                width: Int?, height: Int?, durationMs: Int?, url: String, sha256: String?) {
+        self.id = id
+        self.kind = kind
+        self.filename = filename
+        self.mime = mime
+        self.bytes = bytes
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.url = url
+        self.sha256 = sha256
+    }
+}
+
+/// Progress for an attachment message that is still uploading.
+public struct UploadState: Equatable, Sendable {
+    public let uploadId: String
+    public var total: Int
+    public var completed: Int = 0
+    public var failed: String? = nil
+
+    public init(uploadId: String, total: Int) {
+        self.uploadId = uploadId
+        self.total = total
+    }
 }
 
 public struct MessageBody: Codable, Hashable, Sendable {

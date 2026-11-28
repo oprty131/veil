@@ -15,6 +15,8 @@ pub enum CoreError {
     Decode(String),
     #[error("Not signed in")]
     SignedOut,
+    #[error("Upload cancelled")]
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -32,6 +34,7 @@ impl CoreError {
             CoreError::Io(message) => ErrorPayload { code: "io".into(), message: message.clone() },
             CoreError::Decode(message) => ErrorPayload { code: "decode".into(), message: message.clone() },
             CoreError::SignedOut => ErrorPayload { code: "unauthorized".into(), message: "Not signed in".into() },
+            CoreError::Cancelled => ErrorPayload { code: "cancelled".into(), message: "Upload cancelled".into() },
         }
     }
 }
