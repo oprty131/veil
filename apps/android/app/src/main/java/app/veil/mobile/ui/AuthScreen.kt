@@ -87,8 +87,6 @@ fun AuthScreen(model: AppModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(54.dp))
-            VeilLogo(78.dp)
-            Spacer(Modifier.height(18.dp))
             Text("Veil", color = VeilText, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
             Text(
                 "Private conversations, kept close.",
@@ -191,7 +189,7 @@ fun AuthScreen(model: AppModel) {
                         )
                     } else {
                         Text(
-                            if (signUp) "Create your Veil" else "Enter Veil",
+                            if (signUp) "Create your Veil" else "Log in",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
                         )

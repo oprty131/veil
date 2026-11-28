@@ -311,6 +311,16 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json(200, { ok: true });
+    if (url.pathname === "/upload") {
+      const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
+      if (!tunnel) return json(503, { ok: false, error: "upload tunnel not configured" });
+      const target = tunnel + "/internal/upload" + url.search;
+      return fetch(new Request(target, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+      }));
+    }
     if (url.pathname.startsWith("/m/")) return handleM(request, env, ctx);
     return json(404, { ok: false, error: "not found" });
   },

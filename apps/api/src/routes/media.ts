@@ -81,14 +81,17 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
   });
 
   app.post("/v1/media/upload-token", { preHandler: authenticate }, async (req) => {
-    const base = config.telegramGateway.fallbackUrl.replace(/\/$/, "");
-    if (!base || !/^https?:\/\//i.test(base)) return { url: "" };
+    const publicBase = config.telegramGateway.fallbackUrl.replace(/\/$/, "");
+    const uploadBase = config.telegramGateway.uploadUrl.replace(/\/$/, "");
+    if ((!publicBase && !uploadBase) || (!/^https?:\/\//i.test(publicBase) && !/^https?:\/\//i.test(uploadBase))) {
+      return { url: "" };
+    }
     const expires = Math.floor(Date.now() / 1000) + 10 * 60;
     const payload = JSON.stringify(["upload", req.auth!.sub, expires]);
     const secret = config.mediaPublic.signingSecret || config.jwtSecret;
     if (!secret) return { url: "" };
     const signature = createHmac("sha256", secret).update(payload).digest("base64url");
-    const url = new URL(base + "/internal/upload");
+    const url = new URL(uploadBase ? uploadBase : publicBase + "/internal/upload");
     url.searchParams.set("u", req.auth!.sub);
     url.searchParams.set("e", String(expires));
     url.searchParams.set("s", signature);

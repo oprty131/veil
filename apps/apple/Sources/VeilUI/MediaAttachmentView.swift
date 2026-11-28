@@ -220,39 +220,61 @@ struct MediaAttachmentView: View {
 
 private struct VeilAudioPlayer: View {
     let url: URL
-    @State private var player: AVPlayer?
+    @State private var player: AVAudioPlayer?
     @State private var playing = false
+    @State private var position = 0.0
+    @State private var duration = 1.0
+    private let timer = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                if player == nil { player = AVPlayer(url: url) }
-                if playing {
-                    player?.pause()
-                } else {
-                    player?.seek(to: .zero)
-                    player?.play()
+        VStack(spacing: 3) {
+            HStack(spacing: 9) {
+                Button {
+                    if player == nil {
+                        player = try? AVAudioPlayer(contentsOf: url)
+                        player?.prepareToPlay()
+                        duration = max(player?.duration ?? 1, 0.1)
+                    }
+                    if playing { player?.pause() } else { player?.play() }
+                    playing.toggle()
+                } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(VeilTheme.violet)
+                        .frame(width: 30, height: 30)
+                        .background(VeilTheme.violet.opacity(0.14), in: Circle())
                 }
-                playing.toggle()
-            } label: {
-                Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                .buttonStyle(.plain)
+                Image(systemName: "waveform")
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(VeilTheme.violet)
-                    .frame(width: 32, height: 32)
-                    .background(VeilTheme.violet.opacity(0.14), in: Circle())
+                Text("Voice message")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(VeilTheme.text)
+                Spacer()
+                Text(String(format: "%d:%02d", Int(position) / 60, Int(position) % 60))
+                    .font(.system(size: 9, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
             }
-            .buttonStyle(.plain)
-            Image(systemName: "waveform")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(VeilTheme.violet)
-            Text("Voice message")
-                .font(.system(.caption, design: .rounded))
-                .foregroundStyle(VeilTheme.text)
-                .lineLimit(1)
+            Slider(value: $position, in: 0...max(duration, 0.1)) { editing in
+                if !editing {
+                    player?.currentTime = position
+                    if playing { player?.play() }
+                }
+            }
+            .tint(VeilTheme.violet)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
         .background(VeilTheme.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onDisappear { player?.pause() }
+        .onAppear {
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+            duration = max(player?.duration ?? 1, 0.1)
+        }
+        .onReceive(timer) { _ in
+            if let player { position = player.currentTime }
+        }
+        .onDisappear { player?.stop() }
     }
 }

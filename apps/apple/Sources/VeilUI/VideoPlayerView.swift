@@ -18,6 +18,12 @@ private typealias PlatformViewRepresentable = UIViewRepresentable
 /// AVPlayer refuses WebM, so those clips get a small WKWebView player that
 /// keeps the same dark custom-control feel. MP4/MOV use AVPlayerLayer with
 /// controls we own instead of AVKit's system player.
+#if os(macOS)
+private typealias VideoPoster = NSImage
+#else
+private typealias VideoPoster = UIImage
+#endif
+
 struct VeilVideoPlayer: View {
     let url: URL
     let mime: String
@@ -25,27 +31,64 @@ struct VeilVideoPlayer: View {
 
     @StateObject private var engine = VeilPlayerEngine()
     @State private var expanded = false
+    @State private var poster: VideoPoster?
 
     private var isWebM: Bool {
         mime.lowercased().contains("webm") || url.pathExtension.lowercased() == "webm"
     }
 
     var body: some View {
-        VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
-                        expanded: false, onExpand: { expanded = true })
-            .frame(maxWidth: maxWidth)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .onAppear { if !isWebM { engine.load(url) } }
-            .onDisappear { if !expanded { engine.pause() } }
-            .veilPlayerCover(isPresented: $expanded) {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
-                                    expanded: true, onExpand: { expanded = false })
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Button { expanded = true } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(VeilTheme.elevated.opacity(0.35))
+                if let poster {
+                    #if os(macOS)
+                    Image(nsImage: poster).resizable().scaledToFill()
+                    #else
+                    Image(uiImage: poster).resizable().scaledToFill()
+                    #endif
                 }
-                .preferredColorScheme(.dark)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.52), in: Circle())
             }
+            .frame(maxWidth: maxWidth)
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .task(id: url) {
+            guard !isWebM, poster == nil else { return }
+            poster = await Self.makePoster(url)
+        }
+        .veilPlayerCover(isPresented: $expanded) {
+            ZStack {
+                Color.clear.ignoresSafeArea()
+                VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
+                                expanded: true, onExpand: { expanded = false })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onAppear { if !isWebM { engine.load(url) }; engine.toggle() }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .onDisappear { engine.pause() }
+    }
+
+    private static func makePoster(_ url: URL) async -> VideoPoster? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        let time = CMTime(seconds: 1, preferredTimescale: 600)
+        #if os(macOS)
+        guard let image = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
+        #else
+        guard let image = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
+        return UIImage(cgImage: image)
+        #endif
     }
 }
 

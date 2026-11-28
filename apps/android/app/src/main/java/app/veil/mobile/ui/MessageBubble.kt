@@ -39,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,11 +82,16 @@ import app.veil.mobile.ui.theme.VeilMuted
 import app.veil.mobile.ui.theme.VeilText
 import app.veil.mobile.ui.theme.VeilViolet
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -197,8 +203,9 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                 }
             }
 
+            val sending = message.id.startsWith("local-")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(VeilFormat.clock(message.createdAt), color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
+                Text(if (sending) "Sending…" else VeilFormat.clock(message.createdAt), color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
             }
         }
     }
@@ -294,9 +301,11 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
 private fun VideoAttachment(path: String) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
-    var thumbnail by remember(path) { mutableStateOf<Bitmap?>(null) }
+    var thumbnail by remember(path) { mutableStateOf(VideoThumbnails.cached(path)) }
     LaunchedEffect(path) {
-        thumbnail = withContext(Dispatchers.IO) { loadVideoFrame(path) }
+        if (thumbnail == null) {
+            thumbnail = withContext(Dispatchers.IO) { VideoThumbnails.loadNow(path) }
+        }
     }
     Box(
         modifier = Modifier
@@ -340,6 +349,34 @@ private fun VideoAttachment(path: String) {
         }
     }
     if (playing) VideoPlayerDialog(path) { playing = false }
+}
+
+object VideoThumbnails {
+    private val cache = ConcurrentHashMap<String, Bitmap>()
+    private val loading = ConcurrentHashMap.newKeySet<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun cached(path: String): Bitmap? = cache[path]
+
+    fun loadNow(path: String): Bitmap? {
+        cache[path]?.let { return it }
+        if (!loading.add(path)) return null
+        return try {
+            loadVideoFrame(path)?.also { cache[path] = it }
+        } finally {
+            loading.remove(path)
+        }
+    }
+
+    fun prefetch(paths: Collection<String>) {
+        for (path in paths) {
+            if (path.isBlank() || cache.containsKey(path) || !loading.add(path)) continue
+            scope.launch {
+                try { loadVideoFrame(path)?.let { cache[path] = it } }
+                finally { loading.remove(path) }
+            }
+        }
+    }
 }
 
 private fun loadVideoFrame(path: String): Bitmap? {
@@ -423,34 +460,47 @@ private fun AudioAttachment(path: String) {
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
-    Row(
+    var position by remember { mutableStateOf(0L) }
+    var duration by remember { mutableStateOf(0L) }
+    LaunchedEffect(player) {
+        while (true) {
+            position = runCatching { player.currentPosition }.getOrDefault(0)
+            duration = runCatching { player.duration.coerceAtLeast(0) }.getOrDefault(0)
+            delay(200)
+        }
+    }
+    Column(
         modifier = Modifier
-            .widthIn(max = 260.dp)
+            .widthIn(max = 280.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.Black.copy(alpha = 0.16f))
-            .clickable {
-                playing = !playing
-                if (playing) player.play() else player.pause()
-            }
-            .padding(horizontal = 11.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(50))
-                .background(VeilViolet.copy(alpha = 0.22f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (playing) "Pause voice message" else "Play voice message",
-                tint = VeilViolet,
-                modifier = Modifier.size(18.dp),
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = {
+                    playing = !playing
+                    if (playing) player.play() else player.pause()
+                },
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (playing) "Pause voice message" else "Play voice message",
+                    tint = VeilViolet,
+                )
+            }
+            Spacer(Modifier.width(5.dp))
+            Text("Voice message", color = VeilText, fontSize = 12.sp)
+            Spacer(Modifier.weight(1f))
+            Text(VeilFormat.duration(position.toInt()), color = VeilMuted, fontSize = 9.sp)
         }
-        Spacer(Modifier.width(9.dp))
-        Text("Voice message", color = VeilText, fontSize = 12.sp)
+        Slider(
+            value = position.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
+            onValueChange = { player.seekTo(it.toLong()) },
+            valueRange = 0f..duration.toFloat().coerceAtLeast(1f),
+            modifier = Modifier.height(20.dp),
+        )
     }
 }
 

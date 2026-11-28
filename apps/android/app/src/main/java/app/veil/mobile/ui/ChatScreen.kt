@@ -296,6 +296,15 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
 
     var lastSeenMessage by remember(conversation.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(conversation.id, messages.lastOrNull()?.id) {
+        // Load every visible video poster while the chat is open, not only
+        // when the lazy row scrolls into view.
+        VideoThumbnails.prefetch(
+            messages.flatMap { message ->
+                message.attachments
+                    .filter { it.kind == "video" && it.url.startsWith("http") }
+                    .map { it.url }
+            },
+        )
         val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
         val first = lastSeenMessage == null
         val nearBottom = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= messages.size - 4
@@ -337,18 +346,6 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             IconButton(onClick = { requestCall("video") }) {
                 Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)
             }
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(VeilElevated.copy(alpha = 0.7f))
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (model.realtimeConnected) VeilMint else VeilMuted))
-                Spacer(Modifier.width(5.dp))
-                Text(if (model.realtimeConnected) "LIVE" else "OFFLINE", color = VeilMuted, fontSize = 8.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.width(6.dp))
         }
 
         LazyColumn(

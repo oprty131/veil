@@ -45,6 +45,11 @@ object VeilFormat {
 
     fun bytes(context: Context, value: Long): String = Formatter.formatShortFileSize(context, value)
 
+    fun duration(milliseconds: Int): String {
+        val total = (milliseconds.coerceAtLeast(0) / 1000)
+        return "%d:%02d".format(total / 60, total % 60)
+    }
+
     fun initials(name: String): String {
         val words = name.split(' ', '_').filter { it.isNotBlank() }.take(2)
         val value = words.mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")

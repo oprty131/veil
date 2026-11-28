@@ -53,6 +53,7 @@ private struct PendingAttachment: Identifiable {
     let url: URL
     let kind: String
     let name: String
+    let size: Int64?
 }
 
 struct ComposerView: View {
@@ -139,13 +140,9 @@ struct ComposerView: View {
                             .fill(LinearGradient(colors: [Color(hex: 0xC4B5FD), VeilTheme.violet],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                             .frame(width: 38, height: 38)
-                        if model.isSending || model.isUploading {
-                            ProgressView().controlSize(.small).tint(Color(hex: 0x0B0714))
-                        } else {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(Color(hex: 0x0B0714))
-                        }
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x0B0714))
                     }
                 }
                 .buttonStyle(.plain)
@@ -197,23 +194,35 @@ struct ComposerView: View {
             HStack(spacing: 8) {
                 ForEach(pending) { item in
                     ZStack(alignment: .topTrailing) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(VeilTheme.elevated)
-                            if item.kind == "image", let image = makePreview(item.url) {
+                        if item.kind == "image", let image = makePreview(item.url) {
+                            ZStack {
                                 #if os(macOS)
                                 Image(nsImage: image).resizable().scaledToFill()
                                 #else
                                 Image(uiImage: image).resizable().scaledToFill()
                                 #endif
-                            } else {
-                                Image(systemName: item.kind == "video" ? "film" : "doc")
-                                    .font(.system(size: 22, weight: .medium))
-                                    .foregroundStyle(VeilTheme.violet)
                             }
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            HStack(spacing: 8) {
+                                Image(systemName: item.kind == "video" ? "film" : "doc")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(VeilTheme.violet)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name)
+                                        .font(.system(size: 10, design: .rounded, weight: .medium))
+                                        .foregroundStyle(VeilTheme.text)
+                                        .lineLimit(1)
+                                    Text(item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? item.kind.capitalized)
+                                        .font(.system(size: 9, design: .rounded))
+                                        .foregroundStyle(VeilTheme.muted)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .frame(width: 190, height: 64)
+                            .background(VeilTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                         Button {
                             try? FileManager.default.removeItem(at: item.url)
@@ -343,7 +352,9 @@ struct ComposerView: View {
                     try FileManager.default.copyItem(at: source, to: dest)
                 }
                 await MainActor.run {
-                    pending.append(PendingAttachment(url: dest, kind: kind, name: name))
+                    let attributes = try? FileManager.default.attributesOfItem(atPath: dest.path)
+                    let size = (attributes?[.size] as? NSNumber)?.int64Value
+                    pending.append(PendingAttachment(url: dest, kind: kind, name: name, size: size))
                     preview = makePreview(dest)
                     focused = true
                 }

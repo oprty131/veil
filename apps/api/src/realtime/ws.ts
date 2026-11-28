@@ -10,6 +10,7 @@ import { cachedMemberIds, memberIds } from "../services/conversations.js";
 import { markDelivered, markRead, sendMessage } from "../services/messages.js";
 import { sendSfuSignal } from "../services/sfu.js";
 import { sendPush } from "../services/push.js";
+import { markOnline } from "../services/presence.js";
 import { Hub, type Client } from "./hub.js";
 
 type Deps = { cache: Cache; hub: Hub };
@@ -38,7 +39,7 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
         socket.close(CLOSE_UNAUTHORIZED, "missing token");
         return;
       }
-      let claims;
+      let claims: { sub: string; sid: string };
       try {
         claims = await verifyAccessToken(token);
       } catch {
@@ -130,6 +131,10 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
       async function route(frame: WsClientFrame): Promise<void> {
         switch (frame.t) {
           case "ping":
+            // The presence key has a 90-second TTL. Native clients ping every
+            // 25 seconds; refreshing here keeps them online instead of showing
+            // as offline after the first minute and a half.
+            void markOnline(userId, claims.sid);
             hub.sendTo(client, { t: "pong" });
             return;
 

@@ -62,7 +62,7 @@ struct MessageRow: View {
                 }
 
                 HStack(spacing: 5) {
-                    Text(VeilFormat.clock(message.createdAt))
+                    Text(message.id.hasPrefix("local-") ? "Sending…" : VeilFormat.clock(message.createdAt))
                         .font(.system(size: 8, design: .rounded))
                         .foregroundStyle(VeilTheme.muted.opacity(0.65))
                     if message.editedAt != nil {

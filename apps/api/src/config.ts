@@ -88,6 +88,7 @@ export const config = {
   telegramGateway: {
     url: str("TELEGRAM_GATEWAY_URL").replace(/\/$/, ""),
     fallbackUrl: str("TELEGRAM_GATEWAY_FALLBACK_URL").replace(/\/$/, ""),
+    uploadUrl: str("TELEGRAM_GATEWAY_UPLOAD_URL").replace(/\/$/, ""),
     secret: str("TELEGRAM_GATEWAY_SECRET"),
   },
 

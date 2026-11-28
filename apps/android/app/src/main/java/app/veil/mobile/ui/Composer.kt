@@ -329,11 +329,7 @@ fun Composer(model: AppModel) {
                     disabledContentColor = VeilMuted,
                 ),
             ) {
-                if (model.isSending || model.isUploading) {
-                    CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = Color(0xFF100A1C))
-                } else {
-                    Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(19.dp))
-                }
+                Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(19.dp))
             }
         }
     }

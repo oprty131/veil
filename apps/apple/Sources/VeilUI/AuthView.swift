@@ -35,7 +35,6 @@ struct AuthView: View {
 
     private var brand: some View {
         VStack(spacing: 18) {
-            VeilLogo(size: 76)
             VStack(spacing: 7) {
                 Text("Veil")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -125,7 +124,7 @@ struct AuthView: View {
                 if model.phase == .loading {
                     ProgressView().controlSize(.small).tint(Color(hex: 0x0B0714))
                 }
-                Text(mode == .signIn ? "Enter Veil" : "Create your Veil")
+                Text(mode == .signIn ? "Log in" : "Create your Veil")
             }
         }
         .buttonStyle(VeilPrimaryButtonStyle())
