@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 import VeilCore
 #if os(macOS)
 import AppKit

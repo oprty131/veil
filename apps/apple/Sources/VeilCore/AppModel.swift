@@ -26,6 +26,7 @@ public final class AppModel: ObservableObject {
     @Published public var replyingTo: Message?
     @Published public var editing: Message?
     private var embedCache: [String: EmbedInfo?] = [:]
+    private var pendingSends: [String: PendingSend] = [:]
     @Published public private(set) var realtimeConnected = false
     @Published public private(set) var onlineUserIds: Set<String> = []
     @Published public private(set) var peerTyping: Set<String> = []
