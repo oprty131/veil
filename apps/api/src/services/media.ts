@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { createReadStream, createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -58,6 +60,7 @@ export async function storeLocalFile(
       .on("error", reject);
   });
   const safe = safeName(filename);
+  const meta = await probeMedia(filePath, kindFor(mime, safe));
   let storage = "local";
   let key = "embed/" + digest + (path.extname(safe) || ".mp4");
 
@@ -84,18 +87,18 @@ export async function storeLocalFile(
       filename: safe,
       mime,
       bytes,
-      width: null,
-      height: null,
-      durationMs: null,
+      width: meta.width,
+      height: meta.height,
+      durationMs: meta.durationMs,
       url: "/v1/media/" + digest.slice(0, 32),
       sha256: digest,
     };
   }
 
   const row = await one<{ id: string }>(
-    "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
-      "values ($1,$2,$3,$4,$5,$6,$7,$8) returning id",
-    [uploaderId, kindFor(mime, safe), safe, mime, bytes, storage, key, digest],
+    "insert into attachments (uploader_id, kind, filename, mime, bytes, width, height, duration_ms, storage, storage_key, sha256) " +
+      "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id",
+    [uploaderId, kindFor(mime, safe), safe, mime, bytes, meta.width, meta.height, meta.durationMs, storage, key, digest],
   );
   if (!row) throw new Error("failed to record cached media");
   return {
@@ -104,12 +107,44 @@ export async function storeLocalFile(
     filename: safe,
     mime,
     bytes,
-    width: null,
-    height: null,
-    durationMs: null,
+    width: meta.width,
+    height: meta.height,
+    durationMs: meta.durationMs,
     url: "/v1/media/" + row.id,
     sha256: digest,
   };
+}
+
+const execFileAsync = promisify(execFile);
+
+export type MediaMeta = { width: number | null; height: number | null; durationMs: number | null };
+
+/**
+ * Real media dimensions. Bubbles size themselves from these; without them every
+ * photo was laid out as 16:9 and looked letterboxed or cropped.
+ */
+export async function probeMedia(file: string, kind: string): Promise<MediaMeta> {
+  if (kind === "file") return { width: null, height: null, durationMs: null };
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", file],
+      { timeout: 15_000, maxBuffer: 1024 * 1024 },
+    );
+    const data = JSON.parse(stdout) as {
+      streams?: Array<{ width?: number; height?: number }>;
+      format?: { duration?: string };
+    };
+    const stream = data.streams?.[0] ?? {};
+    const seconds = Number(data.format?.duration);
+    return {
+      width: Number(stream.width) || null,
+      height: Number(stream.height) || null,
+      durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : null,
+    };
+  } catch {
+    return { width: null, height: null, durationMs: null };
+  }
 }
 
 export function storagePath(key: string): string {
@@ -178,6 +213,7 @@ export async function storeUpload(
   }
   const bytes = written.size;
   const digest = hash.digest("hex");
+  const meta = await probeMedia(absolute, kindFor(mime, filename));
 
   let storage = "local";
   if (telegramGatewayEnabled()) {
@@ -228,9 +264,9 @@ export async function storeUpload(
       bytes: string;
       sha256: string;
     }>(
-      "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
-        "values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, kind, filename, mime, bytes, sha256",
-      [uploaderId, kindFor(mime, filename), filename, mime, bytes, storage, key, digest],
+      "insert into attachments (uploader_id, kind, filename, mime, bytes, width, height, duration_ms, storage, storage_key, sha256) " +
+        "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id, kind, filename, mime, bytes, sha256",
+      [uploaderId, kindFor(mime, filename), filename, mime, bytes, meta.width, meta.height, meta.durationMs, storage, key, digest],
     );
   } catch (err) {
     if (storage === "b2") await b2Delete(key).catch(() => undefined);
@@ -243,9 +279,9 @@ export async function storeUpload(
     filename: row.filename,
     mime: row.mime,
     bytes: Number(row.bytes),
-    width: null,
-    height: null,
-    durationMs: null,
+    width: meta.width,
+    height: meta.height,
+    durationMs: meta.durationMs,
     url: "/v1/media/" + row.id,
     sha256: row.sha256,
   };
