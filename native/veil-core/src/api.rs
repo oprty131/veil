@@ -293,7 +293,22 @@ impl Api {
         {
             if let Ok(url) = Url::parse(&ticket.url) {
                 if !ticket.id.is_empty() {
-                    return self.upload_direct(&url, &ticket.id, path, filename, mime, length, &token, meta).await;
+                    // The direct path is fastest, but a phone on a network that
+                    // cannot reach the media host must still be able to send:
+                    // retry once, then fall back to the API-host upload.
+                    let mut last: Option<CoreError> = None;
+                    for _ in 0..2 {
+                        match self
+                            .upload_direct(&url, &ticket.id, path, filename, mime, length, &token, meta)
+                            .await
+                        {
+                            Ok(attachment) => return Ok(attachment),
+                            Err(CoreError::Network(_)) => continue,
+                            Err(CoreError::Api { status: 502 | 503 | 504, .. }) => continue,
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    let _ = last.take();
                 }
             }
         }

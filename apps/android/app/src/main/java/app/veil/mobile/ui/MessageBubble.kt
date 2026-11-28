@@ -44,9 +44,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -304,12 +305,60 @@ fun MessageBubble(
                             fontWeight = FontWeight.Medium,
                         )
                         text != null -> {
-                            Text(
-                                text,
-                                color = VeilText,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
+                            var pendingLink by remember(text) { mutableStateOf<String?>(null) }
+                            val annotated = remember(text) {
+                                androidx.compose.ui.text.buildAnnotatedString {
+                                    append(text)
+                                    for (match in anyLink.findAll(text)) {
+                                        val value = match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':', '\'')
+                                        addLink(
+                                            androidx.compose.ui.text.LinkAnnotation.Clickable(
+                                                tag = value,
+                                                styles = androidx.compose.ui.text.TextLinkStyles(
+                                                    style = androidx.compose.ui.text.SpanStyle(
+                                                        color = Color(0xFF5AA9FF),
+                                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                                    ),
+                                                ),
+                                                linkInteractionListener = { link ->
+                                                    pendingLink = ((link as? androidx.compose.ui.text.LinkAnnotation.Clickable)?.tag) ?: value
+                                                },
+                                            ),
+                                            match.range.first,
+                                            match.range.first + value.length,
+                                        )
+                                    }
+                                }
+                            }
+                            androidx.compose.foundation.text.BasicText(
+                                text = annotated,
+                                style = androidx.compose.ui.text.TextStyle(
+                                    color = VeilText,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                ),
                             )
+                            pendingLink?.let { link ->
+                                androidx.compose.material3.AlertDialog(
+                                    onDismissRequest = { pendingLink = null },
+                                    title = { Text("Open this link?", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+                                    text = { Text(link, fontSize = 12.sp, color = VeilMuted) },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            pendingLink = null
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                )
+                                            }
+                                        }) { Text("Open", color = VeilViolet) }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { pendingLink = null }) { Text("Cancel", color = VeilMuted) }
+                                    },
+                                )
+                            }
                             firstLink(text)?.let { link -> LinkEmbed(link, model) }
                         }
                         else -> Unit
@@ -363,15 +412,14 @@ fun MessageBubble(
                 }
             }
 
-            val uploading = message.attachments.any { model.uploads.containsKey(it.id) }
-            val sending = message.id.startsWith("local-") && !uploading
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val stamp = when {
-                    sending -> "Sending…"
                     message.editedAt != null -> VeilFormat.clock(message.createdAt) + " · edited"
                     else -> VeilFormat.clock(message.createdAt)
                 }
-                Text(stamp, color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
+                if (stamp.isNotBlank()) {
+                    Text(stamp, color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
+                }
             }
         }
     }

@@ -302,7 +302,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             loadingConversation = id
             try {
-                val result = call<OpenResult>("chat.open", mapOf("conversationId" to id, "limit" to 150))
+                val result = call<OpenResult>("chat.open", mapOf("conversationId" to id, "limit" to 500))
                 mergeHistory(id, result.messages)
                 hasMore = hasMore + (id to result.hasMore)
                 result.conversation?.let(::replaceConversation)
@@ -315,11 +315,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // Everything else arrives in the background, so opening a DM shows
             // its whole history without a "load earlier" tap.
             var guard = 0
-            while (hasMore[id] == true && guard < 12) {
+            while (hasMore[id] == true && guard < 6 && selectedId == id) {
                 guard += 1
+                delay(120)
                 val before = messages[id]?.firstOrNull()?.seq ?: break
                 val page = runCatching {
-                    call<MessagePage>("chat.older", mapOf("conversationId" to id, "before" to before, "limit" to 400))
+                    call<MessagePage>("chat.older", mapOf("conversationId" to id, "before" to before, "limit" to 500))
                 }.getOrNull() ?: break
                 mergeHistory(id, page.messages)
                 hasMore = hasMore + (id to page.hasMore)

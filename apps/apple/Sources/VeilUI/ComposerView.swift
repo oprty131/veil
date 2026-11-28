@@ -573,7 +573,7 @@ private struct PendingVoiceChip: View {
                 Text("Voice message")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(VeilTheme.text)
-                Text(VeilFormat.duration(milliseconds: Int(duration * 1000)))
+                Text(VeilFormat.duration(milliseconds: Int(duration * 1000)) + " · tap to play")
                     .font(.system(size: 9, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
             }
@@ -583,10 +583,15 @@ private struct PendingVoiceChip: View {
         .background(VeilTheme.violet.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { toggle() }
-        .onAppear {
+        .task(id: url) {
             player = try? AVAudioPlayer(contentsOf: url)
             player?.prepareToPlay()
-            duration = player?.duration ?? 0
+            if let value = player?.duration, value > 0 {
+                duration = value
+            } else if let assetDuration = try? await AVURLAsset(url: url).load(.duration) {
+                let seconds = CMTimeGetSeconds(assetDuration)
+                if seconds.isFinite { duration = seconds }
+            }
         }
     }
 

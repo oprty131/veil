@@ -156,11 +156,13 @@ public final class AppModel: ObservableObject {
         conversations = sort(result.conversations)
         phase = .ready
         #if os(iOS)
-        // The iPhone/iPad shell is a NavigationStack: selecting a conversation
-        // pushes it. Do not auto-open the first DM after sign-in; that also made
-        // the old split view look like it could not enter a conversation.
+        // The iPhone/iPad shell is a NavigationStack, so a DM is pushed when
+        // tapped. Warm the newest conversation in the background anyway: by the
+        // time it is opened, its messages are already on screen.
         if let selectedId {
             Task { await loadConversation(selectedId) }
+        } else if let first = conversations.first {
+            Task { await prefetchConversation(first.id) }
         }
         #else
         if selectedId == nil, let first = conversations.first {
@@ -205,7 +207,7 @@ public final class AppModel: ObservableObject {
         do {
             let result = try await core.sendDecodable(OpenResult.self, command: "chat.open", [
                 "conversationId": id,
-                "limit": 150,
+                "limit": 500,
             ])
             messages[id] = merge(messages[id] ?? [], result.messages).sorted(by: messageOrder)
             hasMore[id] = result.hasMore
@@ -218,13 +220,13 @@ public final class AppModel: ObservableObject {
         // Pull the rest of the history while the conversation is on screen, so
         // there is no "load earlier" step.
         var guardCount = 0
-        while hasMore[id] == true, guardCount < 12, let first = messages[id]?.first?.seq {
+        while hasMore[id] == true, guardCount < 6, selectedId == id, let first = messages[id]?.first?.seq {
             guardCount += 1
             do {
                 let page = try await core.sendDecodable(MessagePage.self, command: "chat.older", [
                     "conversationId": id,
                     "before": first,
-                    "limit": 400,
+                    "limit": 500,
                 ])
                 messages[id] = merge(messages[id] ?? [], page.messages).sorted(by: messageOrder)
                 hasMore[id] = page.hasMore
@@ -232,6 +234,22 @@ public final class AppModel: ObservableObject {
             } catch {
                 break
             }
+        }
+    }
+
+    /// Loads messages into memory without selecting or marking them read, so
+    /// opening the chat is instant and the unread badge stays honest.
+    public func prefetchConversation(_ id: String) async {
+        guard let core, messages[id] == nil, loadingConversation != id else { return }
+        do {
+            let result = try await core.sendDecodable(OpenResult.self, command: "chat.open", [
+                "conversationId": id,
+                "limit": 500,
+            ])
+            messages[id] = merge(messages[id] ?? [], result.messages).sorted(by: messageOrder)
+            hasMore[id] = result.hasMore
+        } catch {
+            // Prefetch is best effort; opening the chat will retry.
         }
     }
 

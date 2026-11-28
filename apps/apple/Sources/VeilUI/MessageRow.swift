@@ -13,6 +13,7 @@ struct MessageRow: View {
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
+    @State private var pendingLink: URL?
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
@@ -126,11 +127,7 @@ struct MessageRow: View {
     }
 
     private var footerStamp: String {
-        if message.attachments.contains(where: { model.uploads[$0.id] != nil }) {
-            return "Sending…"
-        }
-        if message.id.hasPrefix("local-") { return "Sending…" }
-        return VeilFormat.clock(message.createdAt)
+        VeilFormat.clock(message.createdAt)
     }
 
     @ViewBuilder private func replyQuote(_ id: String) -> some View {
@@ -159,6 +156,33 @@ struct MessageRow: View {
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { onJump?(id) }
+    }
+
+    /// URLs in message text are blue and underlined, like every chat app.
+    static func linkified(_ text: String) -> AttributedString {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return AttributedString(text)
+        }
+        let source = text as NSString
+        var out = AttributedString()
+        var cursor = 0
+        for match in detector.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            if match.range.location > cursor {
+                out += AttributedString(source.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
+            }
+            var piece = AttributedString(source.substring(with: match.range))
+            if let url = match.url {
+                piece.link = url
+                piece.foregroundColor = Color(hex: 0x5AA9FF)
+                piece.underlineStyle = .single
+            }
+            out += piece
+            cursor = match.range.location + match.range.length
+        }
+        if cursor < source.length {
+            out += AttributedString(source.substring(from: cursor))
+        }
+        return out
     }
 
     static func firstLink(_ text: String) -> String? {
@@ -221,12 +245,29 @@ struct MessageRow: View {
                 .background(VeilTheme.mint.opacity(0.08), in: Capsule())
         default:
             if let text = message.body.text, !text.isEmpty {
-                Text(text)
+                Text(Self.linkified(text))
                     .font(.system(.body, design: .rounded))
                     .foregroundStyle(VeilTheme.text.opacity(0.94))
+                    .tint(Color(hex: 0x5AA9FF))
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.openURL, OpenURLAction { url in
+                        pendingLink = url
+                        return .handled
+                    })
+                    .alert("Open this link?", isPresented: Binding(
+                        get: { pendingLink != nil },
+                        set: { if !$0 { pendingLink = nil } }
+                    )) {
+                        Button("Open") {
+                            if let link = pendingLink { PlatformLink.open(link) }
+                            pendingLink = nil
+                        }
+                        Button("Cancel", role: .cancel) { pendingLink = nil }
+                    } message: {
+                        Text(pendingLink?.absoluteString ?? "")
+                    }
                 if let link = Self.firstLink(text) {
                     EmbedCard(url: link)
                 }
@@ -236,6 +277,16 @@ struct MessageRow: View {
                     .foregroundStyle(VeilTheme.muted)
             }
         }
+    }
+}
+
+enum PlatformLink {
+    static func open(_ url: URL) {
+        #if os(macOS)
+        NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
     }
 }
 

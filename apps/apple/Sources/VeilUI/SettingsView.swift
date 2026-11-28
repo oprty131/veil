@@ -157,9 +157,12 @@ struct SettingsView: View {
                 Text("Veil for Apple")
                     .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(VeilTheme.text)
-                Text("Native SwiftUI · shared Rust core 0.1.0")
+                Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—") · build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")")
                     .font(.system(size: 10, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
+                Text("Native SwiftUI · shared Rust core")
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted.opacity(0.75))
             }
         }
     }

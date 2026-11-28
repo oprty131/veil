@@ -517,10 +517,25 @@ private fun PendingVoiceChip(uri: Uri, filename: String) {
         }
     }
     var playing by remember { mutableStateOf(false) }
-    var duration by remember { mutableStateOf(runCatching { player.duration }.getOrDefault(0)) }
+    var duration by remember(uri) {
+        mutableStateOf(
+            runCatching { player.duration }.getOrDefault(0).takeIf { it > 0 }
+                ?: runCatching {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        if (uri.scheme == "file") retriever.setDataSource(uri.path)
+                        else retriever.setDataSource(context, uri)
+                        retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toInt() ?: 0
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrDefault(0),
+        )
+    }
     LaunchedEffect(player) {
         while (true) {
-            duration = runCatching { player.duration.coerceAtLeast(0) }.getOrDefault(duration)
+            duration = runCatching { player.duration.coerceAtLeast(0) }.getOrDefault(duration).takeIf { it > 0 } ?: duration
             delay(300)
         }
     }
@@ -555,7 +570,7 @@ private fun PendingVoiceChip(uri: Uri, filename: String) {
         Spacer(Modifier.width(8.dp))
         Column {
             Text("Voice message", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text(VeilFormat.duration(duration), color = VeilMuted, fontSize = 9.sp)
+            Text(VeilFormat.duration(duration) + " · tap to play", color = VeilMuted, fontSize = 9.sp)
         }
     }
 }
