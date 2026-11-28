@@ -1,6 +1,8 @@
 import Foundation
 import Combine
 import UniformTypeIdentifiers
+import ImageIO
+import AVFoundation
 
 public enum AppPhase: Equatable {
     case loading
@@ -325,6 +327,10 @@ public final class AppModel: ObservableObject {
         var mime: String
         let kind: String
         var uploadedId: String?
+        var width: Int?
+        var height: Int?
+        var durationMs: Int?
+        var attempts = 0
 
         init(localId: String, url: URL, filename: String, mime: String, kind: String) {
             self.localId = localId
@@ -410,6 +416,10 @@ public final class AppModel: ObservableObject {
                     item.url = staged.url
                     item.filename = staged.filename
                     item.mime = staged.mime
+                    let media = await Self.mediaSize(staged.url, kind: item.kind)
+                    item.width = media.0
+                    item.height = media.1
+                    item.durationMs = media.2
                 } catch {
                     uploads[item.localId]?.failed = error.localizedDescription
                     continue
@@ -421,6 +431,7 @@ public final class AppModel: ObservableObject {
 
     private func startUpload(_ send: PendingSend, _ item: PendingItem) {
         guard let core else { return }
+        item.attempts += 1
         uploads[item.localId] = UploadState(uploadId: item.localId, clientId: send.clientId)
         Task {
             do {
@@ -430,6 +441,9 @@ public final class AppModel: ObservableObject {
                     "mime": item.mime,
                     "kind": item.kind,
                     "uploadId": item.localId,
+                    "width": item.width ?? NSNull(),
+                    "height": item.height ?? NSNull(),
+                    "durationMs": item.durationMs ?? NSNull(),
                 ])
             } catch {
                 uploads[item.localId]?.failed = error.localizedDescription
@@ -516,6 +530,34 @@ public final class AppModel: ObservableObject {
         let url: URL
         let filename: String
         let mime: String
+    }
+
+    private nonisolated static func mediaSize(_ url: URL, kind: String) async -> (Int?, Int?, Int?) {
+        if kind == "image" {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+                return (nil, nil, nil)
+            }
+            let width = props[kCGImagePropertyPixelWidth] as? Int
+            let height = props[kCGImagePropertyPixelHeight] as? Int
+            return (width, height, nil)
+        }
+        let asset = AVURLAsset(url: url)
+        var width: Int?
+        var height: Int?
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let natural = try? await track.load(.naturalSize),
+           let transform = try? await track.load(.preferredTransform) {
+            let size = natural.applying(transform)
+            width = Int(abs(size.width))
+            height = Int(abs(size.height))
+        }
+        var durationMs: Int?
+        if let duration = try? await asset.load(.duration) {
+            let seconds = CMTimeGetSeconds(duration)
+            if seconds.isFinite, seconds > 0 { durationMs = Int(seconds * 1000) }
+        }
+        return (width, height, durationMs)
     }
 
     private nonisolated static func stageOne(_ source: URL, name: String, clientId: String) async throws -> StagedOne {
@@ -972,7 +1014,16 @@ public final class AppModel: ObservableObject {
                 uploads[uploadId] = nil
             }
         case .attachmentFailed(let uploadId, let reason):
-            uploads[uploadId]?.failed = reason
+            if let send = pendingSends.values.first(where: { $0.items.contains(where: { $0.localId == uploadId }) }),
+               let item = send.items.first(where: { $0.localId == uploadId }),
+               item.attempts < 2 {
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    if pendingSends[send.clientId] != nil { startUpload(send, item) }
+                }
+            } else {
+                uploads[uploadId]?.failed = reason
+            }
         case .attachmentCancelled(let uploadId):
             uploads[uploadId] = nil
             if let send = pendingSends.values.first(where: { $0.items.contains(where: { $0.localId == uploadId }) }),

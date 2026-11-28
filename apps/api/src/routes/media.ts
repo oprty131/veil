@@ -106,6 +106,9 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
       filename: z.string().min(1).max(300),
       mime: z.string().min(1).max(160),
       bytes: z.number().int().positive(),
+      width: z.number().int().positive().nullable().optional(),
+      height: z.number().int().positive().nullable().optional(),
+      durationMs: z.number().int().nonnegative().nullable().optional(),
     }).parse(req.body);
     const fromMime = input.mime.startsWith("image/") ? "image"
       : input.mime.startsWith("video/") ? "video"
@@ -116,10 +119,10 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
     const filename = input.filename.replace(/[\/\\]/g, "_").slice(0, 300) || "file";
     const storageKey = "tg:" + input.botId + ":" + input.messageId;
     const row = await one<{ id: string }>(
-      "insert into attachments (id, uploader_id, kind, filename, mime, bytes, storage, storage_key) " +
-        "values ($1,$2,$3,$4,$5,$6,'telegram',$7) " +
-        "on conflict (id) do update set uploader_id = excluded.uploader_id where attachments.uploader_id = excluded.uploader_id returning id",
-      [input.id, req.auth!.sub, kind, filename, input.mime, input.bytes, storageKey],
+      "insert into attachments (id, uploader_id, kind, filename, mime, bytes, width, height, duration_ms, storage, storage_key) " +
+        "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'telegram',$10) " +
+        "on conflict (id) do update set uploader_id = excluded.uploader_id, width = excluded.width, height = excluded.height, duration_ms = excluded.duration_ms where attachments.uploader_id = excluded.uploader_id returning id",
+      [input.id, req.auth!.sub, kind, filename, input.mime, input.bytes, input.width ?? null, input.height ?? null, input.durationMs ?? null, storageKey],
     );
     if (!row) throw new Error("failed to record attachment");
     return {
@@ -128,9 +131,9 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
       filename,
       mime: input.mime,
       bytes: input.bytes,
-      width: null,
-      height: null,
-      durationMs: null,
+      width: input.width ?? null,
+      height: input.height ?? null,
+      durationMs: input.durationMs ?? null,
       url: "/v1/media/" + row.id,
       sha256: null,
     };

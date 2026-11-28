@@ -13,8 +13,8 @@ android {
         applicationId = "app.veil.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3104
-        versionName = "3.1.4"
+        versionCode = 3105
+        versionName = "3.1.5"
     }
 
     buildTypes {

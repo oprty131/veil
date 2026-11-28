@@ -437,15 +437,19 @@ private fun LinkEmbed(text: String, model: AppModel) {
             var aspect by remember(resolved.url) { mutableStateOf(16f / 9f) }
             LaunchedEffect(resolved.url) {
                 withContext(Dispatchers.IO) {
-                    val frame = VideoThumbnails.loadNow(resolved.url)
+                    val frame = VideoThumbnails.loadPoster(resolved.url)
                     if (frame != null) {
                         poster = frame
                         aspect = frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f)
                     }
                 }
             }
-            val cardWidth = 300.dp
-            val cardHeight = cardWidth / aspect.coerceIn(0.55f, 2f)
+            var cardWidth = 300.dp
+            var cardHeight = cardWidth / aspect.coerceIn(0.5f, 2.2f)
+            if (cardHeight > 400.dp) {
+                cardHeight = 400.dp
+                cardWidth = cardHeight * aspect.coerceIn(0.5f, 2.2f)
+            }
             Box(
                 modifier = Modifier
                     .size(cardWidth, cardHeight)
@@ -850,6 +854,28 @@ object VideoThumbnails {
         if (!loading.add(path)) return null
         return try {
             loadVideoFrame(path)?.also { cache[path] = it }
+        } finally {
+            loading.remove(path)
+        }
+    }
+
+    /** A frame from ~25% in, so intros and watermarks are skipped. */
+    fun loadPoster(path: String): Bitmap? {
+        cache[path]?.let { return it }
+        if (!loading.add(path)) return null
+        return try {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(path)
+                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val at = if (duration > 0) (duration / 4).coerceAtMost(5_000L) else 1_000L
+                retriever.getFrameAtTime(at * 1_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?.also { cache[path] = it }
+            } finally {
+                runCatching { retriever.release() }
+            }
+        } catch (_: Throwable) {
+            null
         } finally {
             loading.remove(path)
         }

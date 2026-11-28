@@ -169,14 +169,26 @@ impl Core {
         });
     }
 
-    fn spawn_single_upload(self: &Arc<Self>, path: String, filename: String, mime: String, upload_id: String) {
+    fn spawn_single_upload(
+        self: &Arc<Self>,
+        path: String,
+        filename: String,
+        mime: String,
+        upload_id: String,
+        meta: UploadMeta,
+    ) {
         use std::time::Duration;
         let cancel = Arc::new(AtomicBool::new(false));
         self.uploads.lock().unwrap().insert(upload_id.clone(), Arc::clone(&cancel));
         let core = Arc::clone(self);
         let id = upload_id.clone();
         self.runtime.as_ref().unwrap().spawn(async move {
-            let mut upload = Box::pin(core.api.upload(std::path::Path::new(&path), &filename, &mime));
+            let mut upload = Box::pin(core.api.upload(
+                std::path::Path::new(&path),
+                &filename,
+                &mime,
+                &meta,
+            ));
             let result = loop {
                 tokio::select! {
                     value = &mut upload => break value,
@@ -215,10 +227,12 @@ impl Core {
             if cancel.load(Ordering::SeqCst) {
                 return Err(CoreError::Cancelled);
             }
+            let no_meta = UploadMeta::default();
             let mut upload = Box::pin(self.api.upload(
                 std::path::Path::new(&item.path),
                 &item.filename,
                 &item.mime,
+                &no_meta,
             ));
             // Poll the cancel flag while the request is in flight. Dropping the
             // future aborts the HTTP body, which is what the X button promises.
@@ -350,7 +364,13 @@ impl Core {
                         client_id: String,
                     }
                     let args: Args = parse(args)?;
-                    let attachment = self.api.upload(std::path::Path::new(&args.path), &args.filename, &args.mime).await?;
+                    let no_meta = UploadMeta::default();
+                    let attachment = self.api.upload(
+                        std::path::Path::new(&args.path),
+                        &args.filename,
+                        &args.mime,
+                        &no_meta,
+                    ).await?;
                     let payload = SendPayload {
                         client_id: args.client_id,
                         conversation_id: args.conversation_id,
@@ -391,9 +411,19 @@ impl Core {
                 "message.uploadOne" => {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase")]
-                    struct Args { path: String, filename: String, mime: String, kind: String, upload_id: String }
+                    struct Args {
+                        path: String,
+                        filename: String,
+                        mime: String,
+                        kind: String,
+                        upload_id: String,
+                        #[serde(default)] width: Option<i64>,
+                        #[serde(default)] height: Option<i64>,
+                        #[serde(default)] duration_ms: Option<i64>,
+                    }
                     let args: Args = parse(args)?;
-                    self.spawn_single_upload(args.path, args.filename, args.mime, args.upload_id.clone());
+                    let meta = UploadMeta { width: args.width, height: args.height, duration_ms: args.duration_ms };
+                    self.spawn_single_upload(args.path, args.filename, args.mime, args.upload_id.clone(), meta);
                     Ok(json!({ "uploadId": args.upload_id, "started": true }))
                 }
                 "message.edit" => {

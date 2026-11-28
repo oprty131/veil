@@ -134,3 +134,72 @@ fn base64_png() -> Vec<u8> {
     }
     out
 }
+
+#[test]
+fn single_upload_then_send_message() {
+    let base = std::env::var("VEIL_BASE_URL").unwrap_or_else(|_| "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech".into());
+    let username = std::env::var("VEIL_USERNAME").unwrap_or_else(|_| "ui_alice_0cq9".into());
+    let password = std::env::var("VEIL_PASSWORD").unwrap_or_else(|_| "password-123".into());
+    let dir = std::env::temp_dir().join(format!("veil-upload-one-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let sink: veil_core::EventSink = Arc::new(move |event: &str, data: Value| {
+        captured.lock().unwrap().push(json!({ "event": event, "data": data }));
+    });
+    let core = Core::new(dir.clone(), sink).expect("core");
+    call(&core, "auth.login", json!({
+        "baseUrl": base,
+        "username": username,
+        "password": password,
+        "device": { "id": uuid::Uuid::new_v4().to_string(), "name": "Rust single upload", "platform": "unknown" }
+    }));
+    let conversations = call(&core, "chat.list", json!({}));
+    let convo = conversations.as_array().expect("array")
+        .iter().find(|c| c["kind"] == "direct").expect("direct conversation");
+    let id = convo["id"].as_str().unwrap().to_string();
+    let png = dir.join("one.png");
+    std::fs::write(&png, base64_png()).expect("png");
+
+    let upload_id = "probe-" .to_string() + &uuid::Uuid::new_v4().simple().to_string();
+    call(&core, "message.uploadOne", json!({
+        "path": png.to_string_lossy(),
+        "filename": "one.png",
+        "mime": "image/png",
+        "kind": "image",
+        "uploadId": upload_id,
+        "width": 1,
+        "height": 1,
+    }));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut attachment_id: Option<String> = None;
+    while Instant::now() < deadline {
+        {
+            let events = events.lock().unwrap();
+            for event in events.iter() {
+                if event["event"] == "attachment.uploaded" && event["data"]["uploadId"] == upload_id.as_str() {
+                    attachment_id = event["data"]["attachment"]["id"].as_str().map(|value| value.to_string());
+                }
+                if event["event"] == "attachment.failed" && event["data"]["uploadId"] == upload_id.as_str() {
+                    panic!("upload failed: {}", event["data"]);
+                }
+            }
+        }
+        if attachment_id.is_some() { break; }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    let attachment_id = attachment_id.expect("attachment.uploaded event");
+
+    let message = call(&core, "message.send", json!({
+        "clientId": uuid::Uuid::new_v4().to_string(),
+        "conversationId": id,
+        "type": "image",
+        "body": { "attachmentIds": [attachment_id] },
+        "replyTo": Value::Null,
+    }));
+    assert_eq!(message["attachments"].as_array().unwrap().len(), 1);
+    assert_eq!(message["attachments"][0]["width"], 1);
+    call(&core, "message.delete", json!({ "id": message["id"] }));
+    call(&core, "auth.logout", json!({}));
+    let _ = std::fs::remove_dir_all(dir);
+}

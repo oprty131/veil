@@ -55,6 +55,15 @@ struct EmbedCard: View {
     @State private var playing = false
     @State private var poster: CGImage?
     @State private var aspect: CGFloat = 16.0 / 9.0
+    private var cardWidth: CGFloat {
+        let ratio = min(max(aspect, 0.5), 2.2)
+        let height = 300 / ratio
+        return height > 400 ? 400 * ratio : 300
+    }
+    private var cardHeight: CGFloat {
+        let ratio = min(max(aspect, 0.5), 2.2)
+        return min(300 / ratio, 400)
+    }
 
     var body: some View {
         Group {
@@ -76,7 +85,7 @@ struct EmbedCard: View {
                             .frame(width: 46, height: 46)
                             .background(.black.opacity(0.5), in: Circle())
                     }
-                    .frame(width: 300, height: 300 / max(aspect, 0.5))
+                    .frame(width: cardWidth, height: cardHeight)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -85,7 +94,12 @@ struct EmbedCard: View {
                         let asset = AVURLAsset(url: media)
                         let generator = AVAssetImageGenerator(asset: asset)
                         generator.appliesPreferredTrackTransform = true
-                        if let image = try? await generator.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image {
+                        var seconds = 1.0
+                        if let duration = try? await asset.load(.duration) {
+                            let total = CMTimeGetSeconds(duration)
+                            if total.isFinite, total > 1 { seconds = min(total * 0.25, 5) }
+                        }
+                        if let image = try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image {
                             poster = image
                             if image.width > 0, image.height > 0 {
                                 aspect = CGFloat(image.width) / CGFloat(image.height)

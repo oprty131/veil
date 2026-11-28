@@ -422,6 +422,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         var filename: String,
         var mime: String,
         var kind: String,
+        var width: Int? = null,
+        var height: Int? = null,
+        var durationMs: Long? = null,
+        var attempts: Int = 0,
         var uploadedId: String? = null,
         var cancelled: Boolean = false,
     )
@@ -511,6 +515,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         } ?: throw IllegalStateException("That file could not be opened")
                     }
                     target.file = upload
+                    val media = withContext(Dispatchers.IO) { mediaDimensions(item.uri, item.kind) }
+                    target.width = media.first
+                    target.height = media.second
+                    target.durationMs = media.third
                 } catch (failure: Throwable) {
                     uploads = uploads + (target.localId to UploadState(target.localId, clientId, messageOf(failure)))
                 }
@@ -522,6 +530,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun startUpload(send: PendingSend, item: PendingItem) {
         val file = item.file ?: return
+        item.attempts += 1
         uploads = uploads + (item.localId to UploadState(item.localId, send.clientId))
         viewModelScope.launch {
             runCatching {
@@ -532,7 +541,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         .put("filename", item.filename)
                         .put("mime", item.mime)
                         .put("kind", item.kind)
-                        .put("uploadId", item.localId),
+                        .put("uploadId", item.localId)
+                        .put("width", item.width ?: JSONObject.NULL)
+                        .put("height", item.height ?: JSONObject.NULL)
+                        .put("durationMs", item.durationMs ?: JSONObject.NULL),
                 )
             }.onFailure { failure ->
                 uploads = uploads + (item.localId to UploadState(item.localId, send.clientId, messageOf(failure)))
@@ -593,6 +605,35 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 send.sending = false
                 error = messageOf(failure)
             }
+        }
+    }
+
+    /** Pixel size and duration so bubbles can size themselves exactly. */
+    private fun mediaDimensions(uri: Uri, kind: String): Triple<Int?, Int?, Long?> {
+        val app = getApplication<Application>()
+        return try {
+            when (kind) {
+                "image" -> {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    app.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    Triple(bounds.outWidth.takeIf { it > 0 }, bounds.outHeight.takeIf { it > 0 }, null)
+                }
+                "video", "audio" -> {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        if (uri.scheme == "file") retriever.setDataSource(uri.path) else retriever.setDataSource(app, uri)
+                        val w = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                        val h = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                        val d = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                        Triple(w, h, d)
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }
+                else -> Triple(null, null, null)
+            }
+        } catch (_: Throwable) {
+            Triple(null, null, null)
         }
     }
 
@@ -1128,8 +1169,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             "attachment.failed" -> {
                 val uploadId = data.optString("uploadId")
                 val reason = data.optJSONObject("error")?.optString("message").orEmpty()
-                uploads[uploadId]?.let { current ->
-                    uploads = uploads + (uploadId to current.copy(failed = reason.ifBlank { "Upload failed" }))
+                val send = pendingSends.values.firstOrNull { pending -> pending.items.any { it.localId == uploadId } }
+                val item = send?.items?.firstOrNull { it.localId == uploadId }
+                // A single transient failure should not cost the user a file:
+                // retry once quietly before showing the error.
+                if (send != null && item != null && item.attempts < 2) {
+                    viewModelScope.launch {
+                        delay(1200)
+                        if (pendingSends.containsKey(send.clientId)) startUpload(send, item)
+                    }
+                } else {
+                    uploads[uploadId]?.let { current ->
+                        uploads = uploads + (uploadId to current.copy(failed = reason.ifBlank { "Upload failed" }))
+                    }
                 }
             }
             "attachment.cancelled" -> {

@@ -250,8 +250,8 @@ impl Api {
     }
 
     pub async fn upload_avatar(&self, path: &Path, filename: &str, mime: &str) -> Result<User, CoreError> {
-        let meta = tokio::fs::metadata(path).await?;
-        let length = meta.len();
+        let file_meta = tokio::fs::metadata(path).await?;
+        let length = file_meta.len();
         if length == 0 { return Err(CoreError::BadRequest("That image is empty".into())); }
         if length > 8 * 1024 * 1024 { return Err(CoreError::BadRequest("Avatars are limited to 8 MB".into())); }
         let token = self.require_session()?.access_token;
@@ -277,9 +277,9 @@ impl Api {
         Ok(user)
     }
 
-    pub async fn upload(&self, path: &Path, filename: &str, mime: &str) -> Result<Attachment, CoreError> {
-        let meta = tokio::fs::metadata(path).await?;
-        let length = meta.len();
+    pub async fn upload(&self, path: &Path, filename: &str, mime: &str, meta: &UploadMeta) -> Result<Attachment, CoreError> {
+        let file_meta = tokio::fs::metadata(path).await?;
+        let length = file_meta.len();
         if length == 0 { return Err(CoreError::BadRequest("That file is empty".into())); }
         if length > MAX_UPLOAD_BYTES { return Err(CoreError::BadRequest("Files are limited to 2 GB".into())); }
         let token = self.require_session()?.access_token;
@@ -293,7 +293,7 @@ impl Api {
         {
             if let Ok(url) = Url::parse(&ticket.url) {
                 if !ticket.id.is_empty() {
-                    return self.upload_direct(&url, &ticket.id, path, filename, mime, length, &token).await;
+                    return self.upload_direct(&url, &ticket.id, path, filename, mime, length, &token, meta).await;
                 }
             }
         }
@@ -343,6 +343,7 @@ impl Api {
         mime: &str,
         length: u64,
         token: &str,
+        meta: &UploadMeta,
     ) -> Result<Attachment, CoreError> {
         let file = tokio::fs::File::open(path).await?;
         let encoded_name = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(filename.as_bytes());
@@ -369,6 +370,9 @@ impl Api {
                 "filename": filename,
                 "mime": mime,
                 "bytes": length,
+                "width": meta.width,
+                "height": meta.height,
+                "durationMs": meta.duration_ms,
             })),
         ).await
     }
