@@ -211,7 +211,7 @@ struct ComposerView: View {
                                     .foregroundStyle(VeilTheme.violet)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
-                                        .font(.system(size: 10, design: .rounded, weight: .medium))
+                                        .font(.system(size: 10, weight: .medium, design: .rounded))
                                         .foregroundStyle(VeilTheme.text)
                                         .lineLimit(1)
                                     Text(item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? item.kind.capitalized)
