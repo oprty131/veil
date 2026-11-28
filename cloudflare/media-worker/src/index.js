@@ -313,9 +313,25 @@ export default {
     if (url.pathname === "/health") return json(200, { ok: true });
     if (url.pathname === "/upload") {
       const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
-      if (!tunnel) return json(503, { ok: false, error: "upload tunnel not configured" });
-      const target = tunnel + "/internal/upload" + url.search;
-      return fetch(new Request(target, {
+      const fallback = String(env.UPLOAD_FALLBACK || "").replace(/\/+$/, "");
+      let origin = "";
+      if (tunnel) {
+        // Quick tunnels get a new hostname every time cloudflared restarts. A
+        // health probe costs a few hundred milliseconds but keeps a stale
+        // hostname from silently breaking every upload.
+        try {
+          const probe = await fetch(tunnel + "/health", {
+            cf: { cacheTtl: 0 },
+            signal: AbortSignal.timeout(2500),
+          });
+          if (probe.ok) origin = tunnel;
+        } catch {
+          origin = "";
+        }
+      }
+      if (!origin) origin = fallback;
+      if (!origin) return json(503, { ok: false, error: "no upload origin available" });
+      return fetch(new Request(origin + "/internal/upload" + url.search, {
         method: request.method,
         headers: request.headers,
         body: request.body,

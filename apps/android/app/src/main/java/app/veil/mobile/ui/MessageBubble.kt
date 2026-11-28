@@ -68,6 +68,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.core.content.FileProvider
@@ -397,6 +398,12 @@ private fun loadVideoFrame(path: String): Bitmap? {
 
 private object ActiveMedia {
     var video: ExoPlayer? = null
+    var audio: ExoPlayer? = null
+
+    fun pauseAudio() {
+        audio?.let { runCatching { it.pause() } }
+        audio = null
+    }
 }
 
 @Composable
@@ -409,6 +416,7 @@ private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             val player = remember(path) {
                 ActiveMedia.video?.pause()
+                ActiveMedia.pauseAudio()
                 ExoPlayer.Builder(context).build().apply {
                     val uri = if (path.startsWith("http://") || path.startsWith("https://")) {
                         Uri.parse(path)
@@ -459,7 +467,22 @@ private fun AudioAttachment(path: String) {
             prepare()
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    playing = false
+                    if (ActiveMedia.audio === player) ActiveMedia.audio = null
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            if (ActiveMedia.audio === player) ActiveMedia.audio = null
+            player.release()
+        }
+    }
     var position by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
     LaunchedEffect(player) {
@@ -479,8 +502,19 @@ private fun AudioAttachment(path: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = {
-                    playing = !playing
-                    if (playing) player.play() else player.pause()
+                    if (playing) {
+                        player.pause()
+                        playing = false
+                        if (ActiveMedia.audio === player) ActiveMedia.audio = null
+                    } else {
+                        // Only one clip may sound at a time: a voice message
+                        // pauses any playing video and the previous voice note.
+                        ActiveMedia.video?.pause()
+                        ActiveMedia.audio?.let { if (it !== player) it.pause() }
+                        ActiveMedia.audio = player
+                        player.play()
+                        playing = true
+                    }
                 },
                 modifier = Modifier.size(30.dp),
             ) {
@@ -497,7 +531,10 @@ private fun AudioAttachment(path: String) {
         }
         Slider(
             value = position.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
-            onValueChange = { player.seekTo(it.toLong()) },
+            onValueChange = {
+                player.seekTo(it.toLong())
+                position = it.toLong()
+            },
             valueRange = 0f..duration.toFloat().coerceAtLeast(1f),
             modifier = Modifier.height(20.dp),
         )

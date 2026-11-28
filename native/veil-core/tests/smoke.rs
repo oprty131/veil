@@ -58,3 +58,75 @@ fn login_list_open_send_delete() {
     call(&core, "auth.logout", json!({}));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn upload_many_creates_one_message_with_all_attachments() {
+    let base = std::env::var("VEIL_BASE_URL").unwrap_or_else(|_| "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech".into());
+    let username = std::env::var("VEIL_USERNAME").unwrap_or_else(|_| "ui_alice_0cq9".into());
+    let password = std::env::var("VEIL_PASSWORD").unwrap_or_else(|_| "password-123".into());
+    let dir = std::env::temp_dir().join(format!("veil-upload-many-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sink: veil_core::EventSink = Arc::new(|_: &str, _: Value| {});
+    let core = Core::new(dir.clone(), sink).expect("core");
+    call(&core, "auth.login", json!({
+        "baseUrl": base,
+        "username": username,
+        "password": password,
+        "device": { "id": uuid::Uuid::new_v4().to_string(), "name": "Rust batch test", "platform": "unknown" }
+    }));
+    let conversations = call(&core, "chat.list", json!({}));
+    let convo = conversations.as_array().expect("conversation array")
+        .iter().find(|c| c["kind"] == "direct").expect("direct conversation");
+    let id = convo["id"].as_str().unwrap().to_string();
+
+    let png = dir.join("pixel.png");
+    // 1x1 transparent PNG.
+    std::fs::write(&png, base64_png()).expect("png");
+    let note = dir.join("note.txt");
+    std::fs::write(&note, b"batch upload attachment\n").expect("txt");
+
+    let message = call(&core, "message.uploadMany", json!({
+        "conversationId": id,
+        "clientId": uuid::Uuid::new_v4().to_string(),
+        "caption": "batch",
+        "attachments": [
+            { "path": png.to_string_lossy(), "filename": "pixel.png", "mime": "image/png", "kind": "image" },
+            { "path": note.to_string_lossy(), "filename": "note.txt", "mime": "text/plain", "kind": "file" }
+        ]
+    }));
+    let attachments = message["attachments"].as_array().expect("attachments array");
+    assert_eq!(attachments.len(), 2, "expected both attachments on one message: {}", message);
+    let ids: Vec<&str> = attachments.iter().map(|a| a["id"].as_str().unwrap()).collect();
+    assert_ne!(ids[0], ids[1], "attachments must be distinct");
+    assert_eq!(message["body"]["caption"], "batch");
+    let message_id = message["id"].as_str().unwrap().to_string();
+
+    let reopened = call(&core, "chat.open", json!({ "conversationId": id, "limit": 5 }));
+    let found = reopened["messages"].as_array().unwrap().iter()
+        .find(|m| m["id"] == message_id.as_str()).expect("message persisted");
+    assert_eq!(found["attachments"].as_array().unwrap().len(), 2);
+
+    call(&core, "message.delete", json!({ "id": message_id }));
+    call(&core, "auth.logout", json!({}));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn base64_png() -> Vec<u8> {
+    // iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const SRC: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let mut out = Vec::new();
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for c in SRC.bytes() {
+        if c == b'=' { break; }
+        let Some(index) = TABLE.iter().position(|&t| t == c) else { continue };
+        buffer = (buffer << 6) | index as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    out
+}

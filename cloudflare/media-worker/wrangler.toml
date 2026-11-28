@@ -9,7 +9,8 @@ routes = [
 ]
 
 [vars]
-UPLOAD_TUNNEL = "https://bay-involve-shots-reached.trycloudflare.com"
+UPLOAD_TUNNEL = ""
+UPLOAD_FALLBACK = "https://media-origin.peeky.cc"
 ORIGIN_BASE = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech"
 B2_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
 B2_REGION = "us-west-004"
