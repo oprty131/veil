@@ -107,9 +107,12 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
       mime: z.string().min(1).max(160),
       bytes: z.number().int().positive(),
     }).parse(req.body);
-    const kind = input.mime.startsWith("image/") ? "image"
+    const fromMime = input.mime.startsWith("image/") ? "image"
       : input.mime.startsWith("video/") ? "video"
-      : input.mime.startsWith("audio/") ? "audio" : "file";
+      : input.mime.startsWith("audio/") ? "audio" : null;
+    const kind = fromMime ?? (/[.](m4a|mp3|ogg|oga|opus|wav|aac|flac|amr|weba|caf)$/i.test(input.filename) ? "audio"
+      : /[.](mp4|m4v|mov|webm|mkv|3gp)$/i.test(input.filename) ? "video"
+      : /[.](png|jpe?g|gif|webp|heic|heif|avif)$/i.test(input.filename) ? "image" : "file");
     const filename = input.filename.replace(/[\/\\]/g, "_").slice(0, 300) || "file";
     const storageKey = "tg:" + input.botId + ":" + input.messageId;
     const row = await one<{ id: string }>(

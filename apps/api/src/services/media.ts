@@ -21,8 +21,17 @@ const ALLOWED_KIND: Record<string, "image" | "video" | "audio" | "file"> = {
   "audio/": "audio",
 };
 
-function kindFor(mime: string): "image" | "video" | "audio" | "file" {
+const KIND_EXTENSIONS: Array<[RegExp, "image" | "video" | "audio"]> = [
+  [/\.(png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?)$/i, "image"],
+  [/\.(mp4|m4v|mov|webm|mkv|avi|3gp|ts)$/i, "video"],
+  [/\.(m4a|mp3|ogg|oga|opus|wav|aac|flac|amr|weba|caf)$/i, "audio"],
+];
+
+function kindFor(mime: string, filename = ""): "image" | "video" | "audio" | "file" {
   for (const [prefix, kind] of Object.entries(ALLOWED_KIND)) if (mime.startsWith(prefix)) return kind;
+  // Voice notes and phone exports sometimes arrive as octet-stream. The
+  // extension is a better hint than treating them as opaque documents.
+  for (const [pattern, kind] of KIND_EXTENSIONS) if (pattern.test(filename)) return kind;
   return "file";
 }
 
@@ -144,7 +153,7 @@ export async function storeUpload(
     }>(
       "insert into attachments (uploader_id, kind, filename, mime, bytes, storage, storage_key, sha256) " +
         "values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, kind, filename, mime, bytes, sha256",
-      [uploaderId, kindFor(mime), filename, mime, bytes, storage, key, digest],
+      [uploaderId, kindFor(mime, filename), filename, mime, bytes, storage, key, digest],
     );
   } catch (err) {
     if (storage === "b2") await b2Delete(key).catch(() => undefined);

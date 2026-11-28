@@ -204,6 +204,10 @@ impl Api {
         self.request(Method::GET, "/v1/archive/status", None).await
     }
 
+    pub async fn resolve_embed(&self, url: &str) -> Result<Value, CoreError> {
+        self.request(Method::POST, "/v1/embed/resolve", Some(json!({ "url": url }))).await
+    }
+
     pub async fn edit_message(&self, id: &str, text: &str) -> Result<Message, CoreError> {
         self.request(
             Method::PATCH,

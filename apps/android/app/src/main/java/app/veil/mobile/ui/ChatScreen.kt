@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.User
 import app.veil.mobile.data.AppModel
@@ -348,6 +350,24 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
 
+        var highlighted by remember(conversation.id) { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(highlighted) {
+            if (highlighted != null) {
+                delay(1800)
+                highlighted = null
+            }
+        }
+        fun jumpTo(id: String) {
+            val index = messages.indexOfFirst { it.id == id }
+            if (index < 0) return
+            scope.launch {
+                val extra = if (hasMore) 1 else 0
+                listState.animateScrollToItem((index + extra).coerceAtLeast(0))
+                highlighted = id
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -372,7 +392,13 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 if (index == 0 || !VeilFormat.sameDay(messages[index - 1].createdAt, message.createdAt)) {
                     DayDivider(VeilFormat.dayLabel(message.createdAt))
                 }
-                MessageBubble(message, conversation, model)
+                MessageBubble(
+                    message = message,
+                    conversation = conversation,
+                    model = model,
+                    highlighted = highlighted == message.id,
+                    onJumpTo = ::jumpTo,
+                )
             }
 
             if (model.typingIds.contains(conversation.id)) {

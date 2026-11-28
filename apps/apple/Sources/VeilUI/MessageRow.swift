@@ -10,6 +10,8 @@ struct MessageRow: View {
     @EnvironmentObject private var model: AppModel
     let message: Message
     let conversation: Conversation
+    var highlighted: Bool = false
+    var onJump: ((String) -> Void)? = nil
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
@@ -83,7 +85,18 @@ struct MessageRow: View {
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
+        )
         .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { value in
+                if value.translation.width > 60, abs(value.translation.height) < 44 {
+                    model.reply(to: message)
+                }
+            }
+        )
         .contextMenu {
             if !deleted {
                 Button {
@@ -130,8 +143,11 @@ struct MessageRow: View {
                         .onTapGesture { model.retryUpload(clientId) }
                     Spacer(minLength: 6)
                 } else {
-                    ProgressView().controlSize(.mini)
-                    Text("Uploading \(upload.completed) of \(upload.total)…")
+                    ProgressView(value: Double(upload.completed), total: Double(max(upload.total, 1)))
+                        .progressViewStyle(.circular)
+                        .controlSize(.mini)
+                        .tint(VeilTheme.violet)
+                    Text("Uploading \(upload.completed)/\(upload.total)")
                         .font(.system(size: 10, design: .rounded))
                         .foregroundStyle(VeilTheme.muted)
                     Spacer(minLength: 6)
@@ -179,6 +195,16 @@ struct MessageRow: View {
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { onJump?(id) }
+    }
+
+    static func singleLink(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"),
+              !trimmed.contains(" "),
+              URL(string: trimmed) != nil else { return nil }
+        return trimmed
     }
 
     private static func snippet(_ message: Message) -> String {
@@ -194,8 +220,12 @@ struct MessageRow: View {
         switch message.type {
         case "image", "video":
             VStack(alignment: .leading, spacing: 7) {
-                ForEach(message.attachments) { attachment in
-                    MediaAttachmentView(attachment: attachment)
+                if message.attachments.count > 1 {
+                    MediaGrid(attachments: message.attachments)
+                } else {
+                    ForEach(message.attachments) { attachment in
+                        MediaAttachmentView(attachment: attachment)
+                    }
                 }
                 if let caption = message.body.caption, !caption.isEmpty {
                     Text(caption)
@@ -206,8 +236,12 @@ struct MessageRow: View {
             }
         case "file", "audio":
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(message.attachments) { attachment in
-                    MediaAttachmentView(attachment: attachment)
+                if message.attachments.count > 1 {
+                    MediaGrid(attachments: message.attachments)
+                } else {
+                    ForEach(message.attachments) { attachment in
+                        MediaAttachmentView(attachment: attachment)
+                    }
                 }
                 if let caption = message.body.caption, !caption.isEmpty {
                     Text(caption)
@@ -231,6 +265,9 @@ struct MessageRow: View {
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let link = Self.singleLink(text) {
+                    EmbedCard(url: link)
+                }
             } else {
                 Text("Empty message")
                     .font(.system(.caption, design: .rounded))

@@ -167,6 +167,18 @@ struct ComposerView: View {
             .padding(.vertical, 12)
             .background(.ultraThinMaterial.opacity(0.65))
         }
+        #if os(iOS)
+        .sheet(isPresented: $showFileImporter) {
+            DocumentPicker { urls in
+                showFileImporter = false
+                showAttachments = false
+                for url in urls { stageFile(url, kind: fileKind(url)) }
+            } onCancel: {
+                showFileImporter = false
+            }
+            .ignoresSafeArea()
+        }
+        #else
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
@@ -176,6 +188,7 @@ struct ComposerView: View {
                 model.errorMessage = error.localizedDescription
             }
         }
+        #endif
         .onChange(of: photoItems) { items in
             guard !items.isEmpty else { return }
             showAttachments = false

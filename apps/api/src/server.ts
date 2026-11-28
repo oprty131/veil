@@ -13,6 +13,7 @@ import { registerDownloadRoutes } from "./routes/downloads.js";
 import { registerInternalRoutes } from "./routes/internal.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerMediaRoutes } from "./routes/media.js";
+import { registerEmbedRoutes } from "./routes/embed.js";
 import { registerMessageRoutes } from "./routes/messages.js";
 import { registerMiscRoutes } from "./routes/misc.js";
 import { registerServerRoutes } from "./routes/servers.js";
@@ -61,6 +62,7 @@ export async function buildServer(): Promise<Server> {
   registerConversationRoutes(app, { cache, hub });
   registerServerRoutes(app, { cache });
   registerMessageRoutes(app, { cache, hub });
+  registerEmbedRoutes(app, { cache });
   registerMediaRoutes(app, { cache });
   registerCallRoutes(app, { cache, hub });
   registerInternalRoutes(app, { hub });

@@ -311,7 +311,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json(200, { ok: true });
-    if (url.pathname === "/upload") {
+    if (url.pathname === "/upload" || url.pathname.startsWith("/cobalt")) {
       const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
       const fallback = String(env.UPLOAD_FALLBACK || "").replace(/\/+$/, "");
       let origin = "";
@@ -329,9 +329,14 @@ export default {
           origin = "";
         }
       }
-      if (!origin) origin = fallback;
-      if (!origin) return json(503, { ok: false, error: "no upload origin available" });
-      return fetch(new Request(origin + "/internal/upload" + url.search, {
+      // Cobalt only runs next to the API host, so a stale tunnel has no
+      // fallback; uploads still have the Oracle origin.
+      if (!origin && url.pathname === "/upload") origin = fallback;
+      if (!origin) return json(503, { ok: false, error: "no origin available" });
+      const target = url.pathname === "/upload"
+        ? origin + "/internal/upload" + url.search
+        : origin + url.pathname + url.search;
+      return fetch(new Request(target, {
         method: request.method,
         headers: request.headers,
         body: request.body,

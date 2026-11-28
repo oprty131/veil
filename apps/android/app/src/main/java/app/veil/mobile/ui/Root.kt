@@ -75,15 +75,13 @@ private fun Splash() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
-        VeilLogo(74.dp)
-        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 22.dp))
         LoadingDots()
     }
 }
 
 @Composable
 private fun LoadingDots() {
-    val colors = listOf(VeilViolet, VeilMint, VeilDanger)
+    val colors = listOf(VeilViolet, VeilViolet.copy(alpha = 0.65f), VeilViolet.copy(alpha = 0.35f))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         colors.forEachIndexed { index, color ->
             val transition = rememberInfiniteTransition(label = "veil-dot-$index")

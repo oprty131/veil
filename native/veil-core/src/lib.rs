@@ -340,6 +340,12 @@ impl Core {
                         }
                     }
                 }
+                "embed.resolve" => {
+                    #[derive(Deserialize)]
+                    struct Args { url: String }
+                    let args: Args = parse(args)?;
+                    Ok(self.api.resolve_embed(&args.url).await?)
+                }
                 "message.edit" => {
                     #[derive(Deserialize)]
                     struct Args { id: String, text: String }

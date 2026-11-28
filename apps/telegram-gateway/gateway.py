@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 from contextlib import asynccontextmanager
@@ -347,7 +348,62 @@ async def lifespan(app: FastAPI):
     await stop_bots()
 
 
+COBALT_URL = os.environ.get("VEIL_COBALT_URL", "http://127.0.0.1:9000").rstrip("/")
+
+
+def _cobalt_forward(path: str, query: str, method: str, headers: dict, body: bytes):
+    target = COBALT_URL + "/" + path
+    if query:
+        target += "?" + query
+    request = urllib.request.Request(target, data=body if method not in ("GET", "HEAD") else None, method=method)
+    for name in ("accept", "content-type", "range", "authorization"):
+        value = headers.get(name)
+        if value:
+            request.add_header(name, value)
+    try:
+        upstream = urllib.request.urlopen(request, timeout=120)
+        status = upstream.status
+    except urllib.error.HTTPError as error:
+        upstream = error
+        status = error.code
+    allowed = {"content-type", "content-length", "content-range", "accept-ranges", "cache-control"}
+    out = {k: v for k, v in upstream.headers.items() if k.lower() in allowed}
+
+    def chunks():
+        try:
+            while True:
+                piece = upstream.read(256 * 1024)
+                if not piece:
+                    break
+                yield piece
+        finally:
+            upstream.close()
+
+    return StreamingResponse(chunks(), status_code=status, headers=out)
+
+
 app = FastAPI(title="Veil Telegram Media Gateway", lifespan=lifespan)
+
+
+@app.api_route("/cobalt/{path:path}", methods=["GET", "POST", "HEAD"])
+async def cobalt_proxy(path: str, request: Request):
+    # Cobalt resolves social links to a playable file. The gateway forwards the
+    # tunnel stream so phones never need to reach this machine directly.
+    # Only the API may ask for a resolve; the signed tunnel stream stays open
+    # because the signed URL is what the player fetches.
+    if request.method == "POST" and not path:
+        require_origin(request)
+    return await asyncio.to_thread(
+        _cobalt_forward,
+        path,
+        request.url.query or "",
+        request.method,
+        dict(request.headers),
+        await request.body() if request.method not in ("GET", "HEAD") else b"",
+    )
+
+
+
 
 
 @app.get("/health")

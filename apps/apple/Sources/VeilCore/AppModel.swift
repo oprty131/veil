@@ -25,6 +25,7 @@ public final class AppModel: ObservableObject {
     @Published public var replyingTo: Message?
     @Published public var editing: Message?
     private var stagedFiles: [String: [URL]] = [:]
+    private var embedCache: [String: EmbedInfo?] = [:]
     @Published public private(set) var realtimeConnected = false
     @Published public private(set) var onlineUserIds: Set<String> = []
     @Published public private(set) var peerTyping: Set<String> = []
@@ -498,7 +499,8 @@ public final class AppModel: ObservableObject {
             }
             defer { if let copied { try? FileManager.default.removeItem(at: copied) } }
             let ext = url.pathExtension
-            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? (kind == "video" ? "video/mp4" : "application/octet-stream")
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType
+                ?? (kind == "video" ? "video/mp4" : kind == "audio" ? "audio/mp4" : "application/octet-stream")
             let message = try await core.sendDecodable(Message.self, command: "message.upload", [
                 "conversationId": id,
                 "path": uploadURL.path,
@@ -580,6 +582,21 @@ public final class AppModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func resolveEmbed(_ url: String) async -> EmbedInfo? {
+        if let cached = embedCache[url] { return cached }
+        guard let core else { return nil }
+        let result: EmbedInfo? = await {
+            guard let value = try? await core.send("embed.resolve", ["url": url]),
+                  let raw = value as? [String: Any],
+                  raw["status"] as? String == "ok",
+                  let media = raw["url"] as? String else { return nil }
+            let title = (raw["filename"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? url
+            return EmbedInfo(url: media, title: title)
+        }()
+        embedCache[url] = result
+        return result
     }
 
     public func loadArchiveStatus() async {

@@ -28,9 +28,21 @@ public struct Attachment: Codable, Identifiable, Hashable, Sendable {
     public let url: String
     public let sha256: String?
 
-    public var isImage: Bool { kind == "image" }
-    public var isVideo: Bool { kind == "video" }
-    public var isAudio: Bool { kind == "audio" }
+    private static let mediaExtensions: [String: String] = [
+        "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image",
+        "heic": "image", "heif": "image", "avif": "image",
+        "mp4": "video", "m4v": "video", "mov": "video", "webm": "video", "mkv": "video", "3gp": "video",
+        "m4a": "audio", "mp3": "audio", "ogg": "audio", "oga": "audio", "opus": "audio",
+        "wav": "audio", "aac": "audio", "flac": "audio", "amr": "audio", "weba": "audio", "caf": "audio",
+    ]
+
+    private var extensionKind: String? {
+        Self.mediaExtensions[(filename as NSString).pathExtension.lowercased()]
+    }
+
+    public var isImage: Bool { kind == "image" || mime.hasPrefix("image/") || extensionKind == "image" }
+    public var isVideo: Bool { kind == "video" || mime.hasPrefix("video/") || extensionKind == "video" }
+    public var isAudio: Bool { kind == "audio" || mime.hasPrefix("audio/") || extensionKind == "audio" }
 
     public init(id: String, kind: String, filename: String, mime: String, bytes: Int,
                 width: Int?, height: Int?, durationMs: Int?, url: String, sha256: String?) {
@@ -44,6 +56,16 @@ public struct Attachment: Codable, Identifiable, Hashable, Sendable {
         self.durationMs = durationMs
         self.url = url
         self.sha256 = sha256
+    }
+}
+
+public struct EmbedInfo: Equatable, Sendable {
+    public let url: String
+    public let title: String
+
+    public init(url: String, title: String) {
+        self.url = url
+        self.title = title
     }
 }
 

@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
@@ -100,17 +102,36 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-/** Discord-like card ratio: fill the bubble width, clamp extreme shapes. */
+/**
+ * Discord-like cards: landscape media fills the bubble width, portrait clips
+ * get a tall TikTok-style card instead of a squashed letterbox.
+ */
+private fun isPortrait(attachment: Attachment): Boolean {
+    val width = attachment.width ?: return false
+    val height = attachment.height ?: return false
+    return height > width * 1.15f
+}
+
 private fun mediaAspect(attachment: Attachment): Float {
     val width = attachment.width ?: return 16f / 9f
     val height = attachment.height ?: return 16f / 9f
     if (width <= 0 || height <= 0) return 16f / 9f
-    return (width.toFloat() / height.toFloat()).coerceIn(0.82f, 1.9f)
+    return (width.toFloat() / height.toFloat()).coerceIn(0.62f, 1.9f)
 }
+
+/** Width for one media card: portrait clips stay narrower so they fit the chat. */
+private fun mediaWidth(attachment: Attachment): androidx.compose.ui.unit.Dp =
+    if (isPortrait(attachment)) 258.dp else 344.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MessageBubble(message: Message, conversation: Conversation, model: AppModel) {
+fun MessageBubble(
+    message: Message,
+    conversation: Conversation,
+    model: AppModel,
+    highlighted: Boolean = false,
+    onJumpTo: ((String) -> Unit)? = null,
+) {
     val mine = message.senderId == model.me
     val sender = conversation.members.firstOrNull { it.id == message.senderId }
     val clipboard = LocalClipboardManager.current
@@ -120,12 +141,56 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
     val text = message.body.text?.takeIf { it.isNotBlank() }
     val caption = message.body.caption?.takeIf { it.isNotBlank() }
     val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
+    var swipe by remember(message.id) { mutableStateOf(0f) }
+    val swipeLimit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
+    val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    val highlightColor = VeilViolet.copy(alpha = 0.22f)
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top,
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // Reply affordance behind the row while dragging.
+        if (swipe > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(if (mine) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 16.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(VeilViolet.copy(alpha = (swipe / swipeLimit).coerceIn(0f, 1f) * 0.6f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Reply,
+                    contentDescription = null,
+                    tint = VeilText.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { androidx.compose.ui.unit.IntOffset((if (mine) -swipe else swipe).toInt(), 0) }
+                .pointerInput(message.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (swipe >= swipeTrigger) model.reply(message)
+                            swipe = 0f
+                        },
+                        onDragCancel = { swipe = 0f },
+                    ) { change, amount ->
+                        // Only drag toward the bubble's own side, and never
+                        // fight the vertical scroll.
+                        val next = (swipe + (if (mine) -amount else amount)).coerceIn(0f, swipeLimit)
+                        if (next > 0f) {
+                            swipe = next
+                            change.consume()
+                        }
+                    }
+                }
+                .padding(vertical = 3.dp),
+            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Top,
+        ) {
         if (!mine) {
             Avatar(sender?.displayName ?: "Member", sender?.avatarUrl, 31.dp)
             Spacer(Modifier.width(8.dp))
@@ -149,7 +214,8 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                     modifier = Modifier
                         .clip(RoundedCornerShape(if (mediaOnly) 10.dp else 13.dp))
                         .background(
-                            if (mediaOnly) Color.Transparent
+                            if (highlighted) highlightColor
+                            else if (mediaOnly) Color.Transparent
                             else if (mine) VeilViolet.copy(alpha = 0.16f)
                             else VeilElevated.copy(alpha = 0.92f),
                         )
@@ -170,12 +236,16 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                                 conversation.members.firstOrNull { it.id == id }?.displayName
                             } ?: "Message",
                             snippet = target?.let { replySnippet(it) } ?: "Original message",
-                            onOpen = null,
+                            onOpen = message.replyTo?.let { id -> { onJumpTo?.invoke(id) } },
                         )
                     }
                     if (!deleted) {
-                        message.attachments.forEach { attachment ->
-                            AttachmentView(attachment, model)
+                        if (message.attachments.size > 1) {
+                            MediaGrid(message.attachments, model)
+                        } else {
+                            message.attachments.forEach { attachment ->
+                                AttachmentView(attachment, model)
+                            }
                         }
                     }
                     when {
@@ -191,12 +261,17 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                        text != null -> Text(
-                            text,
-                            color = VeilText,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                        )
+                        text != null -> {
+                            Text(
+                                text,
+                                color = VeilText,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                            )
+                            if (singleLink.matches(text.trim())) {
+                                LinkEmbed(text.trim(), model)
+                            }
+                        }
                         else -> Unit
                     }
                     if (!deleted && caption != null && message.attachments.isNotEmpty()) {
@@ -265,6 +340,7 @@ fun MessageBubble(message: Message, conversation: Conversation, model: AppModel)
             }
         }
     }
+    }
 }
 
 private fun replySnippet(message: Message): String =
@@ -320,12 +396,155 @@ private fun UploadStatus(upload: app.veil.mobile.data.UploadState, onCancel: () 
             modifier = Modifier.weight(1f).then(if (failed) Modifier.clickable { onRetry() } else Modifier),
         )
         if (!failed) {
-            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.6.dp, color = VeilViolet)
-            Spacer(Modifier.width(6.dp))
+            CircularProgressIndicator(
+                progress = { upload.completed.toFloat() / upload.total.coerceAtLeast(1).toFloat() },
+                modifier = Modifier.size(15.dp),
+                strokeWidth = 2.dp,
+                color = VeilViolet,
+                trackColor = VeilViolet.copy(alpha = 0.18f),
+            )
+            Spacer(Modifier.width(7.dp))
         }
         IconButton(onClick = onCancel, modifier = Modifier.size(24.dp)) {
             Icon(Icons.Outlined.Close, contentDescription = "Cancel upload", tint = VeilMuted, modifier = Modifier.size(14.dp))
         }
+    }
+}
+
+private val singleLink = Regex("^https?://\\S+$")
+
+@Composable
+private fun LinkEmbed(text: String, model: AppModel) {
+    var info by remember(text) { mutableStateOf<app.veil.mobile.data.EmbedInfo?>(null) }
+    var loading by remember(text) { mutableStateOf(true) }
+    var playing by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(text) {
+        info = model.resolveEmbed(text)
+        loading = false
+    }
+    val resolved = info
+    when {
+        resolved != null -> {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(VeilViolet.copy(alpha = 0.12f))
+                    .clickable { playing = true }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(VeilViolet),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play link", tint = Color(0xFF100A1C), modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Play video", color = VeilText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(resolved.title, color = VeilMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (playing) VideoPlayerDialog(resolved.url) { playing = false }
+        }
+        loading -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(vertical = 2.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = VeilMuted)
+            Spacer(Modifier.width(6.dp))
+            Text("Loading preview…", color = VeilMuted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun MediaGrid(attachments: List<Attachment>, model: AppModel) {
+    val columns = if (attachments.size == 3) 3 else 2
+    Column(
+        modifier = Modifier.widthIn(max = 344.dp).fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        attachments.chunked(columns).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                row.forEach { attachment ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(10.dp)),
+                    ) {
+                        MediaCell(attachment, model)
+                    }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaCell(attachment: Attachment, model: AppModel) {
+    var path by remember(attachment.id) { mutableStateOf<String?>(null) }
+    var viewer by remember(attachment.id) { mutableStateOf(false) }
+    var playing by remember(attachment.id) { mutableStateOf(false) }
+    var thumbnail by remember(attachment.id) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(attachment.id) {
+        val local = attachment.url.startsWith("content://") || attachment.url.startsWith("file://")
+        path = if (local || (attachment.isImage && attachment.url.startsWith("http")) || (attachment.isVideo && attachment.url.startsWith("http"))) {
+            attachment.url
+        } else {
+            model.mediaPath(attachment)
+        }
+        if (attachment.isVideo && path != null) {
+            thumbnail = withContext(Dispatchers.IO) { VideoThumbnails.loadNow(path!!) }
+        }
+    }
+
+    val source = path ?: return
+    val modelAny: Any = when {
+        source.startsWith("http") || source.startsWith("content://") -> source
+        source.startsWith("file://") -> Uri.parse(source)
+        else -> File(source)
+    }
+
+    if (attachment.isVideo) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.2f)).clickable { playing = true }) {
+            val frame = thumbnail
+            if (frame != null) {
+                Image(frame.asImageBitmap(), contentDescription = "Video", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(source).videoFrameMillis(1_000).build(),
+                    contentDescription = "Video",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                modifier = Modifier.align(Alignment.Center).size(34.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            if (playing) VideoPlayerDialog(source) { playing = false }
+        }
+    } else {
+        AsyncImage(
+            model = modelAny,
+            contentDescription = attachment.filename,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().clickable { viewer = true },
+        )
+        if (viewer) ImageViewerDialog(model = modelAny, filename = attachment.filename) { viewer = false }
     }
 }
 
@@ -373,10 +592,11 @@ private fun AttachmentView(attachment: Attachment, model: AppModel) {
                 contentDescription = attachment.filename,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
+                    .widthIn(max = mediaWidth(attachment))
                     .fillMaxWidth()
                     .aspectRatio(mediaAspect(attachment))
-                    .heightIn(max = 360.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .heightIn(max = 430.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable { viewer = true },
             )
             if (viewer) {
@@ -433,10 +653,11 @@ private fun VideoAttachment(path: String, attachment: Attachment) {
     }
     Box(
         modifier = Modifier
+            .widthIn(max = mediaWidth(attachment))
             .fillMaxWidth()
             .aspectRatio(mediaAspect(attachment))
-            .heightIn(max = 360.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(max = 430.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.Black.copy(alpha = 0.18f))
             .clickable { playing = true },
         contentAlignment = Alignment.Center,

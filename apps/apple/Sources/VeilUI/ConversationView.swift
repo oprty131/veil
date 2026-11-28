@@ -96,6 +96,19 @@ struct ConversationView: View {
         .background(.ultraThinMaterial.opacity(0.55))
     }
 
+    @State private var highlighted: String?
+
+    private func jump(to id: String, proxy: ScrollViewProxy) {
+        withAnimation(.easeInOut(duration: 0.35)) {
+            proxy.scrollTo(id, anchor: .center)
+        }
+        highlighted = id
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if highlighted == id { highlighted = nil }
+        }
+    }
+
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -123,8 +136,13 @@ struct ConversationView: View {
                         if index == 0 || !sameDay(messages[index - 1], message) {
                             DayDivider(iso: message.createdAt)
                         }
-                        MessageRow(message: message, conversation: conversation)
-                            .id(message.id)
+                        MessageRow(
+                            message: message,
+                            conversation: conversation,
+                            highlighted: highlighted == message.id,
+                            onJump: { id in jump(to: id, proxy: proxy) }
+                        )
+                        .id(message.id)
                     }
 
                     if model.peerTyping.contains(conversation.id) {

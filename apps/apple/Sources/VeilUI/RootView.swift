@@ -28,10 +28,7 @@ public struct RootView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            VStack(spacing: 24) {
-                VeilLogo(size: 64)
-                VeilLoadingDots()
-            }
+            VeilLoadingDots()
         case .signedOut:
             AuthView()
         case .ready:
@@ -50,7 +47,6 @@ public struct RootView: View {
             }
         case .failed(let message):
             VStack(spacing: 16) {
-                VeilLogo(size: 58)
                 Text("Veil could not start")
                     .font(.system(.title2, design: .rounded, weight: .semibold))
                     .foregroundStyle(VeilTheme.text)
@@ -74,7 +70,7 @@ public struct RootView: View {
 struct VeilLoadingDots: View {
     @State private var animate = false
 
-    private let colors: [Color] = [VeilTheme.violet, VeilTheme.mint, VeilTheme.danger]
+    private let colors: [Color] = [VeilTheme.violet, VeilTheme.violet.opacity(0.6), VeilTheme.violet.opacity(0.32)]
 
     var body: some View {
         HStack(spacing: 11) {

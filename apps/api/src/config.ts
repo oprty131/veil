@@ -85,6 +85,11 @@ export const config = {
     urlTtlSec: int("MEDIA_URL_TTL_SEC", 24 * 60 * 60),
   },
 
+  cobalt: {
+    url: str("COBALT_URL", "http://127.0.0.1:8789/cobalt/"),
+    publicBase: str("COBALT_PUBLIC_BASE", "https://media.peeky.cc/cobalt").replace(/\/$/, ""),
+  },
+
   telegramGateway: {
     url: str("TELEGRAM_GATEWAY_URL").replace(/\/$/, ""),
     fallbackUrl: str("TELEGRAM_GATEWAY_FALLBACK_URL").replace(/\/$/, ""),

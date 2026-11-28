@@ -50,6 +50,8 @@ import java.io.File
 import java.time.Instant
 import java.util.UUID
 
+data class EmbedInfo(val url: String, val title: String)
+
 sealed class Phase {
     data object Loading : Phase()
     data object SignedOut : Phase()
@@ -63,6 +65,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var core: VeilCore? = null
     private val typingJobs = mutableMapOf<String, Job>()
     private val mediaCache = mutableMapOf<String, String>()
+    private val embedCache = mutableMapOf<String, EmbedInfo?>()
     private var lastTypingSent: Long = 0L
     private var searchJob: Job? = null
     private var callManager: CallManager? = null
@@ -662,6 +665,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 temp?.delete()
             }
         }
+    }
+
+    /** Resolves a social link to a playable file through the cobalt instance. */
+    suspend fun resolveEmbed(url: String): EmbedInfo? {
+        embedCache[url]?.let { cached -> return cached }
+        val result = runCatching {
+            val raw = callJson<JsonElement>("embed.resolve", JSONObject().put("url", url))
+            val json = JSONObject(raw.toString())
+            if (json.optString("status") != "ok") null else EmbedInfo(
+                url = json.optString("url"),
+                title = json.optString("filename").ifBlank { url },
+            )
+        }.getOrNull()
+        embedCache[url] = result
+        return result
     }
 
     suspend fun mediaPath(attachment: Attachment): String? {

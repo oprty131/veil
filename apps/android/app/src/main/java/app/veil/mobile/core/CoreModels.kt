@@ -26,9 +26,21 @@ data class Attachment(
     val url: String,
     val sha256: String? = null,
 ) {
-    val isImage: Boolean get() = kind == "image"
-    val isVideo: Boolean get() = kind == "video"
-    val isAudio: Boolean get() = kind == "audio"
+    private companion object {
+        val MEDIA_EXT = mapOf(
+            "png" to "image", "jpg" to "image", "jpeg" to "image", "gif" to "image",
+            "webp" to "image", "heic" to "image", "heif" to "image", "avif" to "image",
+            "mp4" to "video", "m4v" to "video", "mov" to "video", "webm" to "video",
+            "mkv" to "video", "3gp" to "video",
+            "m4a" to "audio", "mp3" to "audio", "ogg" to "audio", "oga" to "audio",
+            "opus" to "audio", "wav" to "audio", "aac" to "audio", "flac" to "audio",
+            "amr" to "audio", "weba" to "audio", "caf" to "audio",
+        )
+    }
+
+    val isImage: Boolean get() = kind == "image" || mime.startsWith("image/") || MEDIA_EXT[filename.substringAfterLast('.', "").lowercase()] == "image"
+    val isVideo: Boolean get() = kind == "video" || mime.startsWith("video/") || MEDIA_EXT[filename.substringAfterLast('.', "").lowercase()] == "video"
+    val isAudio: Boolean get() = kind == "audio" || mime.startsWith("audio/") || MEDIA_EXT[filename.substringAfterLast('.', "").lowercase()] == "audio"
 }
 
 @Serializable

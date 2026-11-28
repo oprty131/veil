@@ -12,6 +12,8 @@ private typealias MediaImage = UIImage
 struct MediaAttachmentView: View {
     @EnvironmentObject private var model: AppModel
     let attachment: Attachment
+    var sizeOverride: CGSize? = nil
+    var fill: Bool = false
     @State private var localURL: URL?
     @State private var image: MediaImage?
     @State private var displayURL: URL?
@@ -21,6 +23,8 @@ struct MediaAttachmentView: View {
     /// Discord-like media card: fill most of the chat width, never a full
     /// portrait screen. iOS previously rendered videos at their natural size,
     /// so a phone clip filled the whole window.
+    private var cardSize: CGSize { sizeOverride ?? mediaSize }
+
     private var mediaSize: CGSize {
         #if os(macOS)
         let maxWidth: CGFloat = 380
@@ -91,8 +95,8 @@ struct MediaAttachmentView: View {
     @ViewBuilder private func media(at url: URL) -> some View {
         if attachment.isImage {
             if let image {
-                imageView(image)
-                    .frame(width: mediaSize.width, height: mediaSize.height)
+                imageView(image, fill: fill)
+                    .frame(width: cardSize.width, height: cardSize.height)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -111,7 +115,7 @@ struct MediaAttachmentView: View {
             }
         } else if attachment.isVideo {
             VStack(alignment: .leading, spacing: 6) {
-                VeilVideoPlayer(url: url, mime: attachment.mime, size: mediaSize)
+                VeilVideoPlayer(url: url, mime: attachment.mime, size: cardSize)
             }
         } else if attachment.isAudio {
             VeilAudioPlayer(url: url)
@@ -124,20 +128,20 @@ struct MediaAttachmentView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(VeilTheme.elevated.opacity(0.65))
-                .frame(width: mediaSize.width, height: mediaSize.height)
+                .frame(width: cardSize.width, height: cardSize.height)
             ProgressView().tint(VeilTheme.violet)
         }
     }
 
-    @ViewBuilder private func imageView(_ image: MediaImage) -> some View {
+    @ViewBuilder private func imageView(_ image: MediaImage, fill: Bool = false) -> some View {
         #if os(macOS)
         Image(nsImage: image)
             .resizable()
-            .scaledToFit()
+            .aspectRatio(contentMode: fill ? .fill : .fit)
         #else
         Image(uiImage: image)
             .resizable()
-            .scaledToFit()
+            .aspectRatio(contentMode: fill ? .fill : .fit)
         #endif
     }
 
