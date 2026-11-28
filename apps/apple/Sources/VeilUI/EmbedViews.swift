@@ -65,7 +65,7 @@ struct EmbedCard: View {
                             .background(VeilTheme.violet, in: Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Play video")
-                                .font(.system(size: 12, design: .rounded, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
                                 .foregroundStyle(VeilTheme.text)
                             Text(info.title)
                                 .font(.system(size: 10, design: .rounded))
