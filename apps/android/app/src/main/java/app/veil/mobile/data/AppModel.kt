@@ -537,6 +537,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val file = item.file ?: return
         item.attempts += 1
         uploads = uploads + (item.localId to UploadState(item.localId, send.clientId))
+        // Watchdog: a stalled transport must not leave the message spinning
+        // forever. Treat 90s without a result as a failure and retry once.
+        viewModelScope.launch {
+            delay(90_000)
+            val current = pendingSends[send.clientId]?.items?.firstOrNull { it.localId == item.localId } ?: return@launch
+            if (current.uploadedId != null) return@launch
+            val state = uploads[item.localId] ?: return@launch
+            if (state.failed != null) return@launch
+            if (item.attempts < 2) {
+                startUpload(send, item)
+            } else {
+                uploads = uploads + (item.localId to state.copy(failed = "Upload timed out"))
+            }
+        }
         viewModelScope.launch {
             runCatching {
                 callJson<JsonElement>(

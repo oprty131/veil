@@ -33,9 +33,11 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import app.veil.mobile.core.Conversation
+import app.veil.mobile.core.Message
 import app.veil.mobile.core.User
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.data.Phase
@@ -308,14 +311,11 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         )
         val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
         val first = lastSeenMessage == null
-        val nearBottom = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= messages.size - 4
+        val nearBottom = listState.firstVisibleItemIndex <= 2
         lastSeenMessage = latest
         if (first || nearBottom) {
-            delay(16)
-            val target = messages.size - 1
-            // Jump instead of animating six screens of history on every new
-            // message; the animation was a visible source of jank.
-            listState.scrollToItem(target.coerceAtLeast(0))
+            // Index 0 is the newest row in a reverse layout.
+            listState.scrollToItem(0)
         }
     }
 
@@ -349,6 +349,16 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
 
+        val rows = remember(messages) {
+            messages.mapIndexed { index, message ->
+                ChatRow(
+                    message = message,
+                    dayLabel = if (index == 0 || !VeilFormat.sameDay(messages[index - 1].createdAt, message.createdAt)) {
+                        VeilFormat.dayLabel(message.createdAt)
+                    } else null,
+                )
+            }.asReversed()
+        }
         var highlighted by remember(conversation.id) { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
         LaunchedEffect(highlighted) {
@@ -358,7 +368,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
         fun jumpTo(id: String) {
-            val index = messages.indexOfFirst { it.id == id }
+            val index = rows.indexOfFirst { it.message.id == id }
             if (index < 0) return
             scope.launch {
                 listState.animateScrollToItem(index.coerceAtLeast(0))
@@ -366,33 +376,47 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        ) {
-            itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                if (index == 0 || !VeilFormat.sameDay(messages[index - 1].createdAt, message.createdAt)) {
-                    DayDivider(VeilFormat.dayLabel(message.createdAt))
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            // reverseLayout puts index 0 at the bottom, so a chat opens exactly
+            // at its newest message with no visible jump or loading flash.
+            LazyColumn(
+                state = listState,
+                reverseLayout = true,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
+                if (model.typingIds.contains(conversation.id)) {
+                    item(key = "typing") { TypingIndicator(peer) }
                 }
-                MessageBubble(
-                    message = message,
-                    conversation = conversation,
-                    model = model,
-                    highlighted = highlighted == message.id,
-                    onJumpTo = ::jumpTo,
-                )
+                items(rows, key = { it.message.id }) { row ->
+                    row.dayLabel?.let { DayDivider(it) }
+                    MessageBubble(
+                        message = row.message,
+                        conversation = conversation,
+                        model = model,
+                        highlighted = highlighted == row.message.id,
+                        onJumpTo = ::jumpTo,
+                    )
+                }
             }
-
-            if (model.typingIds.contains(conversation.id)) {
-                item(key = "typing") { TypingIndicator(peer) }
+            if (listState.firstVisibleItemIndex > 2) {
+                SmallFloatingActionButton(
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    containerColor = VeilViolet,
+                    contentColor = Color(0xFF100A1C),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp),
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Jump to latest")
+                }
             }
-            item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
         }
 
         Composer(model)
     }
 }
+
+private data class ChatRow(val message: Message, val dayLabel: String?)
 
 @Composable
 private fun DayDivider(label: String) {

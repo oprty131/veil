@@ -434,6 +434,10 @@ public final class AppModel: ObservableObject {
         Task {
             for item in send.items {
                 do {
+                    guard FileManager.default.fileExists(atPath: item.url.path) else {
+                        throw NSError(domain: "Veil", code: 2,
+                                      userInfo: [NSLocalizedDescriptionKey: "That file is no longer available. Please attach it again."])
+                    }
                     let staged = try await Self.stageOne(item.url, name: item.filename, clientId: clientId)
                     item.url = staged.url
                     item.filename = staged.filename
@@ -454,6 +458,19 @@ public final class AppModel: ObservableObject {
     private func startUpload(_ send: PendingSend, _ item: PendingItem) {
         guard let core else { return }
         item.attempts += 1
+        // A stalled transport must not leave the message spinning forever.
+        Task {
+            try? await Task.sleep(nanoseconds: 90_000_000_000)
+            guard let live = pendingSends[send.clientId],
+                  let current = live.items.first(where: { $0.localId == item.localId }),
+                  current.uploadedId == nil,
+                  uploads[item.localId]?.failed == nil else { return }
+            if item.attempts < 2 {
+                startUpload(live, item)
+            } else {
+                uploads[item.localId]?.failed = "Upload timed out"
+            }
+        }
         uploads[item.localId] = UploadState(uploadId: item.localId, clientId: send.clientId)
         Task {
             do {

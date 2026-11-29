@@ -560,29 +560,43 @@ private struct PendingVoiceChip: View {
     let url: URL
     @State private var player: AVAudioPlayer?
     @State private var playing = false
+    @State private var position = 0.0
     @State private var duration = 0.0
+    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color(hex: 0x0B0714))
-                .frame(width: 30, height: 30)
-                .background(VeilTheme.violet, in: Circle())
+            Button(action: toggle) {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x0B0714))
+                    .frame(width: 32, height: 32)
+                    .background(VeilTheme.violet, in: Circle())
+            }
+            .buttonStyle(.plain)
+
             VStack(alignment: .leading, spacing: 2) {
-                Text("Voice message")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(VeilTheme.text)
-                Text(VeilFormat.duration(milliseconds: Int(duration * 1000)) + " · tap to play")
-                    .font(.system(size: 9, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
+                VoiceWaveform(bars: VoiceBars.heights(seed: url.lastPathComponent),
+                              progress: duration > 0 ? position / duration : 0) { fraction in
+                    guard duration > 0 else { return }
+                    position = fraction * duration
+                    player?.currentTime = position
+                }
+                .frame(height: 22)
+                HStack(spacing: 0) {
+                    Text(VeilFormat.duration(milliseconds: Int(position * 1000)))
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.text.opacity(0.9))
+                    Spacer(minLength: 6)
+                    Text(VeilFormat.duration(milliseconds: Int(duration * 1000)))
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                }
             }
         }
         .padding(.horizontal, 9)
-        .frame(width: 190, height: 64, alignment: .leading)
+        .frame(width: 210, height: 64, alignment: .leading)
         .background(VeilTheme.violet.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { toggle() }
         .task(id: url) {
             player = try? AVAudioPlayer(contentsOf: url)
             player?.prepareToPlay()
@@ -592,6 +606,11 @@ private struct PendingVoiceChip: View {
                 let seconds = CMTimeGetSeconds(assetDuration)
                 if seconds.isFinite { duration = seconds }
             }
+        }
+        .onReceive(timer) { _ in
+            guard let player, playing else { return }
+            position = player.currentTime
+            if !player.isPlaying { playing = false }
         }
     }
 

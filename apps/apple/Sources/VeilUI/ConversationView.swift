@@ -97,6 +97,7 @@ struct ConversationView: View {
     }
 
     @State private var highlighted: String?
+    @State private var reveal = false
 
     private func jump(to id: String, proxy: ScrollViewProxy) {
         withAnimation(.easeInOut(duration: 0.35)) {
@@ -137,7 +138,13 @@ struct ConversationView: View {
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.hidden)
-            .onAppear { scroll(proxy, animated: false) }
+            .opacity(reveal ? 1 : 0)
+            .onAppear {
+                // Jump to the newest message before the first frame is visible,
+                // so opening a chat never shows the top of the history.
+                scroll(proxy, animated: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { reveal = true }
+            }
             .onChange(of: messages.last?.id) { _ in scroll(proxy, animated: true) }
             .onChange(of: model.peerTyping.contains(conversation.id)) { _ in scroll(proxy, animated: true) }
         }

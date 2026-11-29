@@ -711,7 +711,13 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
         // Play videos directly from the signed, range-capable URL. Downloading
         // the whole file first made large videos look broken and delayed playback.
         val local = attachment.url.startsWith("content://") || attachment.url.startsWith("file://")
-        if (local || ((attachment.isVideo || attachment.isImage) && attachment.url.startsWith("http"))) {
+        val streamable = attachment.url.startsWith("http") &&
+            (attachment.isVideo || attachment.isImage || attachment.isAudio)
+        if (local || streamable) {
+            // Local picks and remote media are rendered straight from their
+            // URL. Voice notes used to be downloaded through the API first,
+            // which is why they showed "Attachment unavailable" while the
+            // download was slow or failed.
             path = attachment.url
             failed = false
         } else {
@@ -739,7 +745,8 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
                 localPath.startsWith("file://") -> Uri.parse(localPath)
                 else -> File(localPath)
             }
-            val painter = coil.compose.rememberAsyncImagePainter(model = imageModel)
+            var reload by remember(attachment.id) { mutableStateOf(0) }
+            val painter = key(reload) { coil.compose.rememberAsyncImagePainter(model = imageModel) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val intrinsic = painter.intrinsicSize
             val card: Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp>? = when {
@@ -749,7 +756,19 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
                 }
                 else -> null
             }
-            if (card != null) {
+            val painterState = painter.state
+            if (painterState is coil.compose.AsyncImagePainter.State.Error) {
+                Box(
+                    modifier = Modifier
+                        .size(card?.first ?: 240.dp, card?.second ?: 160.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.16f))
+                        .clickable { reload += 1 },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Tap to reload", color = VeilMuted, fontSize = 11.sp)
+                }
+            } else if (card != null) {
                 Box(
                     modifier = Modifier
                         .size(card.first, card.second)

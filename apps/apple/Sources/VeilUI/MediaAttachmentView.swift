@@ -73,6 +73,21 @@ struct MediaAttachmentView: View {
         .task(id: attachment.id) {
             failed = false
             probedSize = nil
+            // Attachments that are still uploading point at a local file. Never
+            // send those through the server download path: that was the 404
+            // ("Request failed (404)") users saw while an upload finished.
+            if let local = URL(string: attachment.url), local.isFileURL {
+                localURL = local
+                displayURL = local
+                if attachment.isImage {
+                    image = loadLocalImage(local)
+                    if attachment.width == nil, let image { probedSize = image.size }
+                }
+                if attachment.isVideo, attachment.width == nil {
+                    probedSize = await Self.videoCardSize(local)
+                }
+                return
+            }
             if attachment.width == nil, attachment.isVideo, let remote = remotePlaybackURL {
                 probedSize = await Self.videoCardSize(remote)
             }
@@ -143,6 +158,14 @@ struct MediaAttachmentView: View {
             w = h * width / height
         }
         return CGSize(width: max(140, w), height: max(110, h))
+    }
+
+    private func loadLocalImage(_ url: URL) -> MediaImage? {
+        #if os(macOS)
+        return NSImage(contentsOf: url)
+        #else
+        return UIImage(contentsOfFile: url.path)
+        #endif
     }
 
     @ViewBuilder private var viewer: some View {

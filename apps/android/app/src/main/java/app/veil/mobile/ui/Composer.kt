@@ -517,6 +517,7 @@ private fun PendingVoiceChip(uri: Uri, filename: String) {
         }
     }
     var playing by remember { mutableStateOf(false) }
+    var position by remember(uri) { mutableStateOf(0) }
     var duration by remember(uri) {
         mutableStateOf(
             runCatching { player.duration }.getOrDefault(0).takeIf { it > 0 }
@@ -536,28 +537,36 @@ private fun PendingVoiceChip(uri: Uri, filename: String) {
     LaunchedEffect(player) {
         while (true) {
             duration = runCatching { player.duration.coerceAtLeast(0) }.getOrDefault(duration).takeIf { it > 0 } ?: duration
-            delay(300)
+            position = runCatching { player.currentPosition }.getOrDefault(position)
+            if (player.isPlaying) playing = true else if (position >= duration - 50 && duration > 0) playing = false
+            delay(150)
         }
     }
+    val bars = remember(uri.toString()) { waveformBars(uri.toString()) }
     DisposableEffect(player) { onDispose { player.release() } }
     Row(
         modifier = Modifier
-            .width(190.dp)
+            .width(210.dp)
             .height(64.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(VeilViolet.copy(alpha = 0.12f))
-            .clickable {
-                if (playing) player.pause() else player.start()
-                playing = !playing
-            }
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(32.dp)
                 .clip(RoundedCornerShape(50))
-                .background(VeilViolet),
+                .background(VeilViolet)
+                .clickable {
+                    if (playing) {
+                        player.pause()
+                        playing = false
+                    } else {
+                        player.start()
+                        playing = true
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -568,9 +577,39 @@ private fun PendingVoiceChip(uri: Uri, filename: String) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        Column {
-            Text("Voice message", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text(VeilFormat.duration(duration) + " · tap to play", color = VeilMuted, fontSize = 9.sp)
+        Column(Modifier.weight(1f)) {
+            Waveform(
+                progress = if (duration > 0) position.toFloat() / duration else 0f,
+                bars = bars,
+                playedColor = VeilViolet,
+                restColor = VeilMuted.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .pointerInput(duration) {
+                        detectTapGestures { offset ->
+                            if (duration > 0) {
+                                val target = (duration * (offset.x / size.width).coerceIn(0f, 1f)).toInt()
+                                player.seekTo(target)
+                                position = target
+                            }
+                        }
+                    }
+                    .pointerInput(duration) {
+                        detectHorizontalDragGestures { change, _ ->
+                            if (duration > 0) {
+                                val target = (duration * (change.position.x / size.width).coerceIn(0f, 1f)).toInt()
+                                player.seekTo(target)
+                                position = target
+                            }
+                        }
+                    },
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Text(VeilFormat.duration(position), color = VeilText.copy(alpha = 0.9f), fontSize = 9.sp)
+                Spacer(Modifier.weight(1f))
+                Text(VeilFormat.duration(duration), color = VeilMuted, fontSize = 9.sp)
+            }
         }
     }
 }
