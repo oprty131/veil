@@ -311,6 +311,15 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json(200, { ok: true });
+    // The API and all media now live on a stable Cloudflare Tunnel hostname.
+    // Old builds still call this Worker: answer with a redirect (no body
+    // streaming, no CPU) and keep only WebSocket upgrades proxied.
+    if (url.pathname.startsWith("/api/") && request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return Response.redirect("https://api.peeky.cc" + url.pathname.slice(4) + url.search, 308);
+    }
+    if (url.pathname.startsWith("/m/")) {
+      return Response.redirect("https://api.peeky.cc" + url.pathname + url.search, 308);
+    }
     if (url.pathname.startsWith("/api/")) {
       // The API lives behind the same reachable Cloudflare host as media, so
       // clients never depend on the AWS-hosted instabox address.
