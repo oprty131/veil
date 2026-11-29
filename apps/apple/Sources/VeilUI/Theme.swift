@@ -69,9 +69,9 @@ public struct VeilBackdrop: View {
 public struct VeilLogo: View {
     public var size: CGFloat
     public var bundle: Bundle
-    public init(size: CGFloat = 42, bundle: Bundle = VeilAssets.bundle) {
+    public init(size: CGFloat = 42, bundle: Bundle? = nil) {
         self.size = size
-        self.bundle = bundle
+        self.bundle = bundle ?? VeilAssets.bundle
     }
     public var body: some View {
         Image("VeilMark", bundle: bundle)
