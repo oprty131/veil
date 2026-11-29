@@ -319,10 +319,11 @@ export default {
       return Response.redirect("https://api.peeky.cc" + url.pathname + url.search, 308);
     }
     if (url.pathname.startsWith("/api/")) {
-      // The API lives behind the same reachable Cloudflare host as media, so
-      // clients never depend on the AWS-hosted instabox address.
-      const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
-      if (!tunnel) return json(503, { ok: false, error: "api origin not configured" });
+      // The API lives on the stable Cloudflare Tunnel. Old app builds still call
+      // this Worker; proxy (never redirect) so the Authorization header and
+      // WebSocket upgrades survive. This keeps every build working while the
+      // quick tunnel is no longer needed.
+      const tunnel = String(env.API_ORIGIN || "https://api.peeky.cc").replace(/\/+$/, "");
       const target = tunnel + url.pathname.slice(4) + url.search;
       const init = {
         method: request.method,
@@ -333,7 +334,6 @@ export default {
       try {
         return await fetch(target, init);
       } catch (error) {
-        // A dead quick tunnel must not take the whole app with it.
         const fallback = String(env.API_FALLBACK || "").replace(/\/+$/, "");
         if (!fallback) throw error;
         return fetch(fallback + url.pathname.slice(4) + url.search, init);

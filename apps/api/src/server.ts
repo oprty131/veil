@@ -1,3 +1,4 @@
+import os from "node:os";
 import Fastify, { type FastifyInstance } from "fastify";
 import compress from "@fastify/compress";
 import cors from "@fastify/cors";
@@ -44,6 +45,11 @@ export async function buildServer(): Promise<Server> {
   });
 
   // JSON pages (chat history, conversation lists) compress well over mobile.
+  // Ops can tell which host served a request without reading logs.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("x-veil-node", process.env.VEIL_NODE_NAME || os.hostname());
+    return payload;
+  });
   await app.register(compress, { global: true, threshold: 1024, encodings: ["gzip", "deflate"] });
   await app.register(cors, { origin: true, credentials: true });
   await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
