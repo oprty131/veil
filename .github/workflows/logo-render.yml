@@ -1,0 +1,41 @@
+name: Veil logo render test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "apps/apple/Tests/**"
+      - "apps/apple/Resources/Assets.xcassets/**"
+      - "apps/apple/Sources/VeilUI/Theme.swift"
+      - ".github/workflows/logo-render.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  logo:
+    name: VeilLogo renders
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: Render VeilLogo and assert non-blank
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project apps/apple/Veil.xcodeproj \
+            -scheme VeilMac \
+            -destination 'platform=macOS' \
+            -only-testing:VeilUITests/LogoRenderTests \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee /tmp/logo-test.log
+      - name: Show render summary
+        if: always()
+        run: |
+          grep -E "logo bitmap|Test Case|passed|failed|error:" /tmp/logo-test.log | tail -30

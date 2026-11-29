@@ -73,6 +73,21 @@ targetTemplates:
       - package: WebRTC
         product: LiveKitWebRTC
 targets:
+  VeilUITests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Tests
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+    dependencies:
+      - target: VeilUIMac
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.uitests
+
   VeilCoreIOS:
     templates: [VeilCoreFramework]
     platform: iOS
@@ -148,4 +163,5 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/Veil-macOS.entitlements
         COMBINE_HIDPI_IMAGES: YES
     scheme:
-      testTargets: []
+      testTargets:
+        - VeilUITests
