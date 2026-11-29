@@ -35,7 +35,10 @@ fn ws_url(session: &Session) -> Option<String> {
         _ => "ws",
     };
     url.set_scheme(scheme).ok()?;
-    url.set_path("/v1/ws");
+    // Keep any base path (the public API lives at .../api) instead of
+    // replacing it with "/v1/ws".
+    let prefix = url.path().trim_end_matches('/').to_string();
+    url.set_path(&format!("{prefix}/v1/ws"));
     url.query_pairs_mut().append_pair("token", &session.access_token);
     Some(url.to_string())
 }
