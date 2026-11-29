@@ -68,9 +68,13 @@ public struct VeilBackdrop: View {
 
 public struct VeilLogo: View {
     public var size: CGFloat
-    public init(size: CGFloat = 42) { self.size = size }
+    public var bundle: Bundle
+    public init(size: CGFloat = 42, bundle: Bundle = VeilAssets.bundle) {
+        self.size = size
+        self.bundle = bundle
+    }
     public var body: some View {
-        Image("VeilMark", bundle: VeilAssets.bundle)
+        Image("VeilMark", bundle: bundle)
             .resizable()
             .scaledToFit()
             .frame(width: size, height: size)

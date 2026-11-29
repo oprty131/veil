@@ -8,7 +8,11 @@ import VeilUI
 final class LogoRenderTests: XCTestCase {
     @MainActor
     func testVeilLogoRendersNonBlank() throws {
-        let renderer = ImageRenderer(content: VeilLogo(size: 96))
+        let assetBundle = Bundle(for: LogoRenderTests.self)
+        let catalog = assetBundle.path(forResource: "Assets", ofType: "car")
+        print("test bundle: \(assetBundle.bundlePath) catalog=\(catalog ?? "missing")")
+        XCTAssertNotNil(catalog, "Assets.car missing from the test bundle")
+        let renderer = ImageRenderer(content: VeilLogo(size: 96, bundle: assetBundle))
         renderer.scale = 2
         guard let image = renderer.cgImage else {
             XCTFail("ImageRenderer produced no image")
