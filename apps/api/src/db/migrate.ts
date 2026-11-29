@@ -37,7 +37,10 @@ export async function migrate(): Promise<string[]> {
   return applied;
 }
 
-const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// Bundling puts this module's code inside dist/index.js, where the old
+// argv[1] comparison was always true: the API then closed its own pool right
+// after migrating. The CLI path is now explicit.
+const invokedDirectly = process.env.VEIL_MIGRATE_CLI === "1";
 if (invokedDirectly) {
   migrate()
     .then(async (applied) => {

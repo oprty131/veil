@@ -1,12 +1,10 @@
 import SwiftUI
 import VeilCore
 
-#if SWIFT_PACKAGE
-let veilResources = Bundle.module
-#else
-private final class VeilBundleToken {}
-let veilResources = Bundle(for: VeilBundleToken.self)
-#endif
+// The asset catalog ships in the app bundle, not the VeilUI framework, so the
+// lookup must go to the main bundle. Using the framework bundle here made the
+// Veil mark render as an empty image on iOS.
+let veilResources = Bundle.main
 
 public enum VeilTheme {
     public static let background = Color(hex: 0x08090F)
@@ -56,7 +54,7 @@ public struct VeilLogo: View {
     public var size: CGFloat
     public init(size: CGFloat = 42) { self.size = size }
     public var body: some View {
-        Image("VeilMark", bundle: veilResources)
+        Image("VeilMark", bundle: .main)
             .resizable()
             .scaledToFit()
             .frame(width: size, height: size)

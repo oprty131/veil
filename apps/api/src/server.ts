@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import compress from "@fastify/compress";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
@@ -35,13 +36,15 @@ export async function buildServer(): Promise<Server> {
 
   const app = Fastify({
     logger: {
-      level: config.env === "test" ? "warn" : "info",
+      level: process.env.LOG_LEVEL || (config.env === "test" ? "warn" : "info"),
       transport: config.env === "development" ? { target: "pino-pretty", options: { colorize: true, translateTime: "HH:MM:ss" } } : undefined,
     },
     bodyLimit: 2 * 1024 * 1024,
     trustProxy: true,
   });
 
+  // JSON pages (chat history, conversation lists) compress well over mobile.
+  await app.register(compress, { global: true, threshold: 1024, encodings: ["gzip", "deflate"] });
   await app.register(cors, { origin: true, credentials: true });
   await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
   await app.register(multipart, {

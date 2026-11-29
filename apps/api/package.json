@@ -7,17 +7,18 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "migrate": "tsx src/db/migrate.ts",
+    "migrate": "VEIL_MIGRATE_CLI=1 tsx src/db/migrate.ts",
     "seed": "tsx scripts/seed.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js && node -e \"require('node:fs').cpSync('src/db/migrations','dist/migrations',{recursive:true})\"",
     "archive:once": "tsx src/workers/archive-once.ts",
     "media:migrate": "tsx scripts/migrate-media-to-b2.ts",
     "media:migrate:telegram": "tsx scripts/migrate-media-to-telegram-gateway.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1177.0",
+    "@fastify/compress": "^8.3.1",
     "@fastify/cors": "^11.1.0",
     "@fastify/multipart": "^9.2.1",
     "@fastify/websocket": "^11.3.7",

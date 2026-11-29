@@ -311,12 +311,10 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json(200, { ok: true });
-    // The API and all media now live on a stable Cloudflare Tunnel hostname.
-    // Old builds still call this Worker: answer with a redirect (no body
-    // streaming, no CPU) and keep only WebSocket upgrades proxied.
-    if (url.pathname.startsWith("/api/") && request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
-      return Response.redirect("https://api.peeky.cc" + url.pathname.slice(4) + url.search, 308);
-    }
+    // Media URLs are signed and carry no Authorization header, so a redirect is
+    // safe there. API calls must NOT be redirected: HTTP clients strip the
+    // Authorization header when a redirect crosses origins, which made every
+    // authenticated request fail with "Not authenticated".
     if (url.pathname.startsWith("/m/")) {
       return Response.redirect("https://api.peeky.cc" + url.pathname + url.search, 308);
     }
