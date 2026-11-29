@@ -1,10 +1,26 @@
 import SwiftUI
 import VeilCore
 
-// The asset catalog ships in the app bundle, not the VeilUI framework, so the
-// lookup must go to the main bundle. Using the framework bundle here made the
-// Veil mark render as an empty image on iOS.
-let veilResources = Bundle.main
+// The asset catalog ships with the app, not with the VeilUI framework. Resolve
+// the bundle that actually contains Assets.car: Bundle.main in the app, and the
+// containing bundle when the view is rendered from a test target.
+private final class VeilBundleToken {}
+
+enum VeilAssets {
+    static let bundle: Bundle = {
+        var candidates: [Bundle] = [Bundle.main]
+        #if SWIFT_PACKAGE
+        candidates.append(Bundle.module)
+        #endif
+        candidates.append(Bundle(for: VeilBundleToken.self))
+        for candidate in candidates where candidate.path(forResource: "Assets", ofType: "car") != nil {
+            return candidate
+        }
+        return Bundle.main
+    }()
+}
+
+let veilResources = VeilAssets.bundle
 
 public enum VeilTheme {
     public static let background = Color(hex: 0x08090F)
@@ -54,7 +70,7 @@ public struct VeilLogo: View {
     public var size: CGFloat
     public init(size: CGFloat = 42) { self.size = size }
     public var body: some View {
-        Image("VeilMark", bundle: .main)
+        Image("VeilMark", bundle: VeilAssets.bundle)
             .resizable()
             .scaledToFit()
             .frame(width: size, height: size)
