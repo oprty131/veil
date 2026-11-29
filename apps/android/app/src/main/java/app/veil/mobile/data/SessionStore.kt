@@ -70,6 +70,10 @@ class SessionStore(context: Context) {
     fun clearSession() = saveSession(null)
 
     companion object {
-        const val DEFAULT_SERVER = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech"
+        // Cloudflare edge, the same host media loads from. The old
+        // *.instabox.tech address sits on raw AWS IPs and is unreachable or
+        // throttled on many mobile networks, which broke every API call and
+        // upload while images (Cloudflare) kept working.
+        const val DEFAULT_SERVER = "https://media.peeky.cc/api"
     }
 }

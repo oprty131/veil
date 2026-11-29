@@ -216,6 +216,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (saved.baseURL.contains("localhost") || saved.baseURL.contains("10.0.2.2")) {
             saved = saved.copy(baseURL = SessionStore.DEFAULT_SERVER)
             store.saveSession(saved)
+        } else if (saved.baseURL.contains("instabox.tech")) {
+            // Older sessions point at the AWS host; move them to the edge.
+            saved = saved.copy(baseURL = SessionStore.DEFAULT_SERVER)
+            store.saveSession(saved)
         }
         runCatching {
             call<AuthResult>("auth.restore", mapOf("session" to JSONObject(serial.encodeToString(saved))))

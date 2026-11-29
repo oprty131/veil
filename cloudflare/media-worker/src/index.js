@@ -311,6 +311,19 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json(200, { ok: true });
+    if (url.pathname.startsWith("/api/")) {
+      // The API lives behind the same reachable Cloudflare host as media, so
+      // clients never depend on the AWS-hosted instabox address.
+      const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
+      if (!tunnel) return json(503, { ok: false, error: "api origin not configured" });
+      const target = tunnel + url.pathname.slice(4) + url.search;
+      return fetch(new Request(target, {
+        method: request.method,
+        headers: request.headers,
+        body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+        redirect: "manual",
+      }));
+    }
     if (url.pathname === "/upload" || url.pathname.startsWith("/cobalt")) {
       const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
       const fallback = String(env.UPLOAD_FALLBACK || "").replace(/\/+$/, "");

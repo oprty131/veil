@@ -96,8 +96,12 @@ public final class AppModel: ObservableObject {
             phase = .signedOut
             return
         }
-        // Migrate sessions created by the old self-hosted/localhost builds.
-        if saved.baseURL.contains("localhost") || saved.baseURL.contains("10.0.2.2") {
+        // Migrate sessions created by the old self-hosted/localhost builds and
+        // by the AWS-hosted instabox address, which many mobile networks cannot
+        // reach. Both move to the Cloudflare edge the media already uses.
+        if saved.baseURL.contains("localhost")
+            || saved.baseURL.contains("10.0.2.2")
+            || saved.baseURL.contains("instabox.tech") {
             saved = ServerSession(
                 baseURL: VeilDefaults.hostedAPIURL,
                 accessToken: saved.accessToken,
