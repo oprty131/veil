@@ -75,6 +75,16 @@
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<key>VeilAPIURL</key>
-	<string>https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech</string>
+	<string>https://api.peeky.cc</string>
+	<key>CFBundleIconName</key>
+	<string>AppIconIOS</string>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconName</key>
+			<string>AppIconIOS</string>
+		</dict>
+	</dict>
 </dict>
 </plist>
