@@ -317,43 +317,46 @@ export default {
       const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
       if (!tunnel) return json(503, { ok: false, error: "api origin not configured" });
       const target = tunnel + url.pathname.slice(4) + url.search;
-      return fetch(new Request(target, {
+      const init = {
         method: request.method,
         headers: request.headers,
         body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
         redirect: "manual",
-      }));
+      };
+      try {
+        return await fetch(target, init);
+      } catch (error) {
+        // A dead quick tunnel must not take the whole app with it.
+        const fallback = String(env.API_FALLBACK || "").replace(/\/+$/, "");
+        if (!fallback) throw error;
+        return fetch(fallback + url.pathname.slice(4) + url.search, init);
+      }
     }
     if (url.pathname === "/upload" || url.pathname.startsWith("/cobalt")) {
       const tunnel = String(env.UPLOAD_TUNNEL || "").replace(/\/+$/, "");
       const fallback = String(env.UPLOAD_FALLBACK || "").replace(/\/+$/, "");
-      let origin = "";
-      if (tunnel) {
-        // Quick tunnels get a new hostname every time cloudflared restarts. A
-        // health probe costs a few hundred milliseconds but keeps a stale
-        // hostname from silently breaking every upload.
+      if (!tunnel && !fallback) return json(503, { ok: false, error: "no origin available" });
+      // No health probe here: it was an extra subrequest on every upload and
+      // Workers are billed for CPU. Try the tunnel, fall back once on failure.
+      const attempts = [];
+      if (tunnel) attempts.push(tunnel);
+      if (fallback) attempts.push(fallback);
+      let lastError = null;
+      for (const origin of attempts) {
+        const target = url.pathname === "/upload"
+          ? origin + "/internal/upload" + url.search
+          : origin + url.pathname + url.search;
         try {
-          const probe = await fetch(tunnel + "/health", {
-            cf: { cacheTtl: 0 },
-            signal: AbortSignal.timeout(2500),
+          return await fetch(target, {
+            method: request.method,
+            headers: request.headers,
+            body: request.body,
           });
-          if (probe.ok) origin = tunnel;
-        } catch {
-          origin = "";
+        } catch (error) {
+          lastError = error;
         }
       }
-      // Cobalt only runs next to the API host, so a stale tunnel has no
-      // fallback; uploads still have the Oracle origin.
-      if (!origin && url.pathname === "/upload") origin = fallback;
-      if (!origin) return json(503, { ok: false, error: "no origin available" });
-      const target = url.pathname === "/upload"
-        ? origin + "/internal/upload" + url.search
-        : origin + url.pathname + url.search;
-      return fetch(new Request(target, {
-        method: request.method,
-        headers: request.headers,
-        body: request.body,
-      }));
+      return json(502, { ok: false, error: "upload origin unavailable" });
     }
     if (url.pathname.startsWith("/m/")) return handleM(request, env, ctx);
     return json(404, { ok: false, error: "not found" });

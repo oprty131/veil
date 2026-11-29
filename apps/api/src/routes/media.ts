@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Cache } from "../cache.js";
 import { config } from "../config.js";
@@ -80,9 +81,30 @@ export function registerMediaRoutes(app: FastifyInstance, deps: { cache: Cache }
     return uploaded;
   });
 
+  // Uploads carry megabytes; streaming them through a Cloudflare Worker burns
+  // the free CPU budget. When the tunnel hostname is known locally, hand the
+  // client a URL that reaches the gateway directly (still a signed ticket).
+  let tunnelBase = "";
+  let tunnelCheckedAt = 0;
+  const tunnelFile = config.telegramGateway.tunnelFile;
+  function currentTunnel(): string {
+    if (!tunnelFile) return "";
+    const now = Date.now();
+    if (now - tunnelCheckedAt < 10_000) return tunnelBase;
+    tunnelCheckedAt = now;
+    try {
+      tunnelBase = readFileSync(tunnelFile, "utf8").trim().replace(/\/$/, "");
+    } catch {
+      tunnelBase = "";
+    }
+    return /^https:\/\//i.test(tunnelBase) ? tunnelBase : (tunnelBase = "");
+  }
+
   app.post("/v1/media/upload-token", { preHandler: authenticate }, async (req) => {
     const publicBase = config.telegramGateway.fallbackUrl.replace(/\/$/, "");
-    const uploadBase = config.telegramGateway.uploadUrl.replace(/\/$/, "");
+    const uploadBase = currentTunnel()
+      ? currentTunnel() + "/internal/upload"
+      : config.telegramGateway.uploadUrl.replace(/\/$/, "");
     if ((!publicBase && !uploadBase) || (!/^https?:\/\//i.test(publicBase) && !/^https?:\/\//i.test(uploadBase))) {
       return { url: "" };
     }

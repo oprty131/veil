@@ -216,8 +216,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (saved.baseURL.contains("localhost") || saved.baseURL.contains("10.0.2.2")) {
             saved = saved.copy(baseURL = SessionStore.DEFAULT_SERVER)
             store.saveSession(saved)
-        } else if (saved.baseURL.contains("instabox.tech")) {
-            // Older sessions point at the AWS host; move them to the edge.
+        } else if (saved.baseURL.contains("instabox.tech") || saved.baseURL.contains("media.peeky.cc/api")) {
+            // Older sessions point at the AWS host or the Worker proxy; move
+            // them to the stable tunnel hostname.
             saved = saved.copy(baseURL = SessionStore.DEFAULT_SERVER)
             store.saveSession(saved)
         }

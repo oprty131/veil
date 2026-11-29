@@ -94,6 +94,7 @@ export const config = {
     url: str("TELEGRAM_GATEWAY_URL").replace(/\/$/, ""),
     fallbackUrl: str("TELEGRAM_GATEWAY_FALLBACK_URL").replace(/\/$/, ""),
     uploadUrl: str("TELEGRAM_GATEWAY_UPLOAD_URL").replace(/\/$/, ""),
+    tunnelFile: str("TELEGRAM_GATEWAY_TUNNEL_FILE"),
     secret: str("TELEGRAM_GATEWAY_SECRET"),
   },
 

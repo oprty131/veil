@@ -124,9 +124,9 @@ private enum UIDeviceName {
 public enum VeilDefaults {
     /// Veil ships pointed at its own hosted API; there is no server picker in
     /// the client so a malformed or stale URL can never strand a signed-in user.
-    /// Cloudflare edge, the same host media loads from. The old instabox host
-    /// is AWS-hosted and unreachable on many mobile networks.
-    public static let hostedAPIURL = "https://media.peeky.cc/api"
+    /// Stable Cloudflare Tunnel hostname: no Worker in the request path, so no
+    /// CPU budget to exhaust and no AWS host blocking.
+    public static let hostedAPIURL = "https://api.peeky.cc"
 
     public static var apiURL: String {
         if let value = Bundle.main.object(forInfoDictionaryKey: "VeilAPIURL") as? String,

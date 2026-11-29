@@ -70,10 +70,8 @@ class SessionStore(context: Context) {
     fun clearSession() = saveSession(null)
 
     companion object {
-        // Cloudflare edge, the same host media loads from. The old
-        // *.instabox.tech address sits on raw AWS IPs and is unreachable or
-        // throttled on many mobile networks, which broke every API call and
-        // upload while images (Cloudflare) kept working.
-        const val DEFAULT_SERVER = "https://media.peeky.cc/api"
+        // Stable Cloudflare Tunnel hostname. No Worker is in the request path,
+        // so no 10ms CPU budget, and the tunnel reconnects on its own.
+        const val DEFAULT_SERVER = "https://api.peeky.cc"
     }
 }

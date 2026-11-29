@@ -101,7 +101,8 @@ public final class AppModel: ObservableObject {
         // reach. Both move to the Cloudflare edge the media already uses.
         if saved.baseURL.contains("localhost")
             || saved.baseURL.contains("10.0.2.2")
-            || saved.baseURL.contains("instabox.tech") {
+            || saved.baseURL.contains("instabox.tech")
+            || saved.baseURL.contains("media.peeky.cc/api") {
             saved = ServerSession(
                 baseURL: VeilDefaults.hostedAPIURL,
                 accessToken: saved.accessToken,
