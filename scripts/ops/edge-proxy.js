@@ -1,45 +1,77 @@
-// Edge router: one public hostname for both the API and the media gateway.
-// Cloudflared points here, so phones only ever talk to media.peeky.cc (which
-// they can reach) instead of the AWS-hosted instabox address.
+// Edge router: one public hostname for the API, the Telegram gateway and media.
+// Cloudflared points here, so clients only talk to api.peeky.cc.
+//
+// API requests are balanced across API_TARGETS (comma separated host:port), so
+// the API can scale to several local workers. Gateway traffic (uploads, media,
+// cobalt) stays on GATEWAY_PORT.
 const http = require("node:http");
 const net = require("node:net");
 
-const API = { host: "127.0.0.1", port: 8080 };
-const GATEWAY = { host: "127.0.0.1", port: 8789 };
+const API_TARGETS = (process.env.API_TARGETS || "127.0.0.1:8080,127.0.0.1:8081")
+  .split(",")
+  .map((entry) => {
+    const [host, port] = entry.trim().split(":");
+    return { host: host || "127.0.0.1", port: Number(port || 8080) };
+  })
+  .filter((target) => Number.isFinite(target.port) && target.port > 0);
 
-function target(url) {
-  // API routes include its health endpoints and download page; everything else
-  // (media, uploads, cobalt) belongs to the Telegram gateway.
-  if (url.startsWith("/v1/")) return API;
-  if (url === "/healthz" || url === "/readyz" || url.startsWith("/downloads/")) return API;
-  return GATEWAY;
+let apiCursor = 0;
+function nextApi() {
+  const target = API_TARGETS[apiCursor % API_TARGETS.length];
+  apiCursor += 1;
+  return target;
 }
 
-const server = http.createServer((req, res) => {
-  const upstreamTarget = target(req.url || "/");
-  const proxy = http.request(
+const GATEWAY = { host: "127.0.0.1", port: Number(process.env.GATEWAY_PORT || 8789) };
+
+function isApiPath(url) {
+  return (
+    url.startsWith("/v1/") ||
+    url === "/healthz" ||
+    url === "/readyz" ||
+    url.startsWith("/downloads/")
+  );
+}
+
+function route(url) {
+  return isApiPath(url) ? { kind: "api", target: nextApi() } : { kind: "gateway", target: GATEWAY };
+}
+
+function forward(req, res, target, attempt) {
+  const upstream = http.request(
     {
-      host: upstreamTarget.host,
-      port: upstreamTarget.port,
+      host: target.host,
+      port: target.port,
       path: req.url,
       method: req.method,
       headers: req.headers,
     },
-    (upstream) => {
-      res.writeHead(upstream.statusCode || 502, upstream.headers);
-      upstream.pipe(res);
+    (response) => {
+      res.writeHead(response.statusCode || 502, response.headers);
+      response.pipe(res);
     },
   );
-  proxy.on("error", () => {
+  upstream.on("error", () => {
+    // One retry on the next API worker keeps a dead worker from failing a
+    // request that another worker can serve.
+    if (isApiPath(req.url || "/") && attempt === 0 && API_TARGETS.length > 1) {
+      forward(req, res, nextApi(), attempt + 1);
+      return;
+    }
     if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
     res.end("upstream unavailable");
   });
-  req.pipe(proxy);
+  req.pipe(upstream);
+}
+
+const server = http.createServer((req, res) => {
+  const { target } = route(req.url || "/");
+  forward(req, res, target, 0);
 });
 
 server.on("upgrade", (req, socket, head) => {
-  const upstreamTarget = target(req.url || "/");
-  const upstream = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
+  const { target } = route(req.url || "/");
+  const upstream = net.connect(target.port, target.host, () => {
     let raw = `${req.method} ${req.url} HTTP/1.1\r\n`;
     for (const [key, value] of Object.entries(req.headers)) {
       if (Array.isArray(value)) {
@@ -58,4 +90,6 @@ server.on("upgrade", (req, socket, head) => {
   socket.on("error", () => upstream.destroy());
 });
 
-server.listen(8790, "127.0.0.1", () => console.log("veil edge router on 8790"));
+server.listen(Number(process.env.EDGE_PORT || 8790), "127.0.0.1", () =>
+  console.log(`veil edge router on 8790 -> api [${API_TARGETS.map((t) => t.port).join(", ")}], gateway ${GATEWAY.port}`),
+);
