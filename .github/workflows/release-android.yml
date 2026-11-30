@@ -20,10 +20,12 @@ jobs:
           java-version: "17"
       - name: Install Rust targets
         run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
-      - uses: android-actions/setup-android@v3
       - name: Install NDK
         run: |
-          yes | sdkmanager --install "ndk;27.0.12077973" >/dev/null
+          # ubuntu-latest ships the Android SDK; accept licenses non-interactively
+          # and add the NDK the Rust core needs.
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          yes | sdkmanager --install "ndk;27.0.12077973" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
       - name: Build Rust core for Android
         run: ANDROID_NDK_HOME="$ANDROID_NDK_HOME" ./native/build-android.sh
