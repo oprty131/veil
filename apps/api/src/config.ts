@@ -56,6 +56,9 @@ function required(name: string): string {
 }
 
 const mediaDir = path.resolve(str("MEDIA_DIR", "./data/media"));
+// Release artifacts (APK/DMG/EXE) live on disk, not in the media spool or a
+// database. Versioned URLs make them safe to cache at the edge.
+const downloadsDir = path.resolve(str("DOWNLOADS_DIR", "./data/media"));
 
 export const config = {
   env: str("NODE_ENV", "development"),
@@ -75,6 +78,7 @@ export const config = {
   valkeyPrefix: str("VALKEY_KEY_PREFIX", "veil"),
 
   mediaDir,
+  downloadsDir,
   maxUploadBytes: int("MAX_UPLOAD_BYTES", 100 * 1024 * 1024),
   avatarMaxBytes: int("AVATAR_MAX_BYTES", 8 * 1024 * 1024),
 

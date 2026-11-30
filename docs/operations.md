@@ -9,7 +9,7 @@
 | Edge router | Oracle | Port 8790: `/v1/*`, `/healthz`, `/readyz`, `/downloads/*` round-robin over workers 8080/8082; everything else → gateway 8787 |
 | Postgres / Valkey | remote managed | shared by both API hosts |
 | Media | Telegram only | no media, cache or backups on Oracle disk |
-| Downloads site / media redirects | Cloudflare Workers | `veil.peeky.cc`, `dl.peeky.cc`, `media.peeky.cc` |
+| Downloads site / release files | Cloudflare Workers (`veil-site`, `veil-media`) | `veil.peeky.cc`, `dl.peeky.cc` (same worker, `/downloads/*` proxied to the API), `media.peeky.cc` |
 | Social link resolver | Oracle (cobalt) | resolver/streamer only, no storage |
 
 ## Primary / standby
@@ -54,5 +54,7 @@ The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
 ## Storage rules
 
 - No user data on Oracle disk: media spool is `/dev/shm/veil-media` (tmpfs).
-- No backups on Oracle; media lives in Telegram, downloads in Cloudflare assets.
+- No backups on Oracle; user media lives in Telegram.
+- Release artifacts (APK/IPA/DMG/EXE) sit in `/opt/veil-api/apps/api/data/media/downloads`
+  (public files, not user data) and are served with immutable caching.
 - Logs are journald-only.

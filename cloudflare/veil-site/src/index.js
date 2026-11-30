@@ -23,6 +23,15 @@ export default {
       headers.set("x-content-type-options", "nosniff");
       return new Response(asset.body, { status: asset.status, headers });
     }
+    if (url.pathname.startsWith("/downloads/")) {
+      // Release files are served by the API (range support + checksums). They
+      // are versioned, so the edge may keep them for a year.
+      const target = "https://api.peeky.cc" + url.pathname;
+      const response = await fetch(new Request(target, request));
+      const headers = new Headers(response.headers);
+      headers.set("cache-control", "public, max-age=31536000, immutable");
+      return new Response(response.body, { status: response.status, headers });
+    }
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return new Response(request.method === "HEAD" ? null : PAGE, { headers: HTML_HEADERS });
     }

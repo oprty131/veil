@@ -1,9 +1,9 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { b2Enabled } from "../config.js";
+import { b2Enabled, config } from "../config.js";
 import { notFound, unavailable } from "../errors.js";
-import { storagePath } from "../services/media.js";
+import path from "node:path";
 import { b2Get } from "../storage/b2.js";
 
 type Release = {
@@ -17,59 +17,59 @@ type Release = {
 };
 
 const checksums = [
-  "2bece384535a31002cf15fe5fbd857644184c4a3308491fff6c23fb469434121  Veil-android.apk",
-  "4e3e939e20cf371c7c274bcda9aa610395ba8149616ab31322ee2f1afcca36bd  Veil-iOS.ipa",
-  "a10787ff129c5683ff5aca2b262d014d359fb2421c20dfd199c7e4b863745d20  Veil-macOS-arm64.dmg",
-  "1539c6f3353503128da249555d2c016cbce07ce366e67627db68dae8054f56e7  Veil-macOS-x64.dmg",
-  "ef9b872f411f756c9103f84ceafd43f0ac925060447af24fddb9e34800247382  Veil-Windows-x64.exe",
-  "d8dd1e2c0b2874ada3b646efa75bfec4004f55fbde7249d97c7916d9c634f2d4  Veil-Windows-arm64.exe",
+  "9d437c36adbcecc197b8b0cdb0255447da6803171162ec06ec25e2343a3e37e9  Veil-android.apk",
+  "909a424e22ba04c99c3cef6dd88ee8d71ba081713183406c1ed31f2b0735fcf9  Veil-iOS.ipa",
+  "b1d5c4ac98f0137703cae8636120a1d5e2f1ce1066d6f7cf46c155c9cb4d7479  Veil-macOS-arm64.dmg",
+  "753098296153273a8268302e30a8fdd034e1b6c2ec60daf96972f9c11eedd492  Veil-macOS-x64.dmg",
+  "5b02491d558410651fa2f2767753af746bf5d58ebd004d1b2765cb66d01bc14d  Veil-Windows-x64.exe",
+  "2793b7ae195ba7c4ae1353614fd47f8bb79edc4f534fb66a06d6b21b67a8c81b  Veil-Windows-arm64.exe",
 ].join("\n") + "\n";
 
 const releases: Record<string, Release> = {
   "Veil-android.apk": {
     key: "downloads/Veil-android.apk",
     size: 86420040,
-    sha256: "2bece384535a31002cf15fe5fbd857644184c4a3308491fff6c23fb469434121",
+    sha256: "9d437c36adbcecc197b8b0cdb0255447da6803171162ec06ec25e2343a3e37e9",
     type: "application/vnd.android.package-archive",
     filename: "Veil-android.apk",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
-    size: 10706647,
-    sha256: "4e3e939e20cf371c7c274bcda9aa610395ba8149616ab31322ee2f1afcca36bd",
+    size: 10708503,
+    sha256: "909a424e22ba04c99c3cef6dd88ee8d71ba081713183406c1ed31f2b0735fcf9",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS-arm64.dmg": {
     key: "downloads/Veil-macOS-arm64.dmg",
-    size: 19685664,
-    sha256: "a10787ff129c5683ff5aca2b262d014d359fb2421c20dfd199c7e4b863745d20",
+    size: 19686945,
+    sha256: "b1d5c4ac98f0137703cae8636120a1d5e2f1ce1066d6f7cf46c155c9cb4d7479",
     type: "application/x-apple-diskimage",
     filename: "Veil-macOS-arm64.dmg",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS-x64.dmg": {
     key: "downloads/Veil-macOS-x64.dmg",
-    size: 19955372,
-    sha256: "1539c6f3353503128da249555d2c016cbce07ce366e67627db68dae8054f56e7",
+    size: 19956565,
+    sha256: "753098296153273a8268302e30a8fdd034e1b6c2ec60daf96972f9c11eedd492",
     type: "application/x-apple-diskimage",
     filename: "Veil-macOS-x64.dmg",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-Windows-x64.exe": {
     key: "downloads/Veil-Windows-x64.exe",
-    size: 53651392,
-    sha256: "ef9b872f411f756c9103f84ceafd43f0ac925060447af24fddb9e34800247382",
+    size: 53651440,
+    sha256: "5b02491d558410651fa2f2767753af746bf5d58ebd004d1b2765cb66d01bc14d",
     type: "application/vnd.microsoft.portable-executable",
     filename: "Veil-Windows-x64.exe",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-Windows-arm64.exe": {
     key: "downloads/Veil-Windows-arm64.exe",
-    size: 48073396,
-    sha256: "d8dd1e2c0b2874ada3b646efa75bfec4004f55fbde7249d97c7916d9c634f2d4",
+    size: 48074366,
+    sha256: "2793b7ae195ba7c4ae1353614fd47f8bb79edc4f534fb66a06d6b21b67a8c81b",
     type: "application/vnd.microsoft.portable-executable",
     filename: "Veil-Windows-arm64.exe",
     cacheControl: "public, max-age=31536000, immutable",
@@ -113,7 +113,7 @@ export function registerDownloadRoutes(app: FastifyInstance): void {
     // Instabox keeps release files on its local disk. This keeps big downloads
     // off Oracle and off B2 (whose free download cap can be exhausted), while
     // the dl.peeky.cc Worker still provides the Cloudflare edge cache.
-    const local = storagePath(release.key);
+    const local = path.resolve(config.downloadsDir, release.key);
     const localStat = await stat(local).catch(() => null);
     if (localStat?.isFile()) {
       reply.header("accept-ranges", "bytes");
