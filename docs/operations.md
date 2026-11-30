@@ -4,9 +4,9 @@
 
 | Piece | Where | Notes |
 | --- | --- | --- |
-| API (`api.peeky.cc`) | instabox sandbox (primary), Oracle (standby) | Same named Cloudflare Tunnel; both connect with the same token |
-| Telegram media gateway | same host as the API | Port 8787 on Oracle, 8789 on instabox |
-| Edge router | same host as the API | Port 8790: `/v1/*`, `/healthz`, `/readyz`, `/downloads/*` → API; everything else → gateway |
+| API (`api.peeky.cc`) | Oracle (primary) | Named Cloudflare Tunnel; two local workers behind the edge router |
+| Telegram media gateway | Oracle | Port 8787 |
+| Edge router | Oracle | Port 8790: `/v1/*`, `/healthz`, `/readyz`, `/downloads/*` round-robin over workers 8080/8082; everything else → gateway 8787 |
 | Postgres / Valkey | remote managed | shared by both API hosts |
 | Media | Telegram only | no media, cache or backups on Oracle disk |
 | Downloads site / media redirects | Cloudflare Workers | `veil.peeky.cc`, `dl.peeky.cc`, `media.peeky.cc` |
@@ -28,11 +28,11 @@ curl -sD - -o /dev/null https://api.peeky.cc/healthz | grep x-veil-node
 
 ## Services
 
-instabox (systemd --user): `veil-api`, `veil-telegram`, `veil-edge`,
-`veil-edge-router`, `veil-heartbeat.timer`.
-
-Oracle (systemd): `veil-api`, `veil-telegram` (existing), `veil-edge-router`,
-`veil-edge-tunnel`, `veil-failover.timer`.
+Oracle (systemd): `veil-api@8080`, `veil-api@8082`, `veil-telegram`,
+`veil-edge-router`, `veil-edge-tunnel`. The repo lives in `/home/opc/Veil`;
+the runtime copy is `/opt/veil-api` (systemd cannot read env files under
+`/home` with SELinux enforcing). Port 8081 is taken by an unrelated service,
+so the second worker uses 8082.
 
 The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
 ~1 s startup. `systemctl --user restart veil-api` rebuilds it first.
@@ -41,9 +41,14 @@ The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
 
 1. `npm run typecheck && npm test`
 2. `npm --workspace @veil/api run build`
-3. instabox: `systemctl --user restart veil-api` (rebuilds on start)
-4. Oracle standby: copy `apps/api/dist/index.js` to
-   `/opt/veil-api/apps/api/dist/index.js` and `systemctl restart veil-api`
+3. `npm --workspace @veil/api run build`
+4. Deploy to `/opt/veil-api` (copy `apps/api/dist` and restart the workers):
+   ```
+   sudo cp apps/api/dist/index.js /opt/veil-api/apps/api/dist/index.js
+   sudo rm -rf /opt/veil-api/apps/api/dist/migrations
+   sudo cp -r apps/api/dist/migrations /opt/veil-api/apps/api/dist/
+   sudo systemctl restart veil-api@8080 veil-api@8082
+   ```
 5. Apps: bump versions, run the release workflows, publish hashes.
 
 ## Storage rules
