@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -711,18 +712,27 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
         // Play videos directly from the signed, range-capable URL. Downloading
         // the whole file first made large videos look broken and delayed playback.
         val local = attachment.url.startsWith("content://") || attachment.url.startsWith("file://")
-        val streamable = attachment.url.startsWith("http") &&
-            (attachment.isVideo || attachment.isImage || attachment.isAudio)
-        if (local || streamable) {
-            // Local picks and remote media are rendered straight from their
-            // URL. Voice notes used to be downloaded through the API first,
-            // which is why they showed "Attachment unavailable" while the
-            // download was slow or failed.
-            path = attachment.url
-            failed = false
-        } else {
-            path = model.mediaPath(attachment)
-            failed = path == null
+        val remote = attachment.url.startsWith("http")
+        when {
+            local -> {
+                path = attachment.url
+                failed = false
+            }
+            attachment.isVideo || attachment.isImage || attachment.isAudio -> {
+                // Local picks and remote media are rendered straight from their
+                // URL. Voice notes used to be downloaded through the API first,
+                // which is why they showed "Attachment unavailable" while the
+                // download was slow or failed.
+                path = if (remote) attachment.url else model.mediaPath(attachment)
+                failed = path == null
+            }
+            else -> {
+                // Documents show their card immediately. Downloading the whole
+                // file just to render a filename made PDFs and archives look
+                // like they never loaded; the tap handler downloads on demand.
+                path = attachment.url
+                failed = false
+            }
         }
     }
 
@@ -802,7 +812,7 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
         }
         attachment.isVideo -> key(localPath) { VideoAttachment(localPath, attachment) }
         attachment.isAudio -> key(localPath) { AudioAttachment(localPath) }
-        else -> FileCard(attachment, localPath, context)
+        else -> FileCard(attachment, localPath, context, model)
     }
 }
 
@@ -1150,13 +1160,32 @@ private fun AudioAttachment(path: String) {
 }
 
 @Composable
-private fun FileCard(attachment: Attachment, path: String, context: Context) {
+private fun FileCard(attachment: Attachment, path: String, context: Context, model: AppModel) {
+    val scope = rememberCoroutineScope()
+    var opening by remember(attachment.id) { mutableStateOf(false) }
+    fun open() {
+        if (opening) return
+        if (!path.startsWith("http")) {
+            openLocalFile(context, path, attachment.mime)
+            return
+        }
+        scope.launch {
+            opening = true
+            val local = model.mediaPath(attachment)
+            opening = false
+            if (local != null) {
+                openLocalFile(context, local, attachment.mime)
+            } else {
+                Toast.makeText(context, "Could not download attachment", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     Row(
         modifier = Modifier
             .widthIn(max = 300.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.Black.copy(alpha = 0.18f))
-            .clickable { openLocalFile(context, path, attachment.mime) }
+            .clickable { open() }
             .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1167,7 +1196,11 @@ private fun FileCard(attachment: Attachment, path: String, context: Context) {
                 .background(VeilViolet.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Outlined.Description, contentDescription = null, tint = VeilViolet, modifier = Modifier.size(18.dp))
+            if (opening) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VeilViolet)
+            } else {
+                Icon(Icons.Outlined.Description, contentDescription = null, tint = VeilViolet, modifier = Modifier.size(18.dp))
+            }
         }
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {

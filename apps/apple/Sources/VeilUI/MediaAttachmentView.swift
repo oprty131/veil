@@ -25,25 +25,41 @@ struct MediaAttachmentView: View {
     /// Discord-like media card: fill most of the chat width, never a full
     /// portrait screen. iOS previously rendered videos at their natural size,
     /// so a phone clip filled the whole window.
-    private var cardSize: CGSize { sizeOverride ?? probedSize ?? mediaSize }
+    private var cardSize: CGSize {
+        if let sizeOverride { return fitted(sizeOverride) }
+        if let probedSize { return fitted(probedSize) }
+        return mediaSize
+    }
+
+    private var maxCardWidth: CGFloat {
+        #if os(macOS)
+        380
+        #else
+        min(316.0, UIScreen.main.bounds.width * 0.78)
+        #endif
+    }
+
+    /// Clamps any aspect ratio into the card bounds. Local photos report their
+    /// *pixel* size (e.g. 4032×3024); using that directly made the bubble grow
+    /// huge for a moment while an upload was in flight.
+    private func fitted(_ size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else {
+            return CGSize(width: maxCardWidth, height: maxCardWidth * 9 / 16)
+        }
+        var width = maxCardWidth
+        var height = width * size.height / size.width
+        if height > 330 {
+            height = 330
+            width = height * size.width / size.height
+        }
+        return CGSize(width: max(60, width), height: max(40, height))
+    }
 
     private var mediaSize: CGSize {
-        #if os(macOS)
-        let maxWidth: CGFloat = 380
-        #else
-        let maxWidth = min(316.0, UIScreen.main.bounds.width * 0.78)
-        #endif
-        let maxHeight: CGFloat = 330
         guard let width = attachment.width, let height = attachment.height, width > 0, height > 0 else {
-            return CGSize(width: maxWidth, height: maxWidth * 9 / 16)
+            return fitted(CGSize(width: maxCardWidth, height: maxCardWidth * 9 / 16))
         }
-        var w = maxWidth
-        var h = w * CGFloat(height) / CGFloat(width)
-        if h > maxHeight {
-            h = maxHeight
-            w = h * CGFloat(width) / CGFloat(height)
-        }
-        return CGSize(width: max(60, w), height: max(40, h))
+        return fitted(CGSize(width: CGFloat(width), height: CGFloat(height)))
     }
 
     var body: some View {
@@ -90,6 +106,15 @@ struct MediaAttachmentView: View {
             }
             if attachment.width == nil, attachment.isVideo, let remote = remotePlaybackURL {
                 probedSize = await Self.videoCardSize(remote)
+            }
+            // Photos already on disk render instantly, even before the network
+            // is touched (reopening a chat used to refetch every image).
+            if attachment.isImage, let cached = MediaPrefetch.cached(for: attachment),
+               let cachedImage = loadLocalImage(cached) {
+                image = cachedImage
+                localURL = cached
+                displayURL = cached
+                return
             }
             if attachment.isVideo, let remote = remotePlaybackURL {
                 // Video starts immediately over HTTP range requests instead of
@@ -294,17 +319,7 @@ struct MediaAttachmentView: View {
     }
 
     private func cacheImage(_ data: Data) -> URL? {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let dir = caches.appendingPathComponent("VeilImages", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let safeName = attachment.filename.replacingOccurrences(of: "/", with: "-")
-        let target = dir.appendingPathComponent(attachment.id + "-" + safeName)
-        do {
-            try data.write(to: target, options: .atomic)
-            return target
-        } catch {
-            return nil
-        }
+        MediaPrefetch.save(data, for: attachment)
     }
 
     private func load() async {

@@ -48,7 +48,9 @@ fun Avatar(name: String, url: String?, size: Dp, online: Boolean = false) {
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                 .data(url)
-                .crossfade(180)
+                // Avatars should pop in from cache instantly; the 180 ms fade
+                // made them look like they loaded late on every launch.
+                .crossfade(false)
                 .build(),
             contentDescription = name,
             contentScale = ContentScale.Crop,

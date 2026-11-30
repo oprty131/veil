@@ -108,6 +108,9 @@ fun ChatScreen(model: AppModel) {
 @Composable
 private fun ConversationListScreen(model: AppModel, onSearch: () -> Unit, onSettings: () -> Unit) {
     var filter by remember { mutableStateOf("") }
+    LaunchedEffect(model.conversations.map { c -> c.avatarUrl to c.members.map { it.avatarUrl } }) {
+        model.prefetchAvatars()
+    }
     val shown = if (filter.isBlank()) model.conversations else model.conversations.filter {
         it.displayTitle(model.me).contains(filter, ignoreCase = true) ||
             (it.peer(model.me)?.username?.contains(filter, ignoreCase = true) == true)
@@ -309,6 +312,9 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     .map { it.url }
             },
         )
+        // Warm the photos too, so scrolling down to a picture shows it instead
+        // of a spinner that only starts downloading on first composition.
+        model.prefetchImages(messages)
         val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
         val first = lastSeenMessage == null
         val nearBottom = listState.firstVisibleItemIndex <= 2

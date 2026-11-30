@@ -100,20 +100,9 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
     // Once enabled, avatars are B2-only like chat media.
     const workerEnabled = Boolean(config.mediaPublic.base);
     const uploaded = await storeUpload(part, req.auth!.sub, { keepLocal: !workerEnabled });
-    let avatarUrl = "/v1/media/" + uploaded.id;
-    if (workerEnabled) {
-      const attachment = await attachmentForDownload(uploaded.id);
-      avatarUrl = signedMediaUrl(
-        {
-          id: attachment.id,
-          storageKey: attachment.storage_key,
-          mime: attachment.mime,
-          filename: attachment.filename,
-          kind: attachment.kind,
-        },
-        365 * 24 * 60 * 60,
-      );
-    }
+    // Store the attachment reference, not a signed URL. The public avatar
+    // route signs it per request and keeps the client's cache key stable.
+    const avatarUrl = "/v1/media/" + uploaded.id;
     await q("update users set avatar_url = $1, updated_at = now() where id = $2", [
       avatarUrl,
       req.auth!.sub,
@@ -138,11 +127,49 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const row = await one<{ avatar_url: string | null }>("select avatar_url from users where id = $1", [id]);
     if (!row?.avatar_url) throw notFound("Avatar not found");
     const avatar = row.avatar_url;
-    if (avatar.startsWith("http://") || avatar.startsWith("https://")) return reply.redirect(avatar);
-    if (!avatar.startsWith("/v1/media/")) throw notFound("Avatar not found");
-    const attachment = await attachmentForDownload(avatar.slice("/v1/media/".length));
+    let attachmentId: string | null = null;
+    if (avatar.startsWith("/v1/media/")) {
+      attachmentId = avatar.slice("/v1/media/".length).split(/[?#]/)[0] ?? null;
+    } else if (avatar.startsWith("/m/")) {
+      attachmentId = avatar.slice(3).split(/[?#/]/)[0] ?? null;
+    } else if (avatar.startsWith("http://") || avatar.startsWith("https://")) {
+      // Legacy rows stored the signed media URL. Serve our own media directly
+      // (one round trip instead of redirect + fetch); other hosts are external
+      // avatars and still redirect unchanged.
+      try {
+        const url = new URL(avatar);
+        if (url.pathname.startsWith("/m/")) {
+          attachmentId = url.pathname.slice(3).split("/")[0] ?? null;
+        } else if (url.pathname.startsWith("/v1/media/")) {
+          attachmentId = url.pathname.slice("/v1/media/".length).split("/")[0] ?? null;
+        }
+      } catch { /* fall through */ }
+      if (!attachmentId) return reply.redirect(avatar);
+    }
+    if (!attachmentId) throw notFound("Avatar not found");
+    const attachment = await attachmentForDownload(attachmentId);
     if (attachment.kind !== "image" || attachment.message_id !== null) throw notFound("Avatar not found");
-    return deliverAttachment(reply, attachment, req.log, "public, max-age=300");
+    // Telegram-backed avatars are usually delivered with a redirect to the
+    // signed media URL. Proxy the bytes here instead: the redirect target is
+    // re-signed on every request, so the client could never reuse its cached
+    // copy. One edge-cacheable response makes avatars instant after the first
+    // paint and keeps a stable cache key.
+    if (attachment.storage === "telegram" && attachment.storage_key) {
+      const signed = signedMediaUrl({
+        id: attachment.id,
+        storageKey: attachment.storage_key,
+        mime: attachment.mime,
+        filename: attachment.filename,
+        kind: attachment.kind,
+        bytes: Number(attachment.bytes),
+      });
+      const upstream = await fetch(signed);
+      if (!upstream.ok) throw notFound("Avatar not found");
+      reply.header("cache-control", "public, max-age=3600");
+      reply.type(attachment.mime || "image/jpeg");
+      return reply.send(Buffer.from(await upstream.arrayBuffer()));
+    }
+    return deliverAttachment(reply, attachment, req.log, "public, max-age=3600");
   });
 
   app.get("/v1/users", { preHandler: authenticate }, async (req) => {

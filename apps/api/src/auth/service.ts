@@ -43,16 +43,45 @@ export function toPublicUser(row: {
  * Uploaded avatars are stored as an attachment URL. Native clients cannot send
  * a bearer token in AsyncImage/Coil, so expose a stable public avatar endpoint
  * and make every avatar URL absolute for the mobile and desktop shells.
+ *
+ * The URL is deliberately stable (`/v1/avatars/<user>?v=<attachment>`), not a
+ * time-limited signed media URL: signed URLs change every day, which defeats
+ * the client image caches and made avatars reappear a second after launch.
  */
 export function publicAvatarUrl(userId: string, raw: string | null): string | null {
   if (!raw) return null;
   const base = config.publicUrl.replace(/\/$/, "");
-  if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+  let attachmentId: string | null = null;
   if (raw.startsWith("/v1/media/")) {
-    // Include the attachment id as a cache-buster so a new upload is visible
-    // immediately in AsyncImage/Coil/WPF image caches.
-    const version = raw.slice("/v1/media/".length);
-    return base + "/v1/avatars/" + userId + "?v=" + encodeURIComponent(version);
+    attachmentId = raw.slice("/v1/media/".length).split(/[?#]/)[0] ?? null;
+  } else if (raw.startsWith("/m/")) {
+    attachmentId = raw.slice(3).split(/[?#/]/)[0] ?? null;
+  } else if (raw.startsWith("http://") || raw.startsWith("https://")) {
+    // Legacy rows (and clients from before this change) stored the signed
+    // media URL itself. Map our own media URLs back to the stable route.
+    try {
+      const url = new URL(raw);
+      const own = new Set([new URL(base).host]);
+      if (config.mediaPublic.base) {
+        try { own.add(new URL(config.mediaPublic.base).host); } catch { /* ignore */ }
+      }
+      if (own.has(url.host)) {
+        if (url.pathname.startsWith("/m/")) {
+          attachmentId = url.pathname.slice(3).split("/")[0] ?? null;
+        } else if (url.pathname.startsWith("/v1/media/")) {
+          attachmentId = url.pathname.slice("/v1/media/".length).split("/")[0] ?? null;
+        }
+      } else {
+        return raw;
+      }
+    } catch {
+      return raw;
+    }
+  }
+  if (attachmentId) {
+    // The `v` query is a cache-buster: a new upload is visible immediately in
+    // AsyncImage/Coil/WPF caches, while the route itself stays stable.
+    return base + "/v1/avatars/" + userId + "?v=" + encodeURIComponent(attachmentId);
   }
   if (raw.startsWith("/")) return base + raw;
   return raw;

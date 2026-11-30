@@ -31,6 +31,12 @@ struct SidebarView: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         )
+        .task(id: model.conversations.count) {
+            var urls = model.conversations.compactMap { $0.avatarUrl }
+            urls.append(contentsOf: model.conversations.flatMap { $0.members.compactMap { $0.avatarUrl } })
+            if let mine = model.currentUser?.avatarUrl { urls.append(mine) }
+            MediaPrefetch.prefetchAvatars(urls)
+        }
     }
 
     private var header: some View {

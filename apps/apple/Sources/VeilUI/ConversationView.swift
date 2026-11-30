@@ -21,6 +21,12 @@ struct ConversationView: View {
             ComposerView(conversation: conversation)
                 .environmentObject(model)
         }
+        .task(id: messages.count) {
+            // Warm the next photos and every member avatar while the user reads,
+            // so rows never start their download at first composition.
+            MediaPrefetch.prefetch(messages.suffix(40).flatMap { $0.attachments })
+            MediaPrefetch.prefetchAvatars(conversation.members.compactMap { $0.avatarUrl })
+        }
     }
 
     private var header: some View {
