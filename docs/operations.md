@@ -18,6 +18,16 @@
 core with NDK 27 + Gradle). The Oracle host is ARM64 and cannot run Google's
 x86_64 NDK, and instabox is no longer used.
 
+Release builds are `arm64-v8a` only, R8-minified and resource-shrunk, which is
+why the published APK is ~19.5 MB instead of the ~86 MB four-ABI debug build.
+The debug APK is still attached to the workflow run for testing.
+
+Signing uses one stable key stored in the `Penj837nl/veil` repository secrets
+(`VEIL_KEYSTORE_BASE64`, `VEIL_KEYSTORE_PASSWORD`, `VEIL_KEY_ALIAS`,
+`VEIL_KEY_PASSWORD`). Keep a copy of that keystore somewhere safe: losing it
+means future APKs can no longer install as updates over earlier ones. The
+working copy on this host is `.keys/veil-release.jks` (git-ignored).
+
 ## Hosting
 
 Oracle is the only host: `api.peeky.cc` (named Cloudflare Tunnel) → edge router
@@ -68,6 +78,11 @@ never touch the gateway.
 curl -sD - -o /dev/null <signed media url> | grep -i cf-cache   # MISS then HIT
 curl -sD - -o /dev/null -H 'Range: bytes=0-99' <url>            # 206 HIT
 ```
+
+Verified on a 12 MB object: `bytes=0-1048575` is `MISS` then `HIT`; a second,
+non-overlapping range is served `HIT` as well, and a full fetch is stitched
+from the cached ranges. So scrubbing and re-watching never wake the origin
+again.
 
 Smart Tiered Cache is not exposed by the API on this zone; enable it once in
 Cloudflare → Caching → Tiered Cache if the dashboard offers it.
