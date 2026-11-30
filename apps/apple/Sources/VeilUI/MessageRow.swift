@@ -256,7 +256,11 @@ struct MessageRow: View {
                     .environment(\.openURL, OpenURLAction { url in
                         // Open immediately in the in-app browser; no confirmation
                         // alert or "Open link" button in the way.
+                        #if os(iOS)
                         browser = BrowserTarget(url: url)
+                        #else
+                        PlatformLink.open(url)
+                        #endif
                         return .handled
                     })
                 if let link = Self.firstLink(text) {

@@ -118,7 +118,11 @@ struct EmbedCard: View {
             } else if let destination = URL(string: url) {
                 // No separate "Open link" button: the URL chip is the link.
                 Button {
+                    #if os(iOS)
                     browser = BrowserTarget(url: destination)
+                    #else
+                    PlatformLink.open(destination)
+                    #endif
                 } label: {
                     Text(URLComponents(url: destination, resolvingAgainstBaseURL: false)?.host ?? url)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
