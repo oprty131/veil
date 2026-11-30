@@ -753,7 +753,7 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
                 if (painterState is coil.compose.AsyncImagePainter.State.Loading) {
                     // Some old/expired URLs never report an error, which used to
                     // leave the bubble spinning forever. After 20 s offer reload.
-                    delay(20_000)
+                    delay(45_000)
                     stalled = true
                 }
             }
