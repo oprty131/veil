@@ -157,11 +157,10 @@ struct ConversationView: View {
             }
             .coordinateSpace(name: "chatScroll")
             .scrollIndicators(.hidden)
-            .defaultScrollAnchor(.bottom)
             .background(
                 GeometryReader { box in
                     Color.clear.onAppear { viewportHeight = box.size.height }
-                        .onChange(of: box.size.height) { _, height in viewportHeight = height }
+                        .onChange(of: box.size.height) { height in viewportHeight = height }
                 }
             )
             .onPreferenceChange(BottomMarkerKey.self) { maxY in
@@ -179,12 +178,12 @@ struct ConversationView: View {
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 reveal = true
             }
-            .onChange(of: messages.last?.id) { _, _ in
+            .onChange(of: messages.last?.id) { _ in
                 // Only follow new messages while the reader is at the bottom;
                 // yanking them down while reading history felt broken.
                 if atBottom { scroll(proxy, animated: true) }
             }
-            .onChange(of: model.peerTyping.contains(conversation.id)) { _, _ in
+            .onChange(of: model.peerTyping.contains(conversation.id)) { _ in
                 if atBottom { scroll(proxy, animated: true) }
             }
             .overlay(alignment: .bottomTrailing) {

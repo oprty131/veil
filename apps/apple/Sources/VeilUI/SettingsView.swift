@@ -45,6 +45,9 @@ struct SettingsView: View {
         }
         .frame(minWidth: 480, minHeight: 480)
         .background(VeilTheme.panel)
+        .onAppear {
+            if notifyMessages || notifyCalls { VeilNotifications.requestPermission() }
+        }
         .confirmationDialog("Sign out of Veil?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task {
@@ -138,7 +141,7 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(VeilTheme.violet)
-                .onChange(of: notifyMessages) { _, enabled in
+                .onChange(of: notifyMessages) { enabled in
                     if enabled { VeilNotifications.requestPermission() }
                 }
 
@@ -158,7 +161,7 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(VeilTheme.violet)
-                .onChange(of: notifyCalls) { _, enabled in
+                .onChange(of: notifyCalls) { enabled in
                     if enabled { VeilNotifications.requestPermission() }
                 }
 

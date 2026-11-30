@@ -225,6 +225,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    LaunchedEffect(Unit) { if (model.notifyMessages) askNotifications() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

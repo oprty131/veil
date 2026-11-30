@@ -97,7 +97,7 @@ struct MediaAttachmentView: View {
                 localURL = local
                 displayURL = local
                 if attachment.isImage {
-                    image = loadLocalImage(local)
+                    image = await Self.decodeFile(local)
                     if attachment.width == nil, let image { probedSize = image.size }
                 }
                 if attachment.isVideo, attachment.width == nil {
@@ -111,7 +111,7 @@ struct MediaAttachmentView: View {
             // Photos already on disk render instantly, even before the network
             // is touched (reopening a chat used to refetch every image).
             if attachment.isImage, let cached = MediaPrefetch.cached(for: attachment),
-               let cachedImage = loadLocalImage(cached) {
+               let cachedImage = await Self.decodeFile(cached) {
                 image = cachedImage
                 localURL = cached
                 displayURL = cached
@@ -186,12 +186,18 @@ struct MediaAttachmentView: View {
         return CGSize(width: max(140, w), height: max(110, h))
     }
 
-    private func loadLocalImage(_ url: URL) -> MediaImage? {
+    /// Image decoding is expensive; keep it off the main actor so scrolling
+    /// does not hitch while photos are prepared for display.
+    private static func decodeFile(_ url: URL) async -> MediaImage? {
         #if os(macOS)
-        return NSImage(contentsOf: url)
+        return await Task.detached(priority: .userInitiated) { NSImage(contentsOf: url) }.value
         #else
-        return UIImage(contentsOfFile: url.path)
+        return await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: url.path) }.value
         #endif
+    }
+
+    private static func decodeData(_ data: Data) async -> MediaImage? {
+        await Task.detached(priority: .userInitiated) { MediaImage(data: data) }.value
     }
 
     @ViewBuilder private var viewer: some View {
@@ -298,7 +304,7 @@ struct MediaAttachmentView: View {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                      let decoded = MediaImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+                      let decoded = await Self.decodeData(data) else { throw URLError(.cannotDecodeContentData) }
                 image = decoded
                 displayURL = remote
                 if let cached = cacheImage(data) {
@@ -332,11 +338,7 @@ struct MediaAttachmentView: View {
         localURL = url
         displayURL = url
         if attachment.isImage {
-            #if os(macOS)
-            image = NSImage(contentsOf: url)
-            #else
-            image = UIImage(contentsOfFile: url.path)
-            #endif
+            image = await Self.decodeFile(url)
             if image == nil { failed = true }
         }
     }
