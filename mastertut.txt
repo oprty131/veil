@@ -1,0 +1,280 @@
+Veil — Final Master Blueprint (v2) (No need for instabox) and Currently we only have 2 cloudflare accounts (will add more once we need) first account (peeky.cc domain) cloudflare api key cfat_QAFzCBdVk0AJV68UcRmPTgkOw8XmRCmiKSq2Ud7V628e2e88 account id b4d4f117ac5d520ae4158bd3dd9acf42, second account api key cfat_XCTL4OAGYT3jsKvRTVEYEkEe9U3PI0DPo8mMXbfR25f987c3 account id e2e2b7382bba4979b053d5cfe856ab14
+
+$0 / Zero-Card · Zero-Oracle-Disk · 86 MB → ~15–20 MB Rust client · stun://cloudflare.com → Metered Open Relay (20 GB) → Oracle coturn (10 TB) · Cloudflare Worker Media Edge with Range Requests + Tiered Cache
+
+---
+
+1. Complete $0 / Zero-Card Master Architecture
+
+Layer Technology Role & How It Stays $0 & Zero-Disk
+1. Veil Client Native Rust (opt-level="z", lto=true, strip=true, panic="abort") Shrinks 86 MB debug → ~15–20 MB. UI, local SQLite, media compression, P2P.
+2. Chat / Games / Voice / Video / Screen Pure-Rust WebRTC + 3-Tier ICE T1 (~90%) direct P2P via stun.cloudflare.com:3478 (0 bytes on servers). T2 (first 20 GB/mo) Metered Open Relay (no card). T3 (overflow → 10 TB/mo) self-hosted coturn in RAM on Oracle (max-bps=600000).
+3. On-Device Storage rusqlite + 200 MB LRU + image/opus Photos → ~150 KB WebP, voice → ~60 KB Opus before upload. 200 MB local LRU auto-evicts.
+4. Edge DDoS & Signaling api.yourdomain.com → Orange Cloud (Proxied) Protects /signal, /sync, /history. WebSockets pass through Cloudflare Proxied natively. Free, no card.
+5. Cloudflare Worker Media Edge (NEW) media{0..4}.yourdomain.com → Orange Cloud → zero-copy Worker (5 accounts) Origin Range Requests (Oct 2026) + Smart Tiered Cache + Cache-Before-Worker + Cache Request Collapsing. CDN serves cached byte-ranges before the Worker wakes → 0 Worker requests, 0 Oracle egress on cache hits. Scrubbing works via Range. Up to 2 GB files stream fine because edge serves cached chunks. Set-Cookie stripped, immutable cache headers, zero-copy response.body stream.
+6. Origin Reverse Proxy Nginx (Zero-Disk Mode) on Oracle TLS for origin, HTTP/2, WebSocket upgrade for /signal, proxy_buffering off, access_log off, proxy_max_temp_file_size 0.
+7. Stateless Backend Rust axum in RAM on Oracle 1-s WebRTC handshakes (/signal), 5-s batched sync (/sync), dynamic coturn HMAC creds, Telegram media streaming.
+8. Hot Cache Your 6 GB Redis/Valkey Last 200 msgs/room, offline queues, leaderboards, SETEX file:<id> 3600 hot media bytes.
+9. Permanent Archive Your 4 GB PostgreSQL Accounts, friends, ~15–25M text msgs, Telegram file_id links for cross-device sync.
+10. Unlimited Media Vault Local telegram-bot-api in /dev/shm (RAM) + Private Channel 2 GB files (--local), temp files strictly in /dev/shm/tg-bot, deleted immediately after stream.
+---
+
+2. Step-by-Step Deployment
+
+Step 1 — Cloudflare + Metered (No Credit Card)
+
+DNS (each of the 5 accounts):
+
+Record Target Mode Purpose
+api YOUR_ORACLE_IP Orange (Proxied) SSL Full (Strict) w/ free Cloudflare Origin Cert. /signal, /sync, /history.
+media0 … media4 YOUR_ORACLE_IP Orange (Proxied) → routed to Worker CDN media edge (5 accounts × sticky routing).
+origin YOUR_ORACLE_IP Grey (DNS Only) Let's Encrypt origin for the Worker's fetch(). Not user-facing.
+
+Metered Open Relay (free 20 GB/mo, no card): copy turn:openrelay.metered.ca:443?transport=tcp + :80 credentials.
+
+---
+
+Step 2 — Oracle Zero-Disk Services
+
+Open ports (VCN Security List + ufw/iptables): 80/tcp, 443/tcp, 3478/tcp+udp, 49152–65535/udp.
+
+2a. Local Telegram Bot API in RAM:
+
+```bash
+mkdir -p /dev/shm/tg-bot
+./telegram-bot-api \
+  --api-id=YOUR_API_ID --api-hash=YOUR_API_HASH \
+  --local --http-port=8081 --dir=/dev/shm/tg-bot
+```
+
+Bind it to 127.0.0.1:8081 (Nginx fronts it on 443 under /tg/). Use code carefully.
+
+2b. Zero-Disk coturn (/etc/turnserver.conf):
+
+```ini
+listening-port=3478
+fingerprint
+lt-cred-mech
+use-auth-secret
+static-auth-secret=YOUR_LONG_RANDOM_SECRET_KEY
+realm=yourdomain.com
+external-ip=YOUR_ORACLE_PUBLIC_IP
+min-port=49152
+max-port=65535
+max-bps=600000
+no-stdout-log
+log-file=/dev/null
+no-cli
+```
+
+max-bps=600000 keeps voice/chat/games 100% while capping strict-NAT relayed video to ~480p–720p → 10 TB lasts ~5× longer.
+
+2c. Zero-Disk Nginx (/etc/nginx/sites-available/veil):
+
+```nginx
+# /etc/nginx/nginx.conf → http {}
+access_log off;
+error_log /dev/null crit;
+limit_req_zone $binary_remote_addr zone=media_limit:10m rate=10r/s;
+
+# --- Public API (Orange Cloud) ---
+server {
+    listen 443 ssl http2;
+    server_name api.yourdomain.com;
+    ssl_certificate     /etc/ssl/certs/cf-origin.pem;
+    ssl_certificate_key /etc/ssl/private/cf-origin.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 3600s;
+    }
+}
+
+# --- Origin for Worker fetch() (Grey Cloud, LE cert) ---
+server {
+    listen 443 ssl http2;
+    server_name origin.yourdomain.com;
+    ssl_certificate     /etc/letsencrypt/live/origin.yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/origin.yourdomain.com/privkey.pem;
+
+    client_max_body_size 2048M;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_max_temp_file_size 0;
+
+    location /tg/ {
+        limit_req zone=media_limit burst=20 nodelay;
+        rewrite ^/tg/(.*)$ /$1 break;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Host 127.0.0.1;
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+    }
+}
+```
+
+Use code carefully. Systemd units for telegram-bot-api, coturn, veil-server: StandardOutput=null, StandardError=null → 0 bytes to Oracle disk.
+
+---
+
+Step 3 — Cloudflare Media Edge (NEW: Range Requests + Tiered Cache + Worker)
+
+Do this in all 5 accounts (Account 1 = main domain; Accounts 2–5 = free DigitalPlat domains):
+
+3a. Enable Origin Range Requests
+Caching → Cache Rules → New rule
+
+· Match: hostname eq "media{0..4}.yourdomain.com" AND URI Path starts with "/file/"
+· Cache Eligibility: Eligible for cache
+· Origin Range Requests: ON
+· Edge TTL: Override → 1 year
+· Browser TTL: Override → 1 year
+
+Result: Cloudflare fetches + caches aligned byte ranges; repeat viewers and scrubs are served from edge before the Worker is invoked (0 Worker requests, 0 Oracle egress).
+
+3b. Enable Smart Tiered Cache
+Caching → Tiered Cache → Smart Tiered Cache: ON (free on all plans).
+→ One upper-tier hub near Oracle; up to ~90% fewer origin fetches and Worker invocations.
+
+3c. Cache-Before-Worker
+Because the path is Eligible for cache, Cloudflare checks edge cache before invoking the Worker. On a hit, your Worker literally never runs.
+
+3d. Cache Request Collapsing
+Free + automatic. 50 users hitting Play on a brand-new video at the same second → 1 Worker invocation, streamed to all 50.
+
+3e. Zero-Copy Worker (deploy to all 5 accounts)
+Route media{0..4}.yourdomain.com/* → this Worker.
+
+```javascript
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+    const url = new URL(request.url);
+
+    // Origin fetch via Nginx (TLS + /tg/ proxy → local bot API on :8081)
+    const originUrl = `https://origin.yourdomain.com/tg${url.pathname}`;
+
+    const headers = new Headers();
+    if (request.headers.has("Range"))      headers.set("Range", request.headers.get("Range"));
+    if (request.headers.has("If-Range"))   headers.set("If-Range", request.headers.get("If-Range"));
+
+    const originResponse = await fetch(originUrl, { method: request.method, headers });
+    if (!originResponse.ok && originResponse.status !== 206) {
+      return new Response("Video not found", { status: originResponse.status });
+    }
+
+    const responseHeaders = new Headers(originResponse.headers);
+    responseHeaders.set("Cache-Control", "public, max-age=31536000, immutable");
+    responseHeaders.set("Access-Control-Allow-Origin", "*");
+    responseHeaders.set("Accept-Ranges", "bytes");
+    responseHeaders.delete("Set-Cookie"); // Cookies prevent Cloudflare from caching!
+
+    // Zero-copy stream — no buffering, 0 CPU overhead
+    return new Response(originResponse.body, {
+      status: originResponse.status,
+      statusText: originResponse.statusText,
+      headers: responseHeaders,
+    });
+  },
+};
+```
+
+Use code carefully. The two non-negotiables for edge caching: Set-Cookie deleted + max-age=31536000, immutable.
+
+3f. Sticky Router (deterministic, no extra service)
+Client picks the account by hash so the same file always lands on the same account → maximizes cache hits:
+
+```
+accountIndex = fnv1a(fileId) % 5
+url = `https://media${accountIndex}.yourdomain.com/file/bot<TOKEN>/videos/${fileId}.mp4`
+```
+
+Since all 5 accounts serve the same origin (origin.yourdomain.com), a cold file on Account 3 simply warms Account 3's edge — no cross-account pollution, no extra Worker.
+
+3g. Resulting flow
+
+1. Cache HIT → edge serves byte-range, 0 Worker requests, 0 Oracle bytes.
+2. Cache MISS → Worker wakes, streams zero-copy from Oracle, response is cached as ranges for the next viewer.
+3. Scrub/seek → Range header served from cached chunks; Worker stays asleep.
+4. 2 GB files → stream fine: CDN caches aligned ranges, serves them before the Worker wakes.
+
+---
+
+Step 4 — Veil Rust Client
+
+Cargo.toml:
+
+```toml
+[dependencies]
+tokio            = { version = "1", features = ["full"] }
+tokio-tungstenite= { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+webrtc           = "0.11"                     # DataChannels + RTP audio/video/screen
+rusqlite         = { version = "0.32", features = ["bundled"] }
+image            = { version = "0.25", default-features = false, features = ["jpeg","png","webp"] }
+cpal             = "0.15"                     # mic/speaker
+nokhwa           = "0.10"                     # webcam
+scap             = "0.0.8"                    # screen capture
+reqwest          = { version = "0.12", default-features = false, features = ["rustls-tls","multipart","json","stream"] }
+rmp-serde        = "1.3"
+serde            = { version = "1.0", features = ["derive"] }
+dirs             = "5.0"
+
+[profile.release]
+opt-level      = "z"
+lto            = true
+codegen-units  = 1
+strip          = true
+panic          = "abort"
+```
+
+3-Tier ICE (passed to RTCConfiguration.iceServers, in this order):
+
+1. stun:stun.cloudflare.com:3478 — free direct P2P (~90% of users).
+2. turn:openrelay.metered.ca:443?transport=tcp — free 20 GB/mo external TURN.
+3. turn:turn.yourdomain.com:3478 — Oracle overflow, temporary HMAC creds fetched from https://api.yourdomain.com/turn-creds (username = <expiry>:veil, credential = base64(hmac-sha1(secret, username))).
+
+Media playback: the client requests https://media{idx}.yourdomain.com/file/... — Cloudflare's edge (Layers 5 + 3a–3d) serves cached ranges, so the Worker and Oracle stay idle.
+
+---
+
+Step 5 — Keep Oracle at $0.00 (Bandwidth Cutoff)
+
+```bash
+# /usr/local/bin/veil-bw-guard.sh
+LIMIT=9500000000000   # 9.5 TB in bytes
+USED=$(vnstat --json | jq '[.interfaces[].traffic.total.tx] | add')
+if [ "$USED" -ge "$LIMIT" ]; then
+  iptables -I OUTPUT -m owner --uid-owner www-data -j DROP
+  systemctl stop coturn
+fi
+```
+
+Cron: */5 * * * * /usr/local/bin/veil-bw-guard.sh. With the Worker edge absorbing repeat views, you'll rarely approach 9.5 TB — but the guard guarantees $0.00/month forever.
+
+---
+
+3. End-to-End Flow (One Sentence)
+
+Client → stun://cloudflare.com direct P2P (90%) → Metered TURN (first 20 GB) → Oracle coturn (overflow, 10 TB) · Media → media{hash%5}.yourdomain.com (Orange) → Cloudflare edge (Range Requests + Tiered Cache + Cache-Before-Worker) → zero-copy Worker → origin.yourdomain.com/tg/ → Nginx → telegram-bot-api in /dev/shm → Telegram Private Channel · Signaling → api.yourdomain.com (Orange) → Nginx → axum in RAM → Redis (hot) + Postgres (permanent) · 0 disk writes on Oracle, 0 credit card, 0 fake views.
+
+---
+
+4. What This Buys You vs. v1
+
+Metric v1 (Grey-Cloud direct 2 GB) v2 (Worker + Range + Tiered Cache)
+Repeat-view Worker requests N/A (bypassed Worker) 0 (Cache-Before-Worker)
+Oracle egress on repeat views Full file every time ~0 (edge-cached ranges)
+Simultaneous play stampede N × Oracle streams 1 (Request Collapsing)
+Scrubbing / seeking Origin re-streams chunk Edge-served Range chunk
+Global fan-out Each PoP hits Oracle 1 upper-tier hub (Smart Tiered)
+2 GB files Streamed from Oracle Streamed from edge cache
+Worker quota burn — Drastically reduced (~90%)
+
+Use code carefully. — the cache-correctness trio (Set-Cookie deleted, immutable max-age, Range + If-Range forwarded) is what makes the whole edge architecture work; skip any one and Cloudflare silently bypasses cache.

@@ -51,6 +51,43 @@ The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
    ```
 5. Apps: bump versions, run the release workflows, publish hashes.
 
+## Media edge (Cloudflare)
+
+`api.peeky.cc/m/*` (and legacy `media.peeky.cc/m/*`) are cached at the edge for a
+year with immutable headers. A Cache Rule (`http_request_cache_settings`) makes
+this explicit; the first fetch is a `MISS`, every later fetch and every range
+request is a `HIT`, so repeat views and scrubbing cost zero Oracle egress and
+never touch the gateway.
+
+```
+curl -sD - -o /dev/null <signed media url> | grep -i cf-cache   # MISS then HIT
+curl -sD - -o /dev/null -H 'Range: bytes=0-99' <url>            # 206 HIT
+```
+
+Smart Tiered Cache is not exposed by the API on this zone; enable it once in
+Cloudflare → Caching → Tiered Cache if the dashboard offers it.
+
+## TURN
+
+Three tiers, returned by `GET /v1/calls/ice`:
+
+1. `stun:stun.cloudflare.com:3478` (+ Google as backup) — direct P2P.
+2. `turn:openrelay.metered.ca:443?transport=tcp` — free Metered relay.
+3. `turn:turn.peeky.cc:3478?transport=udp` — Oracle coturn with **time-limited
+   HMAC credentials** (`<expiry>:veil`, HMAC-SHA1 over the username, TTL 1h),
+   `max-bps=600000`, relays 49152–65535, no logs, no disk.
+
+Public reachability needs the Oracle VCN security list to allow
+`3478/udp`, `3478/tcp`, `5349/tcp` and `49152–65535/udp`. Inbound is currently
+blocked at the VCN (verified from three external nodes), so tier 3 is dormant
+until those rules are added; tiers 1 and 2 already work.
+
+## Egress guard
+
+`veil-bw-guard.timer` runs every 5 minutes and keeps Oracle inside the always-free
+allowance: state lives in `/dev/shm`, and at 9.5 TB of monthly egress it stops
+coturn and drops the relay range.
+
 ## Storage rules
 
 - No user data on Oracle disk: media spool is `/dev/shm/veil-media` (tmpfs).

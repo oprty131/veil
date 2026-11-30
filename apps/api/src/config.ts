@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
 import path from "node:path";
 import { parseEnv } from "node:util";
 
@@ -137,6 +138,14 @@ export const config = {
   },
 
   ice: {
+    // Oracle coturn with time-limited HMAC credentials (coturn
+    // use-auth-secret). Username is "<expiry>:veil".
+    turnSecret: str("TURN_SECRET"),
+    coturnUrl: str("COTURN_URL", "turn:turn.peeky.cc:3478?transport=udp"),
+    turnTtlSec: int("TURN_TTL_SEC", 3600),
+    meteredUrl: str("TURN_METERED_URL"),
+    meteredUsername: str("TURN_METERED_USERNAME"),
+    meteredCredential: str("TURN_METERED_CREDENTIAL"),
     stunUrls: str("STUN_URLS", "stun:stun.l.google.com:19302").split(",").map((s) => s.trim()).filter(Boolean),
     turnUrl: str("TURN_URL"),
     turnUsername: str("TURN_USERNAME"),
@@ -189,8 +198,26 @@ export function telegramGatewayEnabled(): boolean {
 
 export function iceServers(): Array<Record<string, unknown>> {
   const servers: Array<Record<string, unknown>> = [];
-  if (config.ice.stunUrls.length) servers.push({ urls: config.ice.stunUrls });
-  if (config.ice.turnUrl) {
+  // Tier 1: free direct P2P through Cloudflare STUN (plus any configured STUN).
+  const stun = ["stun:stun.cloudflare.com:3478", ...config.ice.stunUrls];
+  if (stun.length) servers.push({ urls: Array.from(new Set(stun)) });
+
+  // Tier 2: Metered open relay (free monthly allowance), when configured.
+  if (config.ice.meteredUrl) {
+    servers.push({
+      urls: [config.ice.meteredUrl],
+      username: config.ice.meteredUsername,
+      credential: config.ice.meteredCredential,
+    });
+  }
+
+  // Tier 3: self-hosted coturn with short-lived HMAC credentials.
+  if (config.ice.turnSecret) {
+    const expiry = Math.floor(Date.now() / 1000) + config.ice.turnTtlSec;
+    const username = `${expiry}:veil`;
+    const credential = createHmac("sha1", config.ice.turnSecret).update(username).digest("base64");
+    servers.push({ urls: [config.ice.coturnUrl], username, credential });
+  } else if (config.ice.turnUrl) {
     servers.push({
       urls: [config.ice.turnUrl],
       username: config.ice.turnUsername,
