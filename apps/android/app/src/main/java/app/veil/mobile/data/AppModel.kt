@@ -816,17 +816,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
-    fun setNotifyMessages(enabled: Boolean) {
+    fun changeNotifyMessages(enabled: Boolean) {
         settings.edit().putBoolean("notify.messages", enabled).apply()
         notifyMessages = enabled
     }
 
-    fun setNotifyCalls(enabled: Boolean) {
+    fun changeNotifyCalls(enabled: Boolean) {
         settings.edit().putBoolean("notify.calls", enabled).apply()
         notifyCalls = enabled
     }
 
-    fun setNotifySound(enabled: Boolean) {
+    fun changeNotifySound(enabled: Boolean) {
         settings.edit().putBoolean("notify.sound", enabled).apply()
         notifySound = enabled
     }

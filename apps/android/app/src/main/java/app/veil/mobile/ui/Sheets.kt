@@ -298,7 +298,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 checked = model.notifyMessages,
             ) { enabled ->
                 if (enabled) askNotifications()
-                model.setNotifyMessages(enabled)
+                model.changeNotifyMessages(enabled)
             }
             SettingToggle(
                 icon = Icons.Outlined.Call,
@@ -307,14 +307,14 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 checked = model.notifyCalls,
             ) { enabled ->
                 if (enabled) askNotifications()
-                model.setNotifyCalls(enabled)
+                model.changeNotifyCalls(enabled)
             }
             SettingToggle(
                 icon = Icons.Outlined.VolumeUp,
                 title = "Notification sound",
                 subtitle = "Play a sound with notifications",
                 checked = model.notifySound,
-            ) { model.setNotifySound(it) }
+            ) { model.changeNotifySound(it) }
 
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = VeilBorder)
