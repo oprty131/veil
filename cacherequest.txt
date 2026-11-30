@@ -1,0 +1,38 @@
+3. Use “Cache Request Collapsing” + Zero-Copy Worker Code
+According to Cloudflare’s Workers Cache docs, when 50 people in a group chat click play on a brand-new video at the exact same second, Cloudflare’s Cache Lock automatically collapses all 50 requests into 1 single Worker invocation while streaming the response to all 50 users. [1]
+To make sure Cloudflare’s CDN actually caches your Worker’s output instead of bypassing it, use this exact zero-copy Worker code on all your accounts:
+export default {
+async fetch(request) {
+if (request.method !== "GET" && request.method !== "HEAD") {
+return new Response("Method Not Allowed", { status: 405 });
+}
+
+const url = new URL(request.url);
+const telegramFileUrl = `http://YOUR_ORACLE_IP:8081${url.pathname}`;
+
+const headers = new Headers();
+if (request.headers.has("Range")) {
+  headers.set("Range", request.headers.get("Range"));
+}
+
+const originResponse = await fetch(telegramFileUrl, {
+  method: request.method,
+  headers: headers,
+});
+
+if (!originResponse.ok && originResponse.status !== 206) {
+  return new Response("Video not found", { status: originResponse.status });
+}
+
+const responseHeaders = new Headers(originResponse.headers);
+responseHeaders.set("Cache-Control", "public, max-age=31536000, immutable");
+responseHeaders.set("Access-Control-Allow-Origin", "*");
+responseHeaders.delete("Set-Cookie");
+
+return new Response(originResponse.body, {
+  status: originResponse.status,
+  statusText: originResponse.statusText,
+  headers: responseHeaders,
+});
+},
+};

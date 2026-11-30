@@ -47,6 +47,12 @@ function forward(req, res, target, attempt) {
       headers: req.headers,
     },
     (response) => {
+      // Media is a public, signed resource: the cache request requires a
+      // permissive CORS header and no cookies (Set-Cookie defeats caching).
+      if ((req.url || "").startsWith("/m/")) {
+        response.headers["access-control-allow-origin"] = "*";
+        delete response.headers["set-cookie"];
+      }
       res.writeHead(response.statusCode || 502, response.headers);
       response.pipe(res);
     },

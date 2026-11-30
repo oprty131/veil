@@ -12,6 +12,12 @@
 | Downloads site / release files | Cloudflare Workers (`veil-site`, `veil-media`) | `veil.peeky.cc`, `dl.peeky.cc` (same worker, `/downloads/*` proxied to the API), `media.peeky.cc` |
 | Social link resolver | Oracle (cobalt) | resolver/streamer only, no storage |
 
+## Android builds
+
+`.github/workflows/release-android.yml` builds the APK on `ubuntu-latest` (Rust
+core with NDK 27 + Gradle). The Oracle host is ARM64 and cannot run Google's
+x86_64 NDK, and instabox is no longer used.
+
 ## Primary / standby
 
 `scripts/ops/heartbeat.sh` runs on instabox every minute and touches
@@ -54,7 +60,8 @@ The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
 ## Media edge (Cloudflare)
 
 `api.peeky.cc/m/*` (and legacy `media.peeky.cc/m/*`) are cached at the edge for a
-year with immutable headers. A Cache Rule (`http_request_cache_settings`) makes
+year with immutable headers, `Access-Control-Allow-Origin: *`, `Accept-Ranges:
+bytes` and no `Set-Cookie` (required for Cloudflare to cache). A Cache Rule (`http_request_cache_settings`) makes
 this explicit; the first fetch is a `MISS`, every later fetch and every range
 request is a `HIT`, so repeat views and scrubbing cost zero Oracle egress and
 never touch the gateway.
@@ -77,10 +84,9 @@ Three tiers, returned by `GET /v1/calls/ice`:
    HMAC credentials** (`<expiry>:veil`, HMAC-SHA1 over the username, TTL 1h),
    `max-bps=600000`, relays 49152–65535, no logs, no disk.
 
-Public reachability needs the Oracle VCN security list to allow
-`3478/udp`, `3478/tcp`, `5349/tcp` and `49152–65535/udp`. Inbound is currently
-blocked at the VCN (verified from three external nodes), so tier 3 is dormant
-until those rules are added; tiers 1 and 2 already work.
+The VCN security list now allows `3478/udp`, `3478/tcp`, `5349/tcp` and
+`49152–65535/udp` (source port `All`). Verified from three external nodes and
+with real allocations over both UDP and TCP through the public IP.
 
 ## Egress guard
 
