@@ -1,4 +1,5 @@
-import PAGE from "./index.html";
+// The page is a static asset in ./public, so Cloudflare serves it from the edge
+// without invoking this Worker (zero Worker CPU for the marketing page).
 
 const HTML_HEADERS = {
   "content-type": "text/html; charset=utf-8",
@@ -31,9 +32,6 @@ export default {
       const headers = new Headers(response.headers);
       headers.set("cache-control", "public, max-age=31536000, immutable");
       return new Response(response.body, { status: response.status, headers });
-    }
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      return new Response(request.method === "HEAD" ? null : PAGE, { headers: HTML_HEADERS });
     }
     return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
   },

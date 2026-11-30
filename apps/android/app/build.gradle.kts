@@ -17,11 +17,26 @@ android {
         versionName = "3.2.2"
     }
 
+    signingConfigs {
+        // Sideload builds are signed with the standard debug key unless a real
+        // keystore is supplied. Store the production key in CI secrets later.
+        create("release") {
+            storeFile = file(System.getenv("VEIL_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = System.getenv("VEIL_KEYSTORE_PASSWORD") ?: "android"
+            keyAlias = System.getenv("VEIL_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("VEIL_KEY_PASSWORD") ?: "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
+            // Production APK targets 64-bit ARM phones; the debug build keeps
+            // all four ABIs for emulators.
+            ndk { abiFilters += listOf("arm64-v8a") }
         }
         debug {
             applicationIdSuffix = ".debug"

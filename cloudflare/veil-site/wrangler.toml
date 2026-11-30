@@ -11,6 +11,7 @@ routes = [
 [assets]
 directory = "./public"
 binding = "ASSETS"
+not_found_handling = "none"
 
 [[rules]]
 type = "Text"
