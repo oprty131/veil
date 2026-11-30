@@ -18,15 +18,13 @@
 core with NDK 27 + Gradle). The Oracle host is ARM64 and cannot run Google's
 x86_64 NDK, and instabox is no longer used.
 
-## Primary / standby
+## Hosting
 
-`scripts/ops/heartbeat.sh` runs on instabox every minute and touches
-`/dev/shm/veil-heartbeat` on Oracle **only if the local `/readyz` is healthy**.
-`scripts/ops/failover.sh` runs on Oracle every 30s and starts the standby tunnel
-only when that heartbeat is older than 150s. Result: instabox serves whenever it
-is healthy; Oracle takes over within ~3 minutes of a real outage.
+Oracle is the only host: `api.peeky.cc` (named Cloudflare Tunnel) → edge router
+8790 → API workers 8080/8082, Telegram gateway on 8787. Instabox and the old
+heartbeat/failover pair are retired.
 
-`x-veil-node` on every response tells you which host answered:
+`x-veil-node` on every response tells you which worker answered:
 
 ```
 curl -sD - -o /dev/null https://api.peeky.cc/healthz | grep x-veil-node
