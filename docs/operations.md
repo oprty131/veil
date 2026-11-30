@@ -42,6 +42,17 @@ Typical result: a 4 MB camera photo uploads as ~150–250 KB and a one-minute
 voice note as ~240 KB, which cuts Telegram-bound egress (the Oracle side of the
 always-free allowance) by roughly an order of magnitude.
 
+Android posts media through the atomic `message.uploadMany` command: one Rust
+task uploads every file and sends the message. The older per-file event flow
+could leave a message stuck as a local bubble if a WebSocket event was missed.
+
+Photos are prefetched for the newest ~40 messages (and videos' poster frames
+for the whole chat) as soon as a conversation opens, so scrolling into them
+does not start a download. Avatars are served from the stable
+`/v1/avatars/<user>?v=<attachment>` route, proxied by the API and cached at the
+Cloudflare edge for an hour; this is why they paint from cache on later opens
+instead of refetching a daily-changing signed URL.
+
 ## Hosting
 
 Oracle is the only host: `api.peeky.cc` (named Cloudflare Tunnel) → edge router
