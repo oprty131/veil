@@ -31,6 +31,10 @@ export function parse<T>(schema: ZodType<T>, data: unknown): T {
 
 export async function errorHandler(err: unknown, _req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (err instanceof AppError) {
+    _req.log.warn(
+      { status: err.statusCode, code: err.code, message: err.message, method: _req.method, url: _req.url },
+      "request rejected",
+    );
     await reply.status(err.statusCode).send({
       error: { code: err.code, message: err.message, details: err.details },
     });
@@ -38,6 +42,10 @@ export async function errorHandler(err: unknown, _req: FastifyRequest, reply: Fa
   }
   const anyErr = err as { statusCode?: number; code?: string; message?: string };
   if (anyErr.statusCode && anyErr.statusCode < 500) {
+    _req.log.warn(
+      { status: anyErr.statusCode, code: anyErr.code, message: anyErr.message, method: _req.method, url: _req.url },
+      "request rejected",
+    );
     await reply.status(anyErr.statusCode).send({
       error: { code: anyErr.code ?? "bad_request", message: anyErr.message ?? "Bad request" },
     });
