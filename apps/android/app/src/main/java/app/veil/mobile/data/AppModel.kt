@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import coil.imageLoader
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -578,16 +579,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         "kind" to item.kind,
                     )
                 }
-                val message = call<Message>(
-                    "message.uploadMany",
-                    mapOf(
-                        "conversationId" to send.conversationId,
-                        "clientId" to send.clientId,
-                        "caption" to send.caption,
-                        "replyTo" to send.replyTo,
-                        "attachments" to attachments,
-                    ),
-                )
+                val message = withTimeoutOrNull(10 * 60_000) {
+                    call<Message>(
+                        "message.uploadMany",
+                        mapOf(
+                            "conversationId" to send.conversationId,
+                            "clientId" to send.clientId,
+                            "caption" to send.caption,
+                            "replyTo" to send.replyTo,
+                            "attachments" to attachments,
+                        ),
+                    )
+                } ?: throw IllegalStateException("Upload timed out. Try again.")
                 uploads = uploads - send.items.map { it.localId }.toSet()
                 send.items.forEach { it.file?.delete() }
                 pendingSends.remove(send.clientId)
@@ -731,18 +734,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     upload.outputStream().use { output -> input.copyTo(output) }
                 } ?: throw IllegalStateException("That file could not be opened")
             }
-            val message = call<Message>(
-                "message.upload",
-                mapOf(
-                    "conversationId" to conversationId,
-                    "path" to upload.absolutePath,
-                    "filename" to name,
-                    "mime" to mime,
-                    "kind" to kind,
-                    "caption" to caption.trim(),
-                    "clientId" to UUID.randomUUID().toString(),
-                ),
-            )
+            val message = withTimeoutOrNull(10 * 60_000) {
+                call<Message>(
+                    "message.upload",
+                    mapOf(
+                        "conversationId" to conversationId,
+                        "path" to upload.absolutePath,
+                        "filename" to name,
+                        "mime" to mime,
+                        "kind" to kind,
+                        "caption" to caption.trim(),
+                        "clientId" to UUID.randomUUID().toString(),
+                    ),
+                )
+            } ?: throw IllegalStateException("Upload timed out. Try again.")
             insert(message)
             markRead(conversationId)
             true
