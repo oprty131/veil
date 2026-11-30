@@ -596,6 +596,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // The whole message is one Rust upload task keyed by clientId.
             runCatching { call<JsonElement>("message.cancelUpload", mapOf("uploadId" to clientId)) }
+            // Re-run the remaining files; the cancelled task stopped mid-way.
+            if (send.items.isNotEmpty() && pendingSends.containsKey(clientId)) {
+                send.sending = false
+                startSend(send)
+            }
         }
         if (send.items.isEmpty()) {
             removeMessageByClientId(clientId)
