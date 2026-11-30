@@ -15,6 +15,7 @@ android {
         targetSdk = 35
         versionCode = 3202
         versionName = "3.2.2"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -83,4 +84,6 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     implementation("io.github.webrtc-sdk:android-prefixed:150.7871.04")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
