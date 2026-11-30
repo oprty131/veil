@@ -44,16 +44,7 @@ struct MediaAttachmentView: View {
     /// *pixel* size (e.g. 4032×3024); using that directly made the bubble grow
     /// huge for a moment while an upload was in flight.
     private func fitted(_ size: CGSize) -> CGSize {
-        guard size.width > 0, size.height > 0 else {
-            return CGSize(width: maxCardWidth, height: maxCardWidth * 9 / 16)
-        }
-        var width = maxCardWidth
-        var height = width * size.height / size.width
-        if height > 330 {
-            height = 330
-            width = height * size.width / size.height
-        }
-        return CGSize(width: max(60, width), height: max(40, height))
+        MediaCardLayout.fit(size, maxWidth: maxCardWidth, maxHeight: 330)
     }
 
     private var mediaSize: CGSize {
