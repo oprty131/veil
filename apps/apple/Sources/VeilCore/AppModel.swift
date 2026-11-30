@@ -613,9 +613,20 @@ public final class AppModel: ObservableObject {
             try FileManager.default.copyItem(at: source, to: copy)
             target = copy
         }
-        let mime = UTType(filenameExtension: target.pathExtension)?.preferredMIMEType
+        var finalURL = target
+        var finalName = safe
+        var mime = UTType(filenameExtension: target.pathExtension)?.preferredMIMEType
             ?? (name.lowercased().hasSuffix(".mp4") ? "video/mp4" : "application/octet-stream")
-        return StagedOne(url: target, filename: safe, mime: mime)
+        // Photos are downscaled to 1600 px and re-encoded as JPEG. The source
+        // stays on disk so the composer's local preview keeps working; the
+        // system temp directory cleans both up.
+        if UTType(filenameExtension: target.pathExtension)?.conforms(to: .image) == true,
+           let small = PhotoPrep.compressedImage(at: target) {
+            finalURL = small
+            finalName = (safe as NSString).deletingPathExtension + ".jpg"
+            mime = UTType.jpeg.preferredMIMEType ?? "image/jpeg"
+        }
+        return StagedOne(url: finalURL, filename: finalName, mime: mime)
     }
 
     public func reply(to message: Message) {

@@ -40,8 +40,10 @@ public final class VoiceRecorder: ObservableObject {
             .appendingPathComponent("voice-\(UUID().uuidString).m4a")
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 44_100,
+            // Speech only: ~60 KB per 15 s at 24 kHz mono 32 kbps.
+            AVSampleRateKey: 24_000,
             AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 32_000,
             AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
         ]
         do {

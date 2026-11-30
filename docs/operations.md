@@ -28,6 +28,20 @@ Signing uses one stable key stored in the `Penj837nl/veil` repository secrets
 means future APKs can no longer install as updates over earlier ones. The
 working copy on this host is `.keys/veil-release.jks` (git-ignored).
 
+## Client media preparation
+
+Photos are downscaled to 1600 px on the longest side and re-encoded at quality
+82 before upload: Android and Windows produce JPEG (PNG when the source has
+transparency), Apple uses ImageIO so HEIC picked on iOS is handled natively.
+GIFs keep every frame, images already under 400 KB and 1600 px are sent
+untouched, and any decode failure falls back to the original bytes. Voice notes
+record AAC-LC mono at 24 kHz / 32 kbps (~60 KB per 15 s). Video and documents
+are never re-encoded on the device.
+
+Typical result: a 4 MB camera photo uploads as ~150–250 KB and a one-minute
+voice note as ~240 KB, which cuts Telegram-bound egress (the Oracle side of the
+always-free allowance) by roughly an order of magnitude.
+
 ## Hosting
 
 Oracle is the only host: `api.peeky.cc` (named Cloudflare Tunnel) → edge router

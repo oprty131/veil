@@ -18,8 +18,12 @@ class VoiceRecorder(private val context: Context) {
             media.setAudioSource(MediaRecorder.AudioSource.MIC)
             media.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             media.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            media.setAudioSamplingRate(44_100)
-            media.setAudioEncodingBitRate(64_000)
+            // Speech only: 24 kHz mono at 32 kbps is ~60 KB per 15 s and still
+            // clear on phone speakers. The old 44.1 kHz / 64 kbps setting was
+            // twice the size for no audible gain on a voice note.
+            media.setAudioChannels(1)
+            media.setAudioSamplingRate(24_000)
+            media.setAudioEncodingBitRate(32_000)
             media.setOutputFile(file.absolutePath)
             media.prepare()
             media.start()

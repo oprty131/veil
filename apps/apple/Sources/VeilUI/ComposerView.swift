@@ -380,7 +380,8 @@ struct ComposerView: View {
             guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            // Send the original bytes. Do not transcode or re-compress here.
+            // Photos are downscaled to 1600 px and re-encoded by the shared
+            // uploader; videos and documents keep their original bytes.
             stageFile(picked.url, kind: picked.kind, owned: true)
         } catch {
             // Some iCloud photos have no file representation until they are

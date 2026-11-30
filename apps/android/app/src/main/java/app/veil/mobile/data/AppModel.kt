@@ -515,13 +515,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         else -> "application/octet-stream"
                     }
                     val upload = File(app.cacheDir, "$clientId-$index-$name")
-                    withContext(Dispatchers.IO) {
-                        resolver.openInputStream(item.uri)?.use { input ->
-                            upload.outputStream().use { output -> input.copyTo(output) }
-                        } ?: throw IllegalStateException("That file could not be opened")
+                    // Photos are downscaled to 1600 px and re-encoded before
+                    // upload; everything else is copied byte-for-byte.
+                    val prepared = withContext(Dispatchers.IO) {
+                        AttachmentPrep.prepare(app, item.uri, item.kind, target.mime, upload, name)
                     }
-                    target.file = upload
-                    val media = withContext(Dispatchers.IO) { mediaDimensions(item.uri, item.kind) }
+                    target.file = prepared.file
+                    target.filename = prepared.filename
+                    target.mime = prepared.mime
+                    val media = withContext(Dispatchers.IO) {
+                        if (prepared.width != null && prepared.height != null) {
+                            Triple(prepared.width, prepared.height, null)
+                        } else {
+                            mediaDimensions(item.uri, item.kind)
+                        }
+                    }
                     target.width = media.first
                     target.height = media.second
                     target.durationMs = media.third

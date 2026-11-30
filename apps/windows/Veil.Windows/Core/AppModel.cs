@@ -3,6 +3,8 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace Veil.Windows.Core;
@@ -508,14 +510,17 @@ public sealed class AppModel : ObservableObject, IDisposable
     {
         var conversation = SelectedConversation;
         if (conversation is null) return false;
+        // Photos are downscaled to 1600 px and re-encoded before upload; the
+        // temporary copy is removed once Telegram has the file.
+        var uploadPath = kind == "image" ? PrepareImage(path) : path;
         try
         {
             var message = await Core.SendAsync<Message>("message.upload", new
             {
                 conversationId = conversation.Id,
-                path,
-                filename = Path.GetFileName(path),
-                mime = MimeFor(path),
+                path = uploadPath,
+                filename = Path.GetFileName(uploadPath),
+                mime = MimeFor(uploadPath),
                 kind,
                 caption = caption.Trim(),
                 clientId = Guid.NewGuid().ToString(),
@@ -528,6 +533,58 @@ public sealed class AppModel : ObservableObject, IDisposable
         {
             Error = error.Message;
             return false;
+        }
+        finally
+        {
+            if (!string.Equals(uploadPath, path, StringComparison.Ordinal))
+            {
+                try { File.Delete(uploadPath); } catch { /* best effort */ }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shrinks a photo before upload. GIFs keep their animation, PNGs keep
+    /// transparency (re-encoded as PNG), and any failure uploads the original.
+    /// </summary>
+    private static string PrepareImage(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 400 * 1024) return path;
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension is ".gif") return path;
+            using var input = File.OpenRead(path);
+            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            if (decoder.Frames.Count != 1) return path;
+            var frame = decoder.Frames[0];
+            var longest = Math.Max(frame.PixelWidth, frame.PixelHeight);
+            BitmapSource source = frame;
+            if (longest > 1600)
+            {
+                var scale = 1600.0 / longest;
+                source = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
+            }
+            var keepAlpha = extension is ".png";
+            BitmapEncoder encoder = keepAlpha
+                ? new PngBitmapEncoder()
+                : new JpegBitmapEncoder { QualityLevel = 82 };
+            encoder.Frames.Add(BitmapFrame.Create(source));
+            var target = Path.Combine(
+                Path.GetTempPath(),
+                Guid.NewGuid().ToString("N") + (keepAlpha ? ".png" : ".jpg"));
+            using (var output = File.Create(target)) encoder.Save(output);
+            if (new FileInfo(target).Length >= info.Length)
+            {
+                File.Delete(target);
+                return path;
+            }
+            return target;
+        }
+        catch
+        {
+            return path;
         }
     }
 
