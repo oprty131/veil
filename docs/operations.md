@@ -42,9 +42,21 @@ Typical result: a 4 MB camera photo uploads as ~150–250 KB and a one-minute
 voice note as ~240 KB, which cuts Telegram-bound egress (the Oracle side of the
 always-free allowance) by roughly an order of magnitude.
 
-Android posts media through the atomic `message.uploadMany` command: one Rust
-task uploads every file and sends the message. The older per-file event flow
-could leave a message stuck as a local bubble if a WebSocket event was missed.
+Android posts media through a single **synchronous** `message.uploadMany` call:
+the Rust core uploads every file and sends the message in the same request, so
+the Kotlin layer inserts the real server message (or shows a concrete error).
+The old per-file event flow could leave uploads orphaned and the bubble stuck
+as client-only. Voice notes use the same synchronous `message.upload` path with
+a real filename and `audio/mp4` mime.
+
+Notifications are configured under Settings on Android and iOS (messages,
+calls, sound). They are local notifications posted by the app when a message or
+call arrives for another conversation; there is no APNs/FCM push service.
+
+Links open immediately in an in-app browser (Chrome Custom Tabs on Android,
+SFSafariViewController/WKWebView on Apple) — there is no "Open link" button or
+confirmation dialog. iOS starts each conversation at the newest message and
+shows a jump-to-latest button once the reader scrolls up.
 
 Photos are prefetched for the newest ~40 messages (and videos' poster frames
 for the whole chat) as soon as a conversation opens, so scrolling into them

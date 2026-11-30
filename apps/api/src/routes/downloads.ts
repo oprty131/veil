@@ -17,10 +17,10 @@ type Release = {
 };
 
 const checksums = [
-  "6e43bc470d0de397677acec53a009177e900b9027d5d08f2d17bea68146c4a07  Veil-android.apk",
-  "79d4be7c4b204ada2ed9552a4bb03a505d8acdba035207a793c18a9acd8425e0  Veil-iOS.ipa",
-  "205d77f5c48e43fc02228f1eb0f6885f9969f9e34608b0b39aeb2cdff0e0214f  Veil-macOS-arm64.dmg",
-  "f7e0c7e5998974823909feec5c8bfa35c3a5b670f09e71283c0441a58ed2d1ee  Veil-macOS-x64.dmg",
+  "b9b6ce45c0606b758a87ba67f34d2b3a13600231589b02ddbc9b6eae4b23c4d0  Veil-android.apk",
+  "105f4188183730021a6d6a7150b1a66fb8e1b618de5b5bc9e7f3b04e84fce13f  Veil-iOS.ipa",
+  "b9ae6dc513b94515a8b1d74d8970e51c9cf25c79e36f517405d1d7711219cc37  Veil-macOS-arm64.dmg",
+  "f2f1763bdc169518c65ce2c834e84c0ba36235103ee60d84e74c9c30f347f974  Veil-macOS-x64.dmg",
   "9ad5cb73e0ae5a89b39a18248646e905bfaff53881cca3d2e2b81b72794632ad  Veil-Windows-x64.exe",
   "af989e91c767f304128fa645b78282983fb2fb2954206669225725bf0bfc2154  Veil-Windows-arm64.exe",
 ].join("\n") + "\n";
@@ -28,32 +28,32 @@ const checksums = [
 const releases: Record<string, Release> = {
   "Veil-android.apk": {
     key: "downloads/Veil-android.apk",
-    size: 18617564,
-    sha256: "6e43bc470d0de397677acec53a009177e900b9027d5d08f2d17bea68146c4a07",
+    size: 18619987,
+    sha256: "b9b6ce45c0606b758a87ba67f34d2b3a13600231589b02ddbc9b6eae4b23c4d0",
     type: "application/vnd.android.package-archive",
     filename: "Veil-android.apk",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-iOS.ipa": {
     key: "downloads/Veil-iOS.ipa",
-    size: 10683132,
-    sha256: "79d4be7c4b204ada2ed9552a4bb03a505d8acdba035207a793c18a9acd8425e0",
+    size: 10707494,
+    sha256: "105f4188183730021a6d6a7150b1a66fb8e1b618de5b5bc9e7f3b04e84fce13f",
     type: "application/octet-stream",
     filename: "Veil-iOS.ipa",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS-arm64.dmg": {
     key: "downloads/Veil-macOS-arm64.dmg",
-    size: 19559544,
-    sha256: "205d77f5c48e43fc02228f1eb0f6885f9969f9e34608b0b39aeb2cdff0e0214f",
+    size: 19592603,
+    sha256: "b9ae6dc513b94515a8b1d74d8970e51c9cf25c79e36f517405d1d7711219cc37",
     type: "application/x-apple-diskimage",
     filename: "Veil-macOS-arm64.dmg",
     cacheControl: "public, max-age=31536000, immutable",
   },
   "Veil-macOS-x64.dmg": {
     key: "downloads/Veil-macOS-x64.dmg",
-    size: 19684746,
-    sha256: "f7e0c7e5998974823909feec5c8bfa35c3a5b670f09e71283c0441a58ed2d1ee",
+    size: 19713517,
+    sha256: "f2f1763bdc169518c65ce2c834e84c0ba36235103ee60d84e74c9c30f347f974",
     type: "application/x-apple-diskimage",
     filename: "Veil-macOS-x64.dmg",
     cacheControl: "public, max-age=31536000, immutable",
