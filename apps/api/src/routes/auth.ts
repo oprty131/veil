@@ -39,14 +39,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
   }
 
   app.post("/v1/auth/register", async (req) => {
-    await rateLimit(deps.cache, "register:" + clientIp(req), 12, 60);
+    // Mobile carriers put many users behind one NAT address, so the per-IP
+    // budget has to be generous; account-level abuse is limited separately.
+    await rateLimit(deps.cache, "register:" + clientIp(req), 40, 60);
     const input = parse(RegisterInput, req.body);
     return registerUser(input, clientIp(req), req.headers["user-agent"] ?? "");
   });
 
   app.post("/v1/auth/login", async (req) => {
-    await rateLimit(deps.cache, "login:" + clientIp(req), 20, 60);
+    await rateLimit(deps.cache, "login:" + clientIp(req), 60, 60);
     const input = parse(LoginInput, req.body);
+    // Brute force protection follows the account, not the shared IP.
+    await rateLimit(deps.cache, "login-user:" + input.username.trim().toLowerCase(), 10, 60);
     return loginUser(input, clientIp(req), req.headers["user-agent"] ?? "");
   });
 

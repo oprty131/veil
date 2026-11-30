@@ -36,3 +36,8 @@ native/veil-core/target/
 .runtime/
 
 __pycache__/
+
+# agent workspace files (XDG dirs point here)
+.config/
+.local/
+opencode.json
