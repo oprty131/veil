@@ -74,7 +74,10 @@ object AttachmentPrep {
         val outMime = if (transparent) "image/png" else "image/jpeg"
         val base = filename.substringBeforeLast('.', filename).ifEmpty { "photo" }
         val outName = "$base.$extension"
-        val outFile = File(target.parentFile ?: target.absoluteFile.parentFile, outName)
+        // Cache files are prefixed with the client id and index, so two picks
+        // with the same display name never collide.
+        val uniqueBase = target.name.substringBeforeLast('.', target.name)
+        val outFile = File(target.parentFile ?: target.absoluteFile.parentFile, "$uniqueBase.$extension")
 
         val wrote = runCatching {
             outFile.outputStream().use { stream ->
