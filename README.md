@@ -114,7 +114,7 @@ open Veil.xcodeproj
 
 Select the `VeilIOS` or `VeilMac` scheme. The `VeilCore` framework runs `native/build-apple.sh` as a pre-build step and places `libveil_core.a` in `apps/apple/Libraries/<platform>/`.
 
-The built app connects to the hosted Veil server (`https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech`) by default. Local development can still point a debug build at a LAN or localhost server through `VeilAPIURL`; the release UI does not ask people to configure a server.
+The built app connects to the hosted Veil server (`https://api.peeky.cc`) by default. Local development can still point a debug build at a LAN or localhost server through `VeilAPIURL`; the release UI does not ask people to configure a server.
 
 ### Android
 
@@ -129,7 +129,7 @@ cd apps/android
 
 The script writes JNI libraries to `apps/android/app/src/main/jniLibs/<abi>/libveil_core.so`. Debug builds use the application id suffix `.debug`; the FileProvider authority follows the application id.
 
-The built app connects to the hosted Veil server (`https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech`) by default. The emulator fallback remains available for local debug builds, but the release UI does not ask people to configure a server.
+The built app connects to the hosted Veil server (`https://api.peeky.cc`) by default. The emulator fallback remains available for local debug builds, but the release UI does not ask people to configure a server.
 
 ### Windows
 
@@ -141,7 +141,7 @@ dotnet build apps\windows\Veil.Windows\Veil.Windows.csproj -c Release
 dotnet run --project apps\windows\Veil.Windows\Veil.Windows.csproj
 ```
 
-The core is built for `x86_64-pc-windows-msvc` and copied to `apps/windows/Veil.Windows/native/veil_core.dll`, next to `Veil.exe`. Sessions are protected with Windows DPAPI under `%LocalAppData%\Veil`. The default server is `https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech`.
+The core is built for `x86_64-pc-windows-msvc` and copied to `apps/windows/Veil.Windows/native/veil_core.dll`, next to `Veil.exe`. Sessions are protected with Windows DPAPI under `%LocalAppData%\Veil`. The default server is `https://api.peeky.cc`.
 
 ## Native client notes
 

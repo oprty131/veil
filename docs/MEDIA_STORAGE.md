@@ -75,7 +75,7 @@ MEDIA_SIGNING_SECRET=...
 TELEGRAM_ORIGIN_SECRET=...
 ```
 
-Worker secrets: `MEDIA_SIGNING_SECRET`, `ORIGIN_SECRET`. Worker vars: `ORIGIN_BASE=https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech` (the API host).
+Worker secrets: `MEDIA_SIGNING_SECRET`, `ORIGIN_SECRET`. Worker vars: `ORIGIN_BASE=https://api.peeky.cc` (the API host).
 
 ## Deployment
 
