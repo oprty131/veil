@@ -3,6 +3,7 @@ package app.veil.mobile.data
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var callManager: CallManager? = null
     private var voiceRecorder: VoiceRecorder? = null
     private var recordingTimer: Job? = null
+    private val settings = application.getSharedPreferences("veil-settings", android.content.Context.MODE_PRIVATE)
 
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
@@ -102,6 +104,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     /** Live uploads keyed by the client id of the optimistic message. */
     var uploads by mutableStateOf<Map<String, UploadState>>(emptyMap())
+        private set
+    var notifyMessages by mutableStateOf(settings.getBoolean("notify.messages", true))
+        private set
+    var notifyCalls by mutableStateOf(settings.getBoolean("notify.calls", true))
+        private set
+    var notifySound by mutableStateOf(settings.getBoolean("notify.sound", true))
         private set
     var replyingTo by mutableStateOf<Message?>(null)
         private set
@@ -553,58 +561,63 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (send.sending) return
         if (send.items.any { it.file == null || it.cancelled }) return
         send.sending = true
-        uploads = uploads + send.items.associate { it.localId to UploadState(it.localId, send.clientId) }
+        uploads = uploads + send.items.associate {
+            it.localId to UploadState(it.localId, send.clientId, cancellable = false)
+        }
         viewModelScope.launch {
             try {
-                val attachments = org.json.JSONArray()
-                send.items.forEach { item ->
-                    attachments.put(
-                        JSONObject()
-                            .put("path", item.file!!.absolutePath)
-                            .put("filename", item.filename)
-                            .put("mime", item.mime)
-                            .put("kind", item.kind),
+                // Synchronous on purpose: the whole upload+send runs inside one
+                // Rust call, so a missed WebSocket event can no longer leave the
+                // message stranded as a local bubble (the old per-file event
+                // flow and the fire-and-forget uploadMany variant both did).
+                val attachments = send.items.map { item ->
+                    mapOf(
+                        "path" to item.file!!.absolutePath,
+                        "filename" to item.filename,
+                        "mime" to item.mime,
+                        "kind" to item.kind,
                     )
                 }
-                callJson<JsonElement>(
+                val message = call<Message>(
                     "message.uploadMany",
-                    JSONObject()
-                        .put("clientId", send.clientId)
-                        .put("conversationId", send.conversationId)
-                        .put("caption", send.caption)
-                        .put("replyTo", send.replyTo ?: JSONObject.NULL)
-                        .put("uploadId", send.clientId)
-                        .put("attachments", attachments),
+                    mapOf(
+                        "conversationId" to send.conversationId,
+                        "clientId" to send.clientId,
+                        "caption" to send.caption,
+                        "replyTo" to send.replyTo,
+                        "attachments" to attachments,
+                    ),
                 )
+                uploads = uploads - send.items.map { it.localId }.toSet()
+                send.items.forEach { it.file?.delete() }
+                pendingSends.remove(send.clientId)
+                insert(message)
             } catch (failure: Throwable) {
                 send.sending = false
-                val message = messageOf(failure)
-                uploads = uploads + send.items.associate { it.localId to UploadState(it.localId, send.clientId, message) }
-                error = message
+                val text = messageOf(failure)
+                uploads = uploads + send.items.associate {
+                    it.localId to UploadState(it.localId, send.clientId, text)
+                }
+                error = text
             }
         }
     }
 
     fun cancelAttachment(clientId: String, localId: String) {
         val send = pendingSends[clientId] ?: return
+        if (send.sending) return
         val item = send.items.firstOrNull { it.localId == localId } ?: return
         item.cancelled = true
         item.file?.delete()
         send.items.remove(item)
         uploads = uploads - localId
         removeAttachment(clientId, localId)
-        viewModelScope.launch {
-            // The whole message is one Rust upload task keyed by clientId.
-            runCatching { call<JsonElement>("message.cancelUpload", mapOf("uploadId" to clientId)) }
-            // Re-run the remaining files; the cancelled task stopped mid-way.
-            if (send.items.isNotEmpty() && pendingSends.containsKey(clientId)) {
-                send.sending = false
-                startSend(send)
-            }
-        }
         if (send.items.isEmpty()) {
             removeMessageByClientId(clientId)
             pendingSends.remove(clientId)
+        } else {
+            send.sending = false
+            startSend(send)
         }
     }
 
@@ -801,6 +814,106 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             mediaCache[attachment.id] = path
             path
         }.getOrNull()
+    }
+
+    fun setNotifyMessages(enabled: Boolean) {
+        settings.edit().putBoolean("notify.messages", enabled).apply()
+        notifyMessages = enabled
+    }
+
+    fun setNotifyCalls(enabled: Boolean) {
+        settings.edit().putBoolean("notify.calls", enabled).apply()
+        notifyCalls = enabled
+    }
+
+    fun setNotifySound(enabled: Boolean) {
+        settings.edit().putBoolean("notify.sound", enabled).apply()
+        notifySound = enabled
+    }
+
+    private fun notificationManager(): android.app.NotificationManager? =
+        getApplication<Application>().getSystemService(android.app.NotificationManager::class.java)
+
+    private fun canNotify(): Boolean {
+        val app = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return notificationManager()?.areNotificationsEnabled() == true
+    }
+
+    private fun ensureChannel(channelId: String, name: String) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val manager = notificationManager() ?: return
+        val channel = android.app.NotificationChannel(channelId, name, android.app.NotificationManager.IMPORTANCE_DEFAULT)
+        channel.enableVibration(true)
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun notifyIncoming(message: Message) {
+        if (!notifyMessages || !canNotify()) return
+        val app = getApplication<Application>()
+        ensureChannel("messages", "Messages")
+        val conversation = conversations.firstOrNull { it.id == message.conversationId }
+        val sender = conversation?.members?.firstOrNull { it.id == message.senderId }
+        val title = sender?.displayName ?: conversation?.displayTitle(me) ?: "Veil"
+        val body = message.body.text
+            ?: message.body.caption
+            ?: when {
+                message.attachments.any { it.isAudio } -> "Voice message"
+                message.attachments.any { it.isVideo } -> "Video"
+                message.attachments.any { it.isImage } -> "Photo"
+                message.attachments.isNotEmpty() -> "Attachment"
+                else -> "New message"
+            }
+        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+        launch.putExtra("conversationId", message.conversationId)
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = android.app.PendingIntent.getActivity(
+            app,
+            message.conversationId.hashCode(),
+            launch,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = androidx.core.app.NotificationCompat.Builder(app, "messages")
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setSilent(!notifySound)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        notificationManager()?.notify(message.conversationId.hashCode(), notification)
+    }
+
+    private fun notifyIncomingCall(call: Call) {
+        if (!notifyCalls || !canNotify()) return
+        val app = getApplication<Application>()
+        ensureChannel("calls", "Calls")
+        val conversation = conversations.firstOrNull { it.id == call.conversationId }
+        val caller = conversation?.members?.firstOrNull { it.id == call.initiatorId }
+        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+        val pending = android.app.PendingIntent.getActivity(
+            app,
+            call.id.hashCode(),
+            launch,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = androidx.core.app.NotificationCompat.Builder(app, "calls")
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(caller?.displayName ?: "Incoming call")
+            .setContentText(if (call.mode == "video") "Incoming video call" else "Incoming voice call")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setSilent(!notifySound)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .build()
+        notificationManager()?.notify(("call-" + call.id).hashCode(), notification)
     }
 
     /**
@@ -1144,7 +1257,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val name = objectValue.optString("event")
         val data = objectValue.optJSONObject("data") ?: JSONObject()
         when (name) {
-            "message.new", "message.ack" -> decode<MessageFrame>(data)?.message?.let(::insert)
+            "message.new", "message.ack" -> decode<MessageFrame>(data)?.message?.let { message ->
+                insert(message)
+                if (message.senderId != null && message.senderId != me && message.conversationId != selectedId) {
+                    notifyIncoming(message)
+                }
+            }
             "message.updated" -> decode<MessageFrame>(data)?.message?.let(::replaceMessage)
             "typing" -> {
                 val id = data.optString("conversationId")
@@ -1177,6 +1295,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     incomingCall = call
                     callStatus = "ringing"
                     callRevision++
+                    notifyIncomingCall(call)
                 }
             }
             "call.signal" -> callManager?.handleSignalFrame(data)

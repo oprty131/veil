@@ -80,6 +80,7 @@ dependencies {
     implementation("io.coil-kt:coil-video:2.7.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.browser:browser:1.8.0")
     implementation("io.github.webrtc-sdk:android-prefixed:150.7871.04")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -26,7 +26,8 @@ struct MediaAttachmentView: View {
     /// portrait screen. iOS previously rendered videos at their natural size,
     /// so a phone clip filled the whole window.
     private var cardSize: CGSize {
-        if let sizeOverride { return fitted(sizeOverride) }
+        // A grid cell already knows its exact square; never re-fit that.
+        if let sizeOverride { return sizeOverride }
         if let probedSize { return fitted(probedSize) }
         return mediaSize
     }

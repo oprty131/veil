@@ -1052,6 +1052,19 @@ public final class AppModel: ObservableObject {
         switch event {
         case .messageNew(let message):
             insert(message)
+            if let sender = message.senderId, sender != me, selectedId != message.conversationId {
+                let conversation = conversations.first(where: { $0.id == message.conversationId })
+                let name = conversation?.members.first(where: { $0.id == sender })?.displayName
+                    ?? conversation?.displayTitle(me: me)
+                    ?? "Veil"
+                let body = message.body.text
+                    ?? message.body.caption
+                    ?? (message.attachments.contains(where: { $0.isAudio }) ? "Voice message"
+                        : message.attachments.contains(where: { $0.isVideo }) ? "Video"
+                        : message.attachments.contains(where: { $0.isImage }) ? "Photo"
+                        : message.attachments.isEmpty ? "New message" : "Attachment")
+                VeilNotifications.postMessage(title: name, body: body, conversationId: message.conversationId)
+            }
         case .messageUpdated(let message):
             replaceMessage(message)
         case .attachmentUploaded(let uploadId, let attachment):
@@ -1117,6 +1130,16 @@ public final class AppModel: ObservableObject {
             session = updated
             SessionStore.shared.saveSession(updated)
         case .callRing(let call):
+            if call.initiatorId != me {
+                let conversation = conversations.first(where: { $0.id == call.conversationId })
+                let caller = conversation?.members.first(where: { $0.id == call.initiatorId })?.displayName
+                    ?? "Incoming call"
+                VeilNotifications.postCall(
+                    title: caller,
+                    body: call.mode == "video" ? "Incoming video call" : "Incoming voice call",
+                    callId: call.id
+                )
+            }
             applyCallState(call)
         case .callState(let call):
             applyCallState(call)

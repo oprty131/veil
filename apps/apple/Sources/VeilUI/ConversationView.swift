@@ -104,6 +104,8 @@ struct ConversationView: View {
 
     @State private var highlighted: String?
     @State private var reveal = false
+    @State private var atBottom = true
+    @State private var viewportHeight: CGFloat = 0
 
     private func jump(to id: String, proxy: ScrollViewProxy) {
         withAnimation(.easeInOut(duration: 0.35)) {
@@ -137,29 +139,82 @@ struct ConversationView: View {
                         TypingRow(name: title, url: peer?.avatarUrl)
                     }
 
-                    Color.clear.frame(height: 1).id("bottom")
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom")
+                        .background(
+                            GeometryReader { marker in
+                                Color.clear.preference(
+                                    key: BottomMarkerKey.self,
+                                    value: marker.frame(in: .named("chatScroll")).maxY
+                                )
+                            }
+                        )
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
             }
+            .coordinateSpace(name: "chatScroll")
             .scrollIndicators(.hidden)
-            .opacity(reveal ? 1 : 0)
-            .onAppear {
-                // Jump to the newest message before the first frame is visible,
-                // so opening a chat never shows the top of the history.
-                scroll(proxy, animated: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { reveal = true }
+            .defaultScrollAnchor(.bottom)
+            .background(
+                GeometryReader { box in
+                    Color.clear.onAppear { viewportHeight = box.size.height }
+                        .onChange(of: box.size.height) { _, height in viewportHeight = height }
+                }
+            )
+            .onPreferenceChange(BottomMarkerKey.self) { maxY in
+                guard viewportHeight > 0 else { return }
+                atBottom = maxY <= viewportHeight + 48
             }
-            .onChange(of: messages.last?.id) { _ in scroll(proxy, animated: true) }
-            .onChange(of: model.peerTyping.contains(conversation.id)) { _ in scroll(proxy, animated: true) }
+            .opacity(reveal ? 1 : 0)
+            .task {
+                // Scroll twice: once before the first frame and once after the
+                // lazy stack has measured the newest bubble. Without the second
+                // pass an opened chat could still land above the last message.
+                scroll(proxy, animated: false)
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                scroll(proxy, animated: false)
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                reveal = true
+            }
+            .onChange(of: messages.last?.id) { _, _ in
+                // Only follow new messages while the reader is at the bottom;
+                // yanking them down while reading history felt broken.
+                if atBottom { scroll(proxy, animated: true) }
+            }
+            .onChange(of: model.peerTyping.contains(conversation.id)) { _, _ in
+                if atBottom { scroll(proxy, animated: true) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !atBottom {
+                    Button {
+                        scroll(proxy, animated: true)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(VeilTheme.violet, in: Circle())
+                            .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
         }
     }
 
     private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
         DispatchQueue.main.async {
             if animated {
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo("bottom", anchor: .bottom) }
             } else {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
@@ -211,5 +266,13 @@ private struct TypingRow: View {
         }
         .padding(.vertical, 5)
         .onAppear { phase = true }
+    }
+}
+
+
+private struct BottomMarkerKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

@@ -1,5 +1,8 @@
 package app.veil.mobile.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +24,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Search
@@ -31,7 +37,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaultsDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -202,8 +212,18 @@ fun SearchSheet(model: AppModel, onDismiss: () -> Unit) {
 @Composable
 fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = androidx.compose.ui.platform.LocalContext.current
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadAvatar(uri)
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     ModalBottomSheet(
@@ -270,6 +290,32 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
 
             SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")
 
+            Text("NOTIFICATIONS", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+            SettingToggle(
+                icon = Icons.Outlined.Notifications,
+                title = "Message notifications",
+                subtitle = "Show a notification for new messages",
+                checked = model.notifyMessages,
+            ) { enabled ->
+                if (enabled) askNotifications()
+                model.setNotifyMessages(enabled)
+            }
+            SettingToggle(
+                icon = Icons.Outlined.Call,
+                title = "Call notifications",
+                subtitle = "Alert me when someone calls",
+                checked = model.notifyCalls,
+            ) { enabled ->
+                if (enabled) askNotifications()
+                model.setNotifyCalls(enabled)
+            }
+            SettingToggle(
+                icon = Icons.Outlined.VolumeUp,
+                title = "Notification sound",
+                subtitle = "Play a sound with notifications",
+                checked = model.notifySound,
+            ) { model.setNotifySound(it) }
+
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = VeilBorder)
             TextButton(
@@ -289,6 +335,36 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 fontSize = 8.sp,
             )
         }
+    }
+}
+
+@Composable
+private fun SettingToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .background(VeilElevated.copy(alpha = 0.5f))
+            .padding(11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = VeilMuted, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = VeilMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = VeilViolet),
+        )
     }
 }
 

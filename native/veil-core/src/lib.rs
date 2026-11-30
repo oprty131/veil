@@ -44,6 +44,9 @@ struct UploadManyArgs {
     attachments: Vec<UploadItem>,
 }
 
+#[cfg(test)]
+mod probe;
+
 #[derive(Debug, Deserialize)]
 struct Request {
     #[serde(default)]

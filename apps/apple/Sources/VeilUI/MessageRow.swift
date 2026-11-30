@@ -13,7 +13,7 @@ struct MessageRow: View {
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
-    @State private var pendingLink: URL?
+    @State private var browser: BrowserTarget?
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
@@ -203,7 +203,8 @@ struct MessageRow: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch message.type {
+        Group {
+            switch message.type {
         case "image", "video":
             VStack(alignment: .leading, spacing: 7) {
                 if message.attachments.count > 1 {
@@ -253,21 +254,11 @@ struct MessageRow: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { url in
-                        pendingLink = url
+                        // Open immediately in the in-app browser; no confirmation
+                        // alert or "Open link" button in the way.
+                        browser = BrowserTarget(url: url)
                         return .handled
                     })
-                    .alert("Open this link?", isPresented: Binding(
-                        get: { pendingLink != nil },
-                        set: { if !$0 { pendingLink = nil } }
-                    )) {
-                        Button("Open") {
-                            if let link = pendingLink { PlatformLink.open(link) }
-                            pendingLink = nil
-                        }
-                        Button("Cancel", role: .cancel) { pendingLink = nil }
-                    } message: {
-                        Text(pendingLink?.absoluteString ?? "")
-                    }
                 if let link = Self.firstLink(text) {
                     EmbedCard(url: link)
                 }
@@ -276,6 +267,11 @@ struct MessageRow: View {
                     .font(.system(.caption, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
             }
+            }
+        }
+        .sheet(item: $browser) { target in
+            InAppBrowser(url: target.url)
+                .ignoresSafeArea()
         }
     }
 }

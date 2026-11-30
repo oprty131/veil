@@ -102,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -306,7 +307,6 @@ fun MessageBubble(
                             fontWeight = FontWeight.Medium,
                         )
                         text != null -> {
-                            var pendingLink by remember(text) { mutableStateOf<String?>(null) }
                             val annotated = remember(text) {
                                 androidx.compose.ui.text.buildAnnotatedString {
                                     append(text)
@@ -321,8 +321,10 @@ fun MessageBubble(
                                                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                                                     ),
                                                 ),
-                                                linkInteractionListener = { link ->
-                                                    pendingLink = ((link as? androidx.compose.ui.text.LinkAnnotation.Clickable)?.tag) ?: value
+                                                linkInteractionListener = {
+                                                    // Open straight in Chrome Custom Tabs (the in-app browser
+                                                    // X/TikTok use); no "Open link?" dialog.
+                                                    openInAppBrowser(context, value)
                                                 },
                                             ),
                                             match.range.first,
@@ -339,27 +341,6 @@ fun MessageBubble(
                                     lineHeight = 20.sp,
                                 ),
                             )
-                            pendingLink?.let { link ->
-                                androidx.compose.material3.AlertDialog(
-                                    onDismissRequest = { pendingLink = null },
-                                    title = { Text("Open this link?", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
-                                    text = { Text(link, fontSize = 12.sp, color = VeilMuted) },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            pendingLink = null
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(link))
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                                )
-                                            }
-                                        }) { Text("Open", color = VeilViolet) }
-                                    },
-                                    dismissButton = {
-                                        TextButton(onClick = { pendingLink = null }) { Text("Cancel", color = VeilMuted) }
-                                    },
-                                )
-                            }
                             firstLink(text)?.let { link -> LinkEmbed(link, model) }
                         }
                         else -> Unit
@@ -541,20 +522,15 @@ private fun LinkEmbed(text: String, model: AppModel) {
         else -> {
             val context = LocalContext.current
             Text(
-                "Open link",
+                runCatching { Uri.parse(text).host }.getOrNull() ?: text,
                 color = VeilViolet,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(VeilElevated.copy(alpha = 0.5f))
-                    .clickable {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(text)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    }
+                    .clickable { openInAppBrowser(context, text) }
                     .padding(horizontal = 9.dp, vertical = 7.dp),
             )
         }
@@ -679,7 +655,7 @@ private fun androidx.compose.foundation.layout.BoxScope.UploadScrim(
                 color = Color.White,
             )
         }
-        if (clientId != null) {
+        if (clientId != null && state.cancellable) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -708,7 +684,12 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
     var failed by remember(attachment.id) { mutableStateOf(false) }
     var viewer by remember(attachment.id) { mutableStateOf(false) }
 
-    LaunchedEffect(attachment.id) {
+    LaunchedEffect(attachment.id, attachment.url) {
+        if (attachment.url.isBlank()) {
+            path = null
+            failed = true
+            return@LaunchedEffect
+        }
         // Play videos directly from the signed, range-capable URL. Downloading
         // the whole file first made large videos look broken and delayed playback.
         val local = attachment.url.startsWith("content://") || attachment.url.startsWith("file://")
@@ -723,7 +704,7 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
                 // URL. Voice notes used to be downloaded through the API first,
                 // which is why they showed "Attachment unavailable" while the
                 // download was slow or failed.
-                path = if (remote) attachment.url else model.mediaPath(attachment)
+                path = if (remote) attachment.url else withTimeoutOrNull(45_000) { model.mediaPath(attachment) }
                 failed = path == null
             }
             else -> {
@@ -767,7 +748,16 @@ private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: St
                 else -> null
             }
             val painterState = painter.state
-            if (painterState is coil.compose.AsyncImagePainter.State.Error) {
+            var stalled by remember(attachment.id, reload) { mutableStateOf(false) }
+            LaunchedEffect(painterState, reload) {
+                if (painterState is coil.compose.AsyncImagePainter.State.Loading) {
+                    // Some old/expired URLs never report an error, which used to
+                    // leave the bubble spinning forever. After 20 s offer reload.
+                    delay(20_000)
+                    stalled = true
+                }
+            }
+            if (painterState is coil.compose.AsyncImagePainter.State.Error || stalled) {
                 Box(
                     modifier = Modifier
                         .size(card?.first ?: 240.dp, card?.second ?: 160.dp)
@@ -1231,5 +1221,23 @@ fun openLocalFile(context: Context, path: String, mime: String) {
         Toast.makeText(context, "No app can open this file", Toast.LENGTH_SHORT).show()
     } catch (error: Exception) {
         Toast.makeText(context, "That file is not ready yet", Toast.LENGTH_SHORT).show()
+    }
+}
+
+
+/** Opens links in Chrome Custom Tabs, the same in-app browser pattern as X/TikTok. */
+fun openInAppBrowser(context: Context, url: String) {
+    runCatching {
+        val intent = androidx.browser.customtabs.CustomTabsIntent.Builder()
+            .setShowTitle(true)
+            .setUrlBarHidingEnabled(true)
+            .build()
+        intent.launchUrl(context, Uri.parse(url))
+    }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 }

@@ -10,6 +10,9 @@ struct SettingsView: View {
     @State private var avatarItem: PhotosPickerItem?
     @State private var avatarBusy = false
     @State private var avatarError: String?
+    @AppStorage(VeilNotifications.messagesKey) private var notifyMessages = true
+    @AppStorage(VeilNotifications.callsKey) private var notifyCalls = true
+    @AppStorage(VeilNotifications.soundKey) private var notifySound = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,6 +37,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     account
                     connection
+                    notifications
                     about
                 }
                 .padding(20)
@@ -112,6 +116,70 @@ struct SettingsView: View {
         .onChange(of: avatarItem) { item in
             guard let item else { return }
             Task { await uploadAvatar(item) }
+        }
+    }
+
+    private var notifications: some View {
+        settingsCard(title: "NOTIFICATIONS", icon: "bell") {
+            VStack(spacing: 8) {
+                Toggle(isOn: $notifyMessages) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "message.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeilTheme.violet)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Message notifications").font(.system(.subheadline, design: .rounded))
+                            Text("Alert me about new messages")
+                                .font(.system(size: 9, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(VeilTheme.violet)
+                .onChange(of: notifyMessages) { _, enabled in
+                    if enabled { VeilNotifications.requestPermission() }
+                }
+
+                Toggle(isOn: $notifyCalls) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "phone.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeilTheme.violet)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Call notifications").font(.system(.subheadline, design: .rounded))
+                            Text("Alert me about incoming calls")
+                                .font(.system(size: 9, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(VeilTheme.violet)
+                .onChange(of: notifyCalls) { _, enabled in
+                    if enabled { VeilNotifications.requestPermission() }
+                }
+
+                Toggle(isOn: $notifySound) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeilTheme.violet)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Notification sound").font(.system(.subheadline, design: .rounded))
+                            Text("Play a sound with alerts")
+                                .font(.system(size: 9, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(VeilTheme.violet)
+            }
+            .foregroundStyle(VeilTheme.text)
         }
     }
 

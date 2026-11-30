@@ -17,4 +17,6 @@ data class UploadState(
     val uploadId: String,
     val clientId: String,
     val failed: String? = null,
+    /** False while the atomic upload+send call is already running. */
+    val cancellable: Boolean = true,
 )

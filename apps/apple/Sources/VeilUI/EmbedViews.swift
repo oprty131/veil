@@ -55,6 +55,7 @@ struct EmbedCard: View {
     @State private var playing = false
     @State private var poster: CGImage?
     @State private var aspect: CGFloat = 16.0 / 9.0
+    @State private var browser: BrowserTarget?
     private var cardWidth: CGFloat {
         let ratio = min(max(aspect, 0.5), 2.2)
         let height = 300 / ratio
@@ -115,15 +116,23 @@ struct EmbedCard: View {
                         .foregroundStyle(VeilTheme.muted)
                 }
             } else if let destination = URL(string: url) {
-                Link(destination: destination) {
-                    Text("Open link")
+                // No separate "Open link" button: the URL chip is the link.
+                Button {
+                    browser = BrowserTarget(url: destination)
+                } label: {
+                    Text(URLComponents(url: destination, resolvingAgainstBaseURL: false)?.host ?? url)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(VeilTheme.violet)
+                        .lineLimit(1)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
                         .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
+        }
+        .sheet(item: $browser) { target in
+            InAppBrowser(url: target.url).ignoresSafeArea()
         }
         .task(id: url) {
             info = await model.resolveEmbed(url)
