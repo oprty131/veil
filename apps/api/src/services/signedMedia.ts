@@ -26,7 +26,11 @@ export function signedMediaUrl(attachment: SignableAttachment, ttlSeconds = conf
   const secret = config.mediaPublic.signingSecret || config.jwtSecret;
   if (!base || !secret) return "/v1/media/" + attachment.id;
 
-  const exp = Math.floor(Date.now() / 3_600_000) * 3600 + Math.max(60, ttlSeconds);
+  // Round the expiry to a stable bucket so the *same* attachment keeps the same
+  // signed URL for hours instead of changing every hour. Stable URLs are what
+  // make the Cloudflare edge cache actually hit on repeat views.
+  const bucket = Math.min(Math.max(ttlSeconds, 3600), 86_400);
+  const exp = Math.floor(Date.now() / 1000 / bucket) * bucket + Math.max(60, ttlSeconds);
   const payload = JSON.stringify([attachment.id, attachment.storageKey, attachment.mime, attachment.filename, exp]);
   const signature = createHmac("sha256", secret).update(payload).digest("base64url");
 
