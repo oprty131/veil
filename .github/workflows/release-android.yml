@@ -34,11 +34,24 @@ jobs:
       - name: Prepare signing key
         run: |
           mkdir -p "$HOME/.android"
+          # Release builds use one stable key stored in repository secrets, so
+          # every future APK installs as an update over the previous one.
+          if [ -n "${{ secrets.VEIL_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.VEIL_KEYSTORE_BASE64 }}" | base64 -d > "$HOME/.android/veil-release.jks"
+            echo "VEIL_KEYSTORE=$HOME/.android/veil-release.jks" >> "$GITHUB_ENV"
+          fi
+          # The debug APK keeps its own throwaway debug key.
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android               -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US"               -keyalg RSA -keysize 2048 -validity 10000
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android \
+              -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
           fi
       - name: Assemble release and debug APKs
         working-directory: apps/android
+        env:
+          VEIL_KEYSTORE_PASSWORD: ${{ secrets.VEIL_KEYSTORE_PASSWORD }}
+          VEIL_KEY_PASSWORD: ${{ secrets.VEIL_KEY_PASSWORD }}
+          VEIL_KEY_ALIAS: ${{ secrets.VEIL_KEY_ALIAS }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease :app:assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
