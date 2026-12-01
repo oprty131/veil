@@ -53,6 +53,9 @@
                 <Button x:Name="CameraButton" Content="Camera off" Width="110" Height="38" Margin="5,0"
                         Background="#171724" Foreground="#E8E4F2" BorderBrush="#29293A" BorderThickness="1"
                         Click="Camera_Click" />
+                <Button x:Name="ScreenButton" Content="Share screen" Width="112" Height="38" Margin="5,0"
+                        Background="#171724" Foreground="#E8E4F2" BorderBrush="#29293A" BorderThickness="1"
+                        Click="Screen_Click" />
                 <Button Content="End call" Width="112" Height="38" Margin="5,0"
                         Background="#E05B69" Foreground="#16090C" BorderBrush="#E05B69" BorderThickness="1"
                         FontWeight="SemiBold" Click="End_Click" />

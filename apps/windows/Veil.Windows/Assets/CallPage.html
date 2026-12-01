@@ -54,6 +54,7 @@
   let pub = null;
   let sub = null;
   let localStream = null;
+  let screenStream = null;
   let started = false;
   let joined = false;
   let joinTimer = null;
@@ -260,13 +261,61 @@
     return enabled;
   };
 
-  window.veilCamera = () => {
-    if (!localStream) return false;
-    const tracks = localStream.getVideoTracks();
-    const enabled = tracks.length > 0 && !tracks[0].enabled;
+  window.veilCamera = async () => {
+    if (!localStream || !pub) return false;
+    let tracks = localStream.getVideoTracks();
+    if (tracks.length === 0) {
+      try {
+        const added = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode: "user" },
+        });
+        const track = added.getVideoTracks()[0];
+        localStream.addTrack(track);
+        pub.addTrack(track, localStream);
+        local.srcObject = new MediaStream([track]);
+        local.classList.add("on");
+        local.play().catch(() => {});
+        await publish();
+        status("Camera on");
+        return true;
+      } catch (_) {
+        status("Camera unavailable");
+        return false;
+      }
+    }
+    const enabled = !tracks[0].enabled;
     for (const track of tracks) track.enabled = enabled;
-    local.classList.toggle("on", enabled && !!tracks.length);
+    local.classList.toggle("on", enabled);
+    status(enabled ? "Camera on" : "Camera off");
     return enabled;
+  };
+
+  window.veilScreen = async () => {
+    if (!pub) return false;
+    if (!screenStream) {
+      try {
+        screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        const track = screenStream.getVideoTracks()[0];
+        pub.addTrack(track, screenStream);
+        await publish();
+        track.onended = () => { if (screenStream) window.veilScreen(); };
+        status("Sharing screen");
+        return true;
+      } catch (_) {
+        screenStream = null;
+        status("Screen share was cancelled");
+        return false;
+      }
+    }
+    const tracks = screenStream.getTracks();
+    for (const track of tracks) track.stop();
+    for (const sender of pub.getSenders()) {
+      if (sender.track && tracks.includes(sender.track)) pub.removeTrack(sender);
+    }
+    screenStream = null;
+    await publish();
+    status("Screen share stopped");
+    return false;
   };
 
   post({ kind: "ready" });

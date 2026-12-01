@@ -19,6 +19,7 @@ public partial class CallWindow : Window
     private bool _ending;
     private bool _muted;
     private bool _cameraOn;
+    private bool _sharing;
 
     public CallWindow(AppModel model, CallDto call)
     {
@@ -36,8 +37,9 @@ public partial class CallWindow : Window
         CallTitle.Text = _title;
         Initials.Text = conversation?.Initials ?? "V";
         OverlayTitle.Text = call.Mode == "video" ? "Starting private video…" : "Starting private call…";
-        CameraButton.Visibility = call.Mode == "video" ? Visibility.Visible : Visibility.Collapsed;
+        CameraButton.Visibility = Visibility.Visible;
         _cameraOn = call.Mode == "video";
+        CameraButton.Content = _cameraOn ? "Camera off" : "Camera on";
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -242,9 +244,15 @@ public partial class CallWindow : Window
 
     private void Camera_Click(object sender, RoutedEventArgs e)
     {
-        if (_call.Mode != "video") return;
         _cameraOn = !_cameraOn;
         CameraButton.Content = _cameraOn ? "Camera off" : "Camera on";
         _ = Browser.ExecuteScriptAsync("window.veilCamera()").ContinueWith(_ => { });
+    }
+
+    private void Screen_Click(object sender, RoutedEventArgs e)
+    {
+        _sharing = !_sharing;
+        ScreenButton.Content = _sharing ? "Stop share" : "Share screen";
+        _ = Browser.ExecuteScriptAsync("window.veilScreen()").ContinueWith(_ => { });
     }
 }
