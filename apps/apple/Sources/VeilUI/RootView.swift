@@ -3,7 +3,7 @@ import VeilCore
 
 @MainActor
 public struct RootView: View {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
 
     public init() {}
 

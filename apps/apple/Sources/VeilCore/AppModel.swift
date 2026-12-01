@@ -5,6 +5,7 @@ import ImageIO
 import AVFoundation
 #if os(iOS)
 import UIKit
+import BackgroundTasks
 #endif
 #if canImport(UserNotifications)
 import UserNotifications
@@ -19,6 +20,9 @@ public enum AppPhase: Equatable {
 
 @MainActor
 public final class AppModel: ObservableObject {
+    /// Process-wide instance so background refresh can reach the live session.
+    public static let shared = AppModel()
+
     @Published public private(set) var phase: AppPhase = .loading
     @Published public private(set) var session: ServerSession?
     @Published public private(set) var conversations: [Conversation] = []
@@ -299,6 +303,41 @@ public final class AppModel: ObservableObject {
             if case .failed = phase { return }
         }
     }
+
+#if os(iOS)
+    private static let backgroundRefreshID = "app.veil.refresh"
+
+    /// Ask iOS for a background app refresh. Without an APNs key this is what
+    /// lets local notifications arrive while the app sits in the background.
+    public func scheduleBackgroundRefresh() {
+        guard phase == .ready else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.backgroundRefreshID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    public func performBackgroundRefresh() async {
+        defer { scheduleBackgroundRefresh() }
+        guard phase == .ready, session != nil else { return }
+        await refreshConversations()
+        let defaults = UserDefaults.standard
+        for conversation in conversations where conversation.unreadCount > 0 {
+            guard let message = conversation.lastMessage, message.senderId != me else { continue }
+            let key = "veil.notified." + conversation.id
+            if defaults.string(forKey: key) == message.id { continue }
+            let sender = conversation.members.first { $0.id == message.senderId }
+            let title = sender?.displayName ?? "Veil"
+            let body = message.body.text ?? message.body.caption
+                ?? (message.attachments.contains(where: { $0.isAudio }) ? "Voice message"
+                    : message.attachments.contains(where: { $0.isVideo }) ? "Video"
+                    : message.attachments.contains(where: { $0.isImage }) ? "Photo"
+                    : "New message")
+            VeilNotifications.postMessage(title: title, body: body,
+                                          conversationId: conversation.id)
+            defaults.set(message.id, forKey: key)
+        }
+    }
+#endif
 
     public func select(_ conversation: Conversation) async {
         if selectedId != conversation.id {
@@ -732,20 +771,11 @@ public final class AppModel: ObservableObject {
             try FileManager.default.copyItem(at: source, to: copy)
             target = copy
         }
-        var finalURL = target
-        var finalName = safe
-        var mime = UTType(filenameExtension: target.pathExtension)?.preferredMIMEType
+        let mime = UTType(filenameExtension: target.pathExtension)?.preferredMIMEType
             ?? (name.lowercased().hasSuffix(".mp4") ? "video/mp4" : "application/octet-stream")
-        // Photos are downscaled to 1600 px and re-encoded as JPEG. The source
-        // stays on disk so the composer's local preview keeps working; the
-        // system temp directory cleans both up.
-        if UTType(filenameExtension: target.pathExtension)?.conforms(to: .image) == true,
-           let small = PhotoPrep.compressedImage(at: target) {
-            finalURL = small
-            finalName = (safe as NSString).deletingPathExtension + ".jpg"
-            mime = UTType.jpeg.preferredMIMEType ?? "image/jpeg"
-        }
-        return StagedOne(url: finalURL, filename: finalName, mime: mime)
+        // Send the original bytes. Re-encoding photos as 1600 px JPEG saved
+        // upload bandwidth but visibly lowered quality for recipients.
+        return StagedOne(url: target, filename: safe, mime: mime)
     }
 
     public func reply(to message: Message, attachment: Attachment? = nil) {

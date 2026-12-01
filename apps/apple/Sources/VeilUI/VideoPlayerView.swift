@@ -29,7 +29,7 @@ struct VeilVideoPlayer: View {
     let mime: String
     var size: CGSize = CGSize(width: 320, height: 180)
 
-    @StateObject private var engine = VeilPlayerEngine()
+    @State private var engine: VeilPlayerEngine?
     @State private var expanded = false
     @State private var poster: VideoPoster?
 
@@ -38,7 +38,10 @@ struct VeilVideoPlayer: View {
     }
 
     var body: some View {
-        Button { expanded = true } label: {
+        Button {
+            if engine == nil { engine = VeilPlayerEngine() }
+            expanded = true
+        } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(VeilTheme.elevated.opacity(0.35))
@@ -72,10 +75,12 @@ struct VeilVideoPlayer: View {
         .veilPlayerCover(isPresented: $expanded) {
             ZStack {
                 Color.black.ignoresSafeArea()
-                VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
-                                expanded: true, onExpand: { expanded = false })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onAppear { if !isWebM { engine.load(url) }; engine.toggle() }
+                if let engine {
+                    VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
+                                    expanded: true, onExpand: { expanded = false })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onAppear { if !isWebM { engine.load(url) }; engine.toggle() }
+                }
                 VStack {
                     HStack(spacing: 10) {
                         Button { expanded = false } label: {
@@ -114,7 +119,7 @@ struct VeilVideoPlayer: View {
             }
             .preferredColorScheme(.dark)
         }
-        .onDisappear { engine.pause() }
+        .onDisappear { engine?.pause() }
     }
 
     private static func platformImage(_ image: CGImage) -> VideoPoster {

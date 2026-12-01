@@ -408,7 +408,7 @@ private struct VeilAudioPlayer: View {
     @State private var position = 0.0
     @State private var duration = 1.0
     @State private var dragging = false
-    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
+    @State private var ticker: Task<Void, Never>?
     private var bars: [CGFloat] { VoiceBars.heights(seed: url.lastPathComponent) }
 
     var body: some View {
@@ -443,12 +443,11 @@ private struct VeilAudioPlayer: View {
         .frame(width: 236)
         .background(Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onAppear(perform: prepare)
-        .onReceive(timer) { _ in
-            guard let player, !dragging else { return }
-            position = player.currentTime
-            if playing && !player.isPlaying { playing = false }
+        .onDisappear {
+            ticker?.cancel()
+            ticker = nil
+            player?.stop()
         }
-        .onDisappear { player?.stop() }
     }
 
     private func prepare() {
@@ -463,10 +462,26 @@ private struct VeilAudioPlayer: View {
         if playing {
             player?.pause()
             playing = false
+            ticker?.cancel()
+            ticker = nil
         } else {
             if player?.currentTime ?? 0 >= duration - 0.05 { player?.currentTime = 0 }
             player?.play()
             playing = true
+            ticker?.cancel()
+            ticker = Task { @MainActor in
+                // Only the one playing voice note ticks. A timer per visible
+                // row was making long voice-heavy threads scroll poorly.
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !dragging, let player else { continue }
+                    position = player.currentTime
+                    if !player.isPlaying {
+                        playing = false
+                        break
+                    }
+                }
+            }
         }
     }
 

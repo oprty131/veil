@@ -62,6 +62,7 @@ struct ComposerView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showAttachments = false
     @State private var showFileImporter = false
+    @State private var showCamera = false
     @State private var pending: [PendingAttachment] = []
     @State private var preview: PreviewImage?
     @StateObject private var voice = VoiceRecorder()
@@ -170,6 +171,12 @@ struct ComposerView: View {
             )
         }
         #if os(iOS)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                handleCameraImage(image)
+            }
+            .ignoresSafeArea()
+        }
         .sheet(isPresented: $showFileImporter) {
             DocumentPicker { urls in
                 showFileImporter = false
@@ -276,6 +283,7 @@ struct ComposerView: View {
 
     private var attachmentButton: some View {
         Button {
+            focused = false
             withAnimation(.easeInOut(duration: 0.16)) { showAttachments.toggle() }
         } label: {
             Image(systemName: showAttachments ? "xmark" : "plus")
@@ -293,35 +301,54 @@ struct ComposerView: View {
     // The old version opened a Menu first, and presenting the system picker from
     // a dismissing menu silently failed on some devices.
     private var attachmentTray: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 22) {
+            #if os(iOS)
+            trayButton("Camera", icon: "camera.fill") {
+                showAttachments = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { showCamera = true }
+            }
+            #endif
             PhotosPicker(selection: $photoItems,
                          maxSelectionCount: 10,
                          matching: .any(of: [.images, .videos]),
                          preferredItemEncoding: .current) {
-                trayLabel("Photo or video", icon: "photo.on.rectangle")
+                trayButtonLabel("Photos", icon: "photo.on.rectangle")
             }
-            Button {
+            .buttonStyle(.plain)
+            trayButton("Files", icon: "doc.fill") {
                 // Present after the tray settles; presenting while the tray is
                 // being dismissed is what swallowed the picker on iOS.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                     showFileImporter = true
                 }
-            } label: {
-                trayLabel("Files", icon: "doc")
             }
-            .buttonStyle(.plain)
             Spacer(minLength: 0)
         }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(VeilTheme.panel.opacity(0.98))
     }
 
-    private func trayLabel(_ title: String, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.system(.caption, design: .rounded, weight: .medium))
-            .foregroundStyle(VeilTheme.text)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .background(VeilTheme.elevated, in: Capsule())
-            .overlay(Capsule().stroke(VeilTheme.border, lineWidth: 1))
+    private func trayButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { trayButtonLabel(title, icon: icon) }
+            .buttonStyle(.plain)
+    }
+
+    private func trayButtonLabel(_ title: String, icon: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color(hex: 0x0B0714))
+                .frame(width: 52, height: 52)
+                .background(
+                    LinearGradient(colors: [Color(hex: 0xC4B5FD), VeilTheme.violet],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: Circle()
+                )
+            Text(title)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(VeilTheme.text)
+        }
     }
 
     private func send() {
@@ -444,6 +471,20 @@ struct ComposerView: View {
 
     /// Copies a picked file into app-owned temp storage immediately, but does not
     /// upload it. The composer keeps it staged until the user taps Send.
+    #if os(iOS)
+    private func handleCameraImage(_ image: UIImage) {
+        guard let data = image.jpegData(compressionQuality: 1.0) else { return }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("camera-\(UUID().uuidString).jpg")
+        do {
+            try data.write(to: url, options: .atomic)
+            stageFile(url, kind: "image", owned: true)
+        } catch {
+            model.errorMessage = error.localizedDescription
+        }
+    }
+    #endif
+
     private func stageFile(_ source: URL, kind: String, owned: Bool = false) {
         let name = source.lastPathComponent.isEmpty ? "attachment" : source.lastPathComponent
         Task {

@@ -44,6 +44,7 @@ export const MessageBody = z.object({
   caption: z.string().max(2000).optional(),
   attachmentIds: z.array(z.string()).max(10).optional(),
   callId: z.string().optional(),
+  replyAttachmentId: z.string().optional(),
 });
 export type MessageBody = z.infer<typeof MessageBody>;
 

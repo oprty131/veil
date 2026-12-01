@@ -109,7 +109,8 @@ struct MediaGrid: View {
                           systemImage: "arrowshape.turn.up.left")
                 }
             }
-            if let url = URL(string: attachment.url),
+            if !attachment.isAudio,
+               let url = URL(string: attachment.url),
                let scheme = url.scheme?.lowercased(),
                scheme == "http" || scheme == "https" {
                 Button {

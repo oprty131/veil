@@ -151,12 +151,8 @@ struct SettingsView: View {
         let dirty = display != savedDisplay || handle != savedHandle
         return settingsCard(title: "PROFILE", icon: "person.crop.circle") {
             VStack(alignment: .leading, spacing: 9) {
-                TextField("Display name", text: $editDisplayName)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                TextField("Username", text: $editUsername)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
+                VeilField("Display name", icon: "person.crop.circle", text: $editDisplayName)
+                VeilField("Username", icon: "at", text: $editUsername)
                     .onChange(of: editUsername) { value in
                         let cleaned = value.lowercased()
                             .filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }

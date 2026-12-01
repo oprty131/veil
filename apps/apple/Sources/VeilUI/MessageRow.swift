@@ -182,8 +182,9 @@ struct MessageRow: View {
         // A normal message reply to a photo/video should still show that photo
         // in the quote; a file reply shows the filename instead of an icon.
         let quoted = specific
-            ?? target?.attachments.first { $0.isImage || $0.isVideo }
-            ?? target?.attachments.first
+            ?? (message.body.replyAttachmentId == nil
+                ? (target?.attachments.first { $0.isImage || $0.isVideo } ?? target?.attachments.first)
+                : nil)
         HStack(spacing: 7) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(VeilTheme.violet)
@@ -322,7 +323,8 @@ struct MessageRow: View {
                     Label("Reply to this \(attachment.isVideo ? "video" : attachment.isImage ? "photo" : "attachment")",
                           systemImage: "arrowshape.turn.up.left")
                 }
-                if let url = URL(string: attachment.url),
+                if !attachment.isAudio,
+                   let url = URL(string: attachment.url),
                    let scheme = url.scheme?.lowercased(),
                    scheme == "http" || scheme == "https" {
                     Button {

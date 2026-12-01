@@ -17,8 +17,30 @@ struct ConversationView: View {
             messageList
         }
         .background(VeilTheme.background.opacity(0.28))
+        #if os(iOS)
+        .overlay(alignment: .leading) {
+            // Discord-style edge swipe: drag from the left side of the screen
+            // to leave the DM without hunting for the back chevron.
+            Color.clear
+                .frame(width: 20)
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 12).onEnded { value in
+                        if value.translation.width > 70,
+                           abs(value.translation.height) < 90 {
+                            model.closeConversation()
+                        }
+                    }
+                )
+                .ignoresSafeArea()
+        }
+        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerView(conversation: conversation)
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $showSearch) {
+            ConversationSearchView(conversation: conversation)
                 .environmentObject(model)
         }
         .task(id: messages.count) {
@@ -79,6 +101,15 @@ struct ConversationView: View {
                 .font(.system(size: 10, design: .rounded))
             }
             Spacer()
+            Button { showSearch = true } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 30, height: 30)
+                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Search this conversation")
             Button { Task { await model.startCall(mode: "audio") } } label: {
                 Image(systemName: "phone")
                     .font(.system(size: 13, weight: .semibold))
@@ -110,6 +141,7 @@ struct ConversationView: View {
     @State private var positioned = false
     @State private var atBottom = true
     @State private var viewportHeight: CGFloat = 0
+    @State private var showSearch = false
 
     private func jump(to id: String, proxy: ScrollViewProxy) {
         withAnimation(.easeInOut(duration: 0.35)) {

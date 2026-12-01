@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CoreGraphics
+import ImageIO
 
 /// First-frame posters for inline videos.
 ///
@@ -20,8 +21,42 @@ enum VideoPosterCache {
         cache.object(forKey: url.absoluteString as NSString)?.image
     }
 
+    private static func diskURL(_ url: URL) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        // Hash the path only: signed query parameters change every launch, but
+        // the media path stays the same, so posters survive relaunches.
+        var hash: UInt64 = 1469598103934665603
+        for byte in url.path.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 1099511628211
+        }
+        return caches
+            .appendingPathComponent("VeilVideoPosters", isDirectory: true)
+            .appendingPathComponent("poster-\(String(hash, radix: 16)).jpg")
+    }
+
+    private static func saveToDisk(_ image: CGImage, for url: URL) {
+        guard let target = diskURL(url) else { return }
+        try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard let destination = CGImageDestinationCreateWithURL(
+            target as CFURL, "public.jpeg" as CFString, 1, nil
+        ) else { return }
+        CGImageDestinationAddImage(destination, image,
+                                   [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        _ = CGImageDestinationFinalize(destination)
+    }
+
     static func load(_ url: URL, seconds: Double = 1) async -> CGImage? {
         if let hit = cached(url) { return hit }
+        if let disk = diskURL(url),
+           let data = try? Data(contentsOf: disk),
+           let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            cache.setObject(Box(decoded), forKey: url.absoluteString as NSString)
+            return decoded
+        }
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -29,6 +64,7 @@ enum VideoPosterCache {
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
         guard let result = try? await generator.image(at: time) else { return nil }
         cache.setObject(Box(result.image), forKey: url.absoluteString as NSString)
+        saveToDisk(result.image, for: url)
         return result.image
     }
 
