@@ -53,6 +53,12 @@ Notifications are configured under Settings on Android and iOS (messages,
 calls, sound). They are local notifications posted by the app when a message or
 call arrives for another conversation; there is no APNs/FCM push service.
 
+Because `dl.peeky.cc` is a Worker custom domain, its `/downloads/*` proxy
+fetches the API URL **without the `?b=` build token**, so a new binary must
+still be purged at the base URL (`https://dl.peeky.cc/downloads/<file>` and the
+`api.peeky.cc` equivalent). The token only busts the browser cache; skipping
+the base purge silently serves the previous build.
+
 Links open immediately in an in-app browser (Chrome Custom Tabs on Android,
 SFSafariViewController/WKWebView on Apple) — there is no "Open link" button or
 confirmation dialog. iOS starts each conversation at the newest message and
