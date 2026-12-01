@@ -19,13 +19,16 @@ android {
     }
 
     signingConfigs {
-        // Sideload builds are signed with the standard debug key unless a real
-        // keystore is supplied. Store the production key in CI secrets later.
+        // Sideload builds use the standard debug key unless a real keystore is
+        // supplied. Empty GitHub secrets must fall back to the defaults rather
+        // than an empty alias/password.
+        fun envOr(name: String, fallback: String): String =
+            System.getenv(name)?.takeIf { it.isNotBlank() } ?: fallback
         create("release") {
-            storeFile = file(System.getenv("VEIL_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
-            storePassword = System.getenv("VEIL_KEYSTORE_PASSWORD") ?: "android"
-            keyAlias = System.getenv("VEIL_KEY_ALIAS") ?: "androiddebugkey"
-            keyPassword = System.getenv("VEIL_KEY_PASSWORD") ?: "android"
+            storeFile = file(envOr("VEIL_KEYSTORE", "${System.getProperty("user.home")}/.android/debug.keystore"))
+            storePassword = envOr("VEIL_KEYSTORE_PASSWORD", "android")
+            keyAlias = envOr("VEIL_KEY_ALIAS", "androiddebugkey")
+            keyPassword = envOr("VEIL_KEY_PASSWORD", "android")
         }
     }
 
