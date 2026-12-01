@@ -316,10 +316,10 @@ fun Composer(model: AppModel) {
                         panelOpen = true
                     }
                 },
-                enabled = !model.isUploading || panelOpen,
+                enabled = !model.isUploading,
                 modifier = Modifier.size(42.dp),
             ) {
-                if (model.isUploading && !panelOpen) {
+                if (model.isUploading) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilViolet)
                 } else {
                     Icon(
