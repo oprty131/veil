@@ -28,6 +28,8 @@ pub struct MessageBody {
     pub attachment_ids: Option<Vec<String>>,
     #[serde(rename = "callId", skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
+    #[serde(rename = "replyAttachmentId", skip_serializing_if = "Option::is_none")]
+    pub reply_attachment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

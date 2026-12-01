@@ -49,6 +49,7 @@ data class MessageBody(
     val caption: String? = null,
     val attachmentIds: List<String>? = null,
     val callId: String? = null,
+    val replyAttachmentId: String? = null,
 )
 
 @Serializable

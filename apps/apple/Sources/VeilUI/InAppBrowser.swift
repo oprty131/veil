@@ -62,6 +62,19 @@ struct InAppBrowser: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+
+                Button {
+                    PlatformLink.open(url)
+                } label: {
+                    Image(systemName: "safari")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(VeilTheme.text)
+                        .frame(width: 30, height: 30)
+                        .background(VeilTheme.elevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("browser-open-external")
+                .accessibilityLabel("Open in browser")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

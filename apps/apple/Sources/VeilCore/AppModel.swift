@@ -32,6 +32,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var uploads: [String: UploadState] = [:]
     public let maxAttachments = 10
     @Published public var replyingTo: Message?
+    @Published public var replyingAttachmentId: String?
+    /// Scroll request from the composer reply banner or a notification.
+    @Published public var jumpRequest: String?
     @Published public var editing: Message?
     private var embedCache: [String: EmbedInfo?] = [:]
     private var pendingSends: [String: PendingSend] = [:]
@@ -384,7 +387,9 @@ public final class AppModel: ObservableObject {
         guard !text.isEmpty else { return }
         let clientId = UUID().uuidString.lowercased()
         let target = replyingTo
+        let attachmentTarget = replyingAttachmentId
         replyingTo = nil
+        replyingAttachmentId = nil
         let optimistic = Message(
             id: "local-" + clientId,
             seq: String(Int64.max),
@@ -392,13 +397,14 @@ public final class AppModel: ObservableObject {
             senderId: me,
             clientId: clientId,
             type: "text",
-            body: MessageBody(text: text),
+            body: MessageBody(text: text, replyAttachmentId: attachmentTarget),
             replyTo: target?.id,
             createdAt: ISO8601DateFormatter().string(from: Date())
         )
         draft = ""
         insert(optimistic)
-        await sendText(text, conversationId: id, clientId: clientId, optimistic: optimistic, replyTo: target?.id)
+        await sendText(text, conversationId: id, clientId: clientId, optimistic: optimistic,
+                       replyTo: target?.id, replyAttachmentId: attachmentTarget)
     }
 
     public func sendText(
@@ -406,7 +412,8 @@ public final class AppModel: ObservableObject {
         conversationId: String,
         clientId: String = UUID().uuidString.lowercased(),
         optimistic: Message? = nil,
-        replyTo: String? = nil
+        replyTo: String? = nil,
+        replyAttachmentId: String? = nil
     ) async {
         guard let core else { return }
         sendingCount += 1
@@ -416,7 +423,7 @@ public final class AppModel: ObservableObject {
                 "clientId": clientId,
                 "conversationId": conversationId,
                 "type": "text",
-                "body": ["text": text],
+                "body": ["text": text, "replyAttachmentId": replyAttachmentId ?? NSNull()],
                 "replyTo": replyTo ?? NSNull(),
             ])
             insert(message)
@@ -470,14 +477,16 @@ public final class AppModel: ObservableObject {
         let conversationId: String
         var caption: String
         var replyId: String?
+        var replyAttachmentId: String?
         var items: [PendingItem]
         var sending = false
 
-        init(clientId: String, conversationId: String, caption: String, replyId: String?, items: [PendingItem]) {
+        init(clientId: String, conversationId: String, caption: String, replyId: String?, replyAttachmentId: String?, items: [PendingItem]) {
             self.clientId = clientId
             self.conversationId = conversationId
             self.caption = caption
             self.replyId = replyId
+            self.replyAttachmentId = replyAttachmentId
             self.items = items
         }
     }
@@ -502,6 +511,7 @@ public final class AppModel: ObservableObject {
         } else {
             type = "file"
         }
+        let attachmentTarget = replyingAttachmentId
         let optimistic = Message(
             id: "local-" + clientId,
             seq: String(Int64.max),
@@ -509,7 +519,8 @@ public final class AppModel: ObservableObject {
             senderId: me,
             clientId: clientId,
             type: type,
-            body: MessageBody(caption: trimmed.isEmpty ? nil : trimmed),
+            body: MessageBody(caption: trimmed.isEmpty ? nil : trimmed,
+                              replyAttachmentId: attachmentTarget),
             attachments: items.enumerated().map { index, item in
                 Attachment(id: "local-\(clientId)-\(index)", kind: item.kind,
                            filename: item.filename, mime: "", bytes: item.size ?? 0,
@@ -520,6 +531,7 @@ public final class AppModel: ObservableObject {
             createdAt: ISO8601DateFormatter().string(from: Date())
         )
         self.replyingTo = nil
+        self.replyingAttachmentId = nil
         insert(optimistic)
 
         let pendingItems = items.enumerated().map { index, item in
@@ -527,7 +539,8 @@ public final class AppModel: ObservableObject {
                         filename: item.filename, mime: "", kind: item.kind)
         }
         let send = PendingSend(clientId: clientId, conversationId: id, caption: trimmed,
-                               replyId: replyTo?.id, items: pendingItems)
+                               replyId: replyTo?.id, replyAttachmentId: attachmentTarget,
+                               items: pendingItems)
         pendingSends[clientId] = send
         for item in pendingItems {
             uploads[item.localId] = UploadState(uploadId: item.localId, clientId: clientId)
@@ -632,7 +645,8 @@ public final class AppModel: ObservableObject {
                     "clientId": send.clientId,
                     "conversationId": send.conversationId,
                     "type": "file",
-                    "body": ["caption": caption, "attachmentIds": ids],
+                    "body": ["caption": caption, "attachmentIds": ids,
+                             "replyAttachmentId": send.replyAttachmentId ?? NSNull()],
                     "replyTo": replyId ?? NSNull(),
                 ])
                 insert(message)
@@ -730,18 +744,21 @@ public final class AppModel: ObservableObject {
         return StagedOne(url: finalURL, filename: finalName, mime: mime)
     }
 
-    public func reply(to message: Message) {
+    public func reply(to message: Message, attachment: Attachment? = nil) {
         editing = nil
         replyingTo = message
+        replyingAttachmentId = attachment?.id
     }
 
     public func cancelReply() {
         replyingTo = nil
+        replyingAttachmentId = nil
     }
 
     public func startEdit(_ message: Message) {
         guard message.senderId == me, message.attachments.isEmpty else { return }
         replyingTo = nil
+        replyingAttachmentId = nil
         editing = message
         draft = message.body.text ?? ""
     }

@@ -54,6 +54,17 @@ struct ImageLightbox: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #endif
             HStack(spacing: 10) {
+                Button {
+                    PlatformLink.open(imageURL)
+                } label: {
+                    Image(systemName: "safari")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.48), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open image in browser")
                 ShareLink(item: imageURL) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 16, weight: .semibold))

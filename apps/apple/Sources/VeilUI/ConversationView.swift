@@ -108,6 +108,7 @@ struct ConversationView: View {
 
     @State private var highlighted: String?
     @State private var reveal = false
+    @State private var positioned = false
     @State private var atBottom = true
     @State private var viewportHeight: CGFloat = 0
 
@@ -169,26 +170,44 @@ struct ConversationView: View {
                         .onChange(of: box.size.height) { height in viewportHeight = height }
                 }
             )
+            .onChange(of: model.jumpRequest) { id in
+                guard let id else { return }
+                jump(to: id, proxy: proxy)
+                model.jumpRequest = nil
+            }
             .onPreferenceChange(BottomMarkerKey.self) { maxY in
                 guard viewportHeight > 0 else { return }
                 let next = maxY <= viewportHeight + 48
                 if next != atBottom { atBottom = next }
             }
             .opacity(reveal ? 1 : 0)
-            .task {
-                // Scroll twice: once before the first frame and once after the
-                // lazy stack has measured the newest bubble. Without the second
-                // pass an opened chat could still land above the last message.
-                scroll(proxy, animated: false)
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                scroll(proxy, animated: false)
-                try? await Task.sleep(nanoseconds: 80_000_000)
+            .task(id: messages.count) {
+                guard !messages.isEmpty else {
+                    reveal = true
+                    return
+                }
+                // Anchor on the newest message without an animated fly-through.
+                // The old onChange handler animated the first load from the top
+                // of the thread to the bottom, which looked like a long scroll.
+                guard !positioned else { return }
+                for _ in 0..<3 {
+                    scroll(proxy, animated: false)
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    if Task.isCancelled { return }
+                }
+                positioned = true
                 reveal = true
             }
             .onChange(of: messages.last?.id) { _ in
-                // Only follow new messages while the reader is at the bottom;
-                // yanking them down while reading history felt broken.
-                if atBottom { scroll(proxy, animated: true) }
+                guard !messages.isEmpty else { return }
+                if !positioned {
+                    // First page after app launch: jump instantly, never animate.
+                    scroll(proxy, animated: false)
+                } else if atBottom {
+                    // Only follow new messages while the reader is at the bottom;
+                    // yanking them down while reading history felt broken.
+                    scroll(proxy, animated: true)
+                }
             }
             .onChange(of: model.peerTyping.contains(conversation.id)) { _ in
                 if atBottom { scroll(proxy, animated: true) }

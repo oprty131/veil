@@ -74,7 +74,9 @@ struct ComposerView: View {
             if let reply = model.replyingTo {
                 composerBanner(
                     title: "Replying to " + (reply.senderId == model.me ? "yourself" : (conversation.members.first { $0.id == reply.senderId }?.displayName ?? "message")),
-                    snippet: snippet(reply)
+                    snippet: snippet(reply),
+                    attachment: replyAttachment(reply),
+                    onOpen: { model.jumpRequest = reply.id }
                 ) { model.cancelReply() }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -355,11 +357,23 @@ struct ComposerView: View {
         return message.attachments.first?.filename ?? "Message"
     }
 
-    private func composerBanner(title: String, snippet: String, onCancel: @escaping () -> Void) -> some View {
+    private func replyAttachment(_ message: Message) -> Attachment? {
+        guard let id = model.replyingAttachmentId else { return nil }
+        return message.attachments.first { $0.id == id && ($0.isImage || $0.isVideo) }
+    }
+
+    private func composerBanner(title: String, snippet: String, attachment: Attachment? = nil,
+                                onOpen: (() -> Void)? = nil,
+                                onCancel: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(VeilTheme.violet)
                 .frame(width: 2, height: 28)
+            if let attachment {
+                AttachmentThumbnail(attachment: attachment, size: 30)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onOpen?() }
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -370,6 +384,8 @@ struct ComposerView: View {
                     .foregroundStyle(VeilTheme.muted)
                     .lineLimit(1)
             }
+            .contentShape(Rectangle())
+            .onTapGesture { onOpen?() }
             Spacer(minLength: 6)
             Button(action: onCancel) {
                 Image(systemName: "xmark")

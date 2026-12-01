@@ -21,7 +21,6 @@ struct MediaAttachmentView: View {
     @State private var displayURL: URL?
     @State private var showViewer = false
     @State private var failed = false
-    @State private var probedSize: CGSize?
 
     /// Discord-like media card: fill most of the chat width, never a full
     /// portrait screen. iOS previously rendered videos at their natural size,
@@ -29,7 +28,8 @@ struct MediaAttachmentView: View {
     private var cardSize: CGSize {
         // A grid cell already knows its exact square; never re-fit that.
         if let sizeOverride { return sizeOverride }
-        if let probedSize { return fitted(probedSize) }
+        // Never recompute this from asynchronously probed metadata: a card that
+        // changes size after it appears made scrolling look like it was jumping.
         return mediaSize
     }
 
@@ -81,7 +81,6 @@ struct MediaAttachmentView: View {
         }
         .task(id: attachment.id) {
             failed = false
-            probedSize = nil
             // Attachments that are still uploading point at a local file. Never
             // send those through the server download path: that was the 404
             // ("Request failed (404)") users saw while an upload finished.
@@ -90,15 +89,8 @@ struct MediaAttachmentView: View {
                 displayURL = local
                 if attachment.isImage {
                     image = await Self.decodeFile(local, for: attachment)
-                    if attachment.width == nil, let image { probedSize = image.size }
-                }
-                if attachment.isVideo, attachment.width == nil {
-                    probedSize = await Self.videoCardSize(local)
                 }
                 return
-            }
-            if attachment.width == nil, attachment.isVideo, let remote = remotePlaybackURL {
-                probedSize = await Self.videoCardSize(remote)
             }
             // Photos already on disk render instantly, even before the network
             // is touched (reopening a chat used to refetch every image).
@@ -160,23 +152,7 @@ struct MediaAttachmentView: View {
         }
     }
 
-    private static func videoCardSize(_ url: URL) async -> CGSize? {
-        let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let natural = try? await track.load(.naturalSize),
-              let transform = try? await track.load(.preferredTransform) else { return nil }
-        let size = natural.applying(transform)
-        let width = abs(size.width)
-        let height = abs(size.height)
-        guard width > 0, height > 0 else { return nil }
-        var w = min(316, width)
-        var h = w * height / width
-        if h > 330 {
-            h = 330
-            w = h * width / height
-        }
-        return CGSize(width: max(140, w), height: max(110, h))
-    }
+
 
     /// Image decoding is expensive; keep it off the main actor so scrolling
     /// does not hitch while photos are prepared for display. Images are also

@@ -13,6 +13,7 @@ struct MediaGrid: View {
     @EnvironmentObject private var model: AppModel
     let attachments: [Attachment]
     var clientId: String? = nil
+    var onReply: ((Attachment) -> Void)? = nil
 
     private var columns: Int { attachments.count == 3 ? 3 : 2 }
     private var cell: CGFloat { columns == 3 ? 96 : 150 }
@@ -29,6 +30,25 @@ struct MediaGrid: View {
                             clientId: clientId
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contextMenu {
+                            if let onReply, attachment.isImage || attachment.isVideo {
+                                Button {
+                                    onReply(attachment)
+                                } label: {
+                                    Label("Reply to this \(attachment.isVideo ? "video" : "photo")",
+                                          systemImage: "arrowshape.turn.up.left")
+                                }
+                            }
+                            if let url = URL(string: attachment.url),
+                               let scheme = url.scheme?.lowercased(),
+                               scheme == "http" || scheme == "https" {
+                                Button {
+                                    model.openBrowser(url)
+                                } label: {
+                                    Label("Open in browser", systemImage: "safari")
+                                }
+                            }
+                        }
                     }
                     if row.count < columns {
                         Color.clear.frame(width: cell * CGFloat(columns - row.count) + 3 * CGFloat(columns - row.count - 1), height: cell)

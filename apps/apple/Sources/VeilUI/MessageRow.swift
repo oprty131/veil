@@ -14,6 +14,9 @@ struct MessageRow: View {
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
     @GestureState private var replyDrag: CGFloat = 0
+    @AppStorage("veil.reply.direction") private var replyDirection = "leading"
+
+    private var swipeRight: Bool { replyDirection == "leading" }
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
@@ -91,14 +94,14 @@ struct MessageRow: View {
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
         )
         .contentShape(Rectangle())
-        .offset(x: replyDrag)
-        .overlay(alignment: .leading) {
+        .offset(x: swipeRight ? replyDrag : -replyDrag)
+        .overlay(alignment: swipeRight ? .leading : .trailing) {
             if replyDrag > 8 {
-                Image(systemName: "arrowshape.turn.up.left.fill")
+                Image(systemName: swipeRight ? "arrowshape.turn.up.left.fill" : "arrowshape.turn.up.right.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(VeilTheme.violet)
                     .opacity(Double(min(1, replyDrag / 60)))
-                    .padding(.leading, 6)
+                    .padding(.horizontal, 6)
             }
         }
         .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.8), value: replyDrag)
@@ -107,13 +110,14 @@ struct MessageRow: View {
                 .updating($replyDrag) { value, state, _ in
                     // Only claim clearly horizontal swipes; a slightly diagonal
                     // vertical scroll must not animate every visible row.
-                    guard value.translation.width > 0,
+                    let dx = swipeRight ? value.translation.width : -value.translation.width
+                    guard dx > 0,
                           abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                    state = min(value.translation.width, 80)
+                    state = min(dx, 80)
                 }
                 .onEnded { value in
-                    if value.translation.width > 60,
-                       abs(value.translation.width) > abs(value.translation.height) * 1.4 {
+                    let dx = swipeRight ? value.translation.width : -value.translation.width
+                    if dx > 60, abs(value.translation.width) > abs(value.translation.height) * 1.4 {
                         model.reply(to: message)
                     }
                 }
@@ -155,10 +159,16 @@ struct MessageRow: View {
         let name = target?.senderId == model.me
             ? "You"
             : (conversation.members.first { $0.id == target?.senderId }?.displayName ?? "Message")
+        let quoted = message.body.replyAttachmentId.flatMap { attachmentId in
+            target?.attachments.first { $0.id == attachmentId }
+        }
         HStack(spacing: 7) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(VeilTheme.violet)
                 .frame(width: 2, height: 26)
+            if let quoted, quoted.isImage || quoted.isVideo {
+                AttachmentThumbnail(attachment: quoted, size: 28)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -256,15 +266,40 @@ struct MessageRow: View {
         let visual = message.attachments.filter { $0.isImage || $0.isVideo }
         let files = message.attachments.filter { !$0.isImage && !$0.isVideo }
         if visual.count > 1 {
-            MediaGrid(attachments: visual, clientId: message.clientId)
+            MediaGrid(attachments: visual, clientId: message.clientId, onReply: replyToAttachment)
         } else {
             ForEach(visual) { attachment in
-                MediaAttachmentView(attachment: attachment, clientId: message.clientId)
+                replyableAttachment(attachment)
             }
         }
         ForEach(files) { attachment in
             MediaAttachmentView(attachment: attachment, clientId: message.clientId)
         }
+    }
+
+    private func replyToAttachment(_ attachment: Attachment) {
+        model.reply(to: message, attachment: attachment)
+    }
+
+    @ViewBuilder private func replyableAttachment(_ attachment: Attachment) -> some View {
+        MediaAttachmentView(attachment: attachment, clientId: message.clientId)
+            .contextMenu {
+                Button {
+                    replyToAttachment(attachment)
+                } label: {
+                    Label("Reply to this \(attachment.isVideo ? "video" : "photo")",
+                          systemImage: "arrowshape.turn.up.left")
+                }
+                if let url = URL(string: attachment.url),
+                   let scheme = url.scheme?.lowercased(),
+                   scheme == "http" || scheme == "https" {
+                    Button {
+                        model.openBrowser(url)
+                    } label: {
+                        Label("Open in browser", systemImage: "safari")
+                    }
+                }
+            }
     }
 
     @ViewBuilder private var content: some View {

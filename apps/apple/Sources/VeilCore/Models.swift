@@ -86,12 +86,15 @@ public struct MessageBody: Codable, Hashable, Sendable {
     public var caption: String?
     public var attachmentIds: [String]?
     public var callId: String?
+    public var replyAttachmentId: String?
 
-    public init(text: String? = nil, caption: String? = nil, attachmentIds: [String]? = nil, callId: String? = nil) {
+    public init(text: String? = nil, caption: String? = nil, attachmentIds: [String]? = nil,
+                callId: String? = nil, replyAttachmentId: String? = nil) {
         self.text = text
         self.caption = caption
         self.attachmentIds = attachmentIds
         self.callId = callId
+        self.replyAttachmentId = replyAttachmentId
     }
 }
 

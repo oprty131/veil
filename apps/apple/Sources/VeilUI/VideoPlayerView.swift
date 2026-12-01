@@ -29,7 +29,7 @@ struct VeilVideoPlayer: View {
     let mime: String
     var size: CGSize = CGSize(width: 320, height: 180)
 
-    @StateObject private var engine = VeilPlayerEngine()
+    @State private var engine: VeilPlayerEngine?
     @State private var expanded = false
     @State private var poster: VideoPoster?
 
@@ -38,7 +38,10 @@ struct VeilVideoPlayer: View {
     }
 
     var body: some View {
-        Button { expanded = true } label: {
+        Button {
+            if engine == nil { engine = VeilPlayerEngine() }
+            expanded = true
+        } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(VeilTheme.elevated.opacity(0.35))
@@ -71,15 +74,60 @@ struct VeilVideoPlayer: View {
         }
         .veilPlayerCover(isPresented: $expanded) {
             ZStack {
-                Color.clear.ignoresSafeArea()
-                VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
-                                expanded: true, onExpand: { expanded = false })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onAppear { if !isWebM { engine.load(url) }; engine.toggle() }
+                Color.black.ignoresSafeArea()
+                if isWebM {
+                    WebVideoSurface(url: url)
+                } else if let engine {
+                    NativeVideoPlayer(player: engine.player)
+                        .ignoresSafeArea()
+                        .onAppear {
+                            engine.load(url)
+                            engine.player.play()
+                        }
+                }
+                VStack {
+                    HStack(spacing: 10) {
+                        Button { expanded = false } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(.black.opacity(0.5), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close video")
+
+                        Spacer()
+
+                        ShareLink(item: url) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(.black.opacity(0.5), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            PlatformLink.open(url)
+                        } label: {
+                            Image(systemName: "safari")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(.black.opacity(0.5), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open video in browser")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    Spacer()
+                }
             }
             .preferredColorScheme(.dark)
         }
-        .onDisappear { engine.pause() }
+        .onDisappear { engine?.pause() }
     }
 
     private static func platformImage(_ image: CGImage) -> VideoPoster {
@@ -90,6 +138,47 @@ struct VeilVideoPlayer: View {
         #endif
     }
 }
+
+
+/// Native player chrome. AVPlayerViewController keeps the standard seek bar,
+/// scrub thumb, AirPlay/PiP and rotation support. The previous custom controls
+/// replaced those and made it impossible to enter a normal fullscreen player.
+#if os(iOS)
+private struct NativeVideoPlayer: UIViewControllerRepresentable {
+    let player: AVPlayer
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.player = player
+        controller.showsPlaybackControls = true
+        controller.videoGravity = .resizeAspect
+        controller.allowsPictureInPicturePlayback = true
+        controller.entersFullScreenWhenPlaybackBegins = false
+        controller.exitsFullScreenWhenPlaybackEnds = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        controller.player = player
+    }
+}
+#else
+private struct NativeVideoPlayer: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .floating
+        view.videoGravity = .resizeAspect
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        view.player = player
+    }
+}
+#endif
 
 private struct VideoPlayerBody: View {
     @ObservedObject var engine: VeilPlayerEngine
