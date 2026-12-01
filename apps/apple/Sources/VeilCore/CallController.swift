@@ -2,6 +2,9 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import LiveKitWebRTC
+#if os(iOS)
+import ReplayKit
+#endif
 
 /// A small Pion-compatible WebRTC client.
 ///
@@ -32,6 +35,9 @@ public final class CallController {
     private var pubRemoteSet = false
     private var subRemoteSet = false
     private var pendingCandidates: [String: [[String: Any]]] = [:]
+    private var screenSource: LKRTCVideoSource?
+    private var screenTrack: LKRTCVideoTrack?
+    private var screenCapturer: LKRTCVideoCapturer?
 
     public init() {}
 
@@ -112,14 +118,68 @@ public final class CallController {
         audioTrack.isEnabled = enabled
     }
 
-    public func setCamera(_ enabled: Bool) throws {
-        guard let videoTrack else { throw CallError.noCamera }
-        videoTrack.isEnabled = enabled
+    public func setCamera(_ enabled: Bool) async throws {
+        if enabled {
+            if videoTrack == nil {
+                guard let factory, let pub else { throw CallError.notConnected }
+                try await startCamera(factory: factory, pub: pub)
+                // A track added after the initial offer needs a fresh offer.
+                publishOffer()
+            }
+            videoTrack?.isEnabled = true
+        } else {
+            videoTrack?.isEnabled = false
+        }
     }
 
-    public func setScreenShare(_ enabled: Bool) throws {
-        if enabled { throw CallError.screenShareUnavailable }
+    public func setScreenShare(_ enabled: Bool) async throws {
+        #if os(iOS)
+        if enabled {
+            guard let factory, let pub else { throw CallError.notConnected }
+            if screenTrack == nil {
+                let source = factory.videoSource()
+                let track = factory.videoTrack(with: source, trackId: "veil-screen")
+                let capturer = LKRTCVideoCapturer(delegate: source)
+                screenSource = source
+                screenTrack = track
+                screenCapturer = capturer
+                pub.add(track, streamIds: ["veil"])
+                publishOffer()
+            }
+            screenTrack?.isEnabled = true
+            startScreenCapture()
+        } else {
+            stopScreenCapture()
+            screenTrack?.isEnabled = false
+        }
+        #else
+        throw CallError.screenShareUnavailable
+        #endif
     }
+
+    #if os(iOS)
+    private func startScreenCapture() {
+        let recorder = RPScreenRecorder.shared()
+        guard recorder.isAvailable else { return }
+        recorder.isMicrophoneEnabled = false
+        recorder.startCapture { [weak self] sample, type, error in
+            guard error == nil, type == .video,
+                  let self,
+                  let source = self.screenSource,
+                  let capturer = self.screenCapturer,
+                  let pixel = CMSampleBufferGetImageBuffer(sample) else { return }
+            let buffer = LKRTCCVPixelBuffer(pixelBuffer: pixel)
+            let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            let frame = LKRTCVideoFrame(buffer: buffer, rotation: ._0,
+                                        timeStampNs: Int64(time * 1_000_000_000))
+            source.capturer(capturer, didCapture: frame)
+        } completionHandler: { _ in }
+    }
+
+    private func stopScreenCapture() {
+        RPScreenRecorder.shared().stopCapture { _ in }
+    }
+    #endif
 
     public func switchCamera() async {
         guard capturer != nil else { return }
@@ -150,6 +210,12 @@ public final class CallController {
         videoTrack = nil
         videoSource = nil
         localCameraTrack = nil
+        #if os(iOS)
+        stopScreenCapture()
+        #endif
+        screenTrack = nil
+        screenSource = nil
+        screenCapturer = nil
         factory = nil
         remoteVideoTracks = []
         model?.bumpCallRevision()

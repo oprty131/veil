@@ -42,3 +42,48 @@ struct EdgeSwipeBack: UIViewRepresentable {
     }
 }
 #endif
+
+/// Attaches the edge gesture to the window, so the message ScrollView cannot
+/// win the gesture race. Place this as a zero-size background while a DM is open.
+struct WindowEdgeBack: UIViewRepresentable {
+    let onBack: () -> Void
+
+    final class EdgeView: UIView {
+        var onBack: (() -> Void)?
+        private var pan: UIScreenEdgePanGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, pan == nil else { return }
+            let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            gesture.edges = .left
+            gesture.cancelsTouchesInView = true
+            window.addGestureRecognizer(gesture)
+            pan = gesture
+        }
+
+        @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
+            guard gesture.state == .ended, let view = gesture.view else { return }
+            let translation = gesture.translation(in: view)
+            if translation.x > 55, abs(translation.y) < 140 {
+                onBack?()
+            }
+        }
+
+        deinit {
+            if let pan { pan.view?.removeGestureRecognizer(pan) }
+        }
+    }
+
+    func makeUIView(context: Context) -> EdgeView {
+        let view = EdgeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.onBack = onBack
+        return view
+    }
+
+    func updateUIView(_ view: EdgeView, context: Context) {
+        view.onBack = onBack
+    }
+}

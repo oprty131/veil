@@ -18,12 +18,11 @@ struct ConversationView: View {
         }
         .background(VeilTheme.background.opacity(0.28))
         #if os(iOS)
-        .overlay(alignment: .leading) {
-            // Discord-style edge swipe: drag from the left edge to leave the DM.
-            EdgeSwipeBack { model.closeConversation() }
-                .frame(width: 24)
-                .ignoresSafeArea()
-        }
+        .background(
+            // Window-level edge gesture: the ScrollView can no longer steal it.
+            WindowEdgeBack { model.closeConversation() }
+                .frame(width: 0, height: 0)
+        )
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerView(conversation: conversation)

@@ -1140,17 +1140,20 @@ public final class AppModel: ObservableObject {
     }
 
     public func toggleCamera() {
-        guard let call = activeCall, call.mode == "video" else { return }
+        guard activeCall != nil else { return }
         let next = !cameraEnabled
         cameraEnabled = next
         Task {
             do { try await callController.setCamera(next) }
-            catch { failCall(error.localizedDescription) }
+            catch {
+                cameraEnabled = !next
+                failCall(error.localizedDescription)
+            }
         }
     }
 
     public func toggleScreenShare() {
-        guard let call = activeCall, call.mode == "video" else { return }
+        guard activeCall != nil else { return }
         let next = !screenSharing
         screenSharing = next
         Task {

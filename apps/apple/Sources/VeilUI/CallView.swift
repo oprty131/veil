@@ -5,6 +5,10 @@ import VeilCore
 
 struct CallView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var deafened = false
+    @State private var noiseSuppression = true
+    @State private var showNonVideo = true
+    @State private var showMyCamera = true
 
     private var title: String { model.selectedConversation?.displayTitle(me: model.me) ?? "Veil call" }
     private var peer: User? { model.selectedConversation?.peer(me: model.me) }
@@ -100,7 +104,7 @@ struct CallView: View {
                 }
             }
 
-            if model.cameraEnabled, let local = model.callController.localCameraTrack {
+            if model.cameraEnabled, showMyCamera, let local = model.callController.localCameraTrack {
                 VStack {
                     HStack {
                         Spacer()
@@ -119,39 +123,96 @@ struct CallView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 12) {
-            CallControl(
-                icon: model.micEnabled ? "mic.fill" : "mic.slash.fill",
-                label: model.micEnabled ? "Mute" : "Unmute",
-                active: model.micEnabled
-            ) { model.toggleMicrophone() }
-            CallControl(
-                icon: model.cameraEnabled ? "video.fill" : "video.slash.fill",
-                label: model.cameraEnabled ? "Camera" : "Camera off",
-                active: model.cameraEnabled
-            ) { model.toggleCamera() }
-            if model.activeCall?.mode == "video" {
-                CallControl(
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                roundControl(
+                    icon: model.cameraEnabled ? "video.fill" : "video.slash.fill",
+                    label: model.cameraEnabled ? "Camera" : "Camera off",
+                    active: model.cameraEnabled
+                ) { model.toggleCamera() }
+                roundControl(
+                    icon: deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    label: "Speaker",
+                    active: !deafened
+                ) { deafened.toggle() }
+                roundControl(
+                    icon: model.micEnabled ? "mic.fill" : "mic.slash.fill",
+                    label: model.micEnabled ? "Mute" : "Unmute",
+                    active: model.micEnabled
+                ) { model.toggleMicrophone() }
+                roundControl(
                     icon: model.screenSharing ? "rectangle.on.rectangle.slash" : "rectangle.on.rectangle",
-                    label: "Share",
+                    label: model.screenSharing ? "Stop" : "Share",
                     active: model.screenSharing
                 ) { model.toggleScreenShare() }
+                Spacer(minLength: 2)
+                Button { Task { await model.endCall() } } label: {
+                    Image(systemName: "phone.down.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 54, height: 54)
+                        .background(Color(red: 1, green: 0.30, blue: 0.36), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("End call")
             }
-            Spacer(minLength: 4)
-            Button { Task { await model.endCall() } } label: {
-                Image(systemName: "phone.down.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .background(Color(red: 1, green: 0.37, blue: 0.42), in: Circle())
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+
+            VStack(spacing: 0) {
+                menuToggle("Deafen", icon: "headphones", isOn: $deafened)
+                menuToggle("Noise Suppression", icon: "waveform", isOn: $noiseSuppression)
+                menuToggle("Show Non-Video Participants", icon: "person.2.fill", isOn: $showNonVideo)
+                menuToggle("Show My Camera", icon: "video.fill", isOn: $showMyCamera)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 18)
+        }
+        .background(
+            LinearGradient(colors: [Color(red: 0.20, green: 0.16, blue: 0.17),
+                                    Color(red: 0.13, green: 0.11, blue: 0.12)],
+                           startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    private func roundControl(icon: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 4) {
+            Button(action: action) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(active ? Color(hex: 0x0B0714) : VeilTheme.text)
+                    .frame(width: 48, height: 48)
+                    .background(active ? Color.white : Color.white.opacity(0.12), in: Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("End call")
+            Text(label)
+                .font(.system(size: 8, weight: .medium, design: .rounded))
+                .foregroundStyle(VeilTheme.muted)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 24)
+        .frame(width: 56)
     }
+
+    private func menuToggle(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(VeilTheme.muted)
+                .frame(width: 22)
+            Text(title)
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(VeilTheme.text)
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(VeilTheme.violet)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+    }
+
 }
 
 private struct CallControl: View {
