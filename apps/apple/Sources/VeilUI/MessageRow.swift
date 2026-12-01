@@ -13,11 +13,7 @@ struct MessageRow: View {
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
-    @GestureState private var replyDrag: CGFloat = 0
-    @AppStorage("veil.reply.direction") private var replyDirection = "leading"
     @State private var gallery: GalleryRequest?
-
-    private var swipeRight: Bool { replyDirection == "leading" }
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
@@ -95,34 +91,9 @@ struct MessageRow: View {
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
         )
         .contentShape(Rectangle())
-        .offset(x: swipeRight ? replyDrag : -replyDrag)
-        .overlay(alignment: swipeRight ? .leading : .trailing) {
-            if replyDrag > 8 {
-                Image(systemName: swipeRight ? "arrowshape.turn.up.left.fill" : "arrowshape.turn.up.right.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(VeilTheme.violet)
-                    .opacity(Double(min(1, replyDrag / 60)))
-                    .padding(.horizontal, 6)
-            }
-        }
-        .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.8), value: replyDrag)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 20)
-                .updating($replyDrag) { value, state, _ in
-                    // Only claim clearly horizontal swipes; a slightly diagonal
-                    // vertical scroll must not animate every visible row.
-                    let dx = swipeRight ? value.translation.width : -value.translation.width
-                    guard dx > 0,
-                          abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                    state = min(dx, 80)
-                }
-                .onEnded { value in
-                    let dx = swipeRight ? value.translation.width : -value.translation.width
-                    if dx > 60, abs(value.translation.width) > abs(value.translation.height) * 1.4 {
-                        model.reply(to: message)
-                    }
-                }
-        )
+        .modifier(ReplySwipeModifier(enabled: message.attachments.count <= 1) {
+            model.reply(to: message)
+        })
         .contextMenu {
             if !deleted {
                 Button {
@@ -316,6 +287,9 @@ struct MessageRow: View {
 
     @ViewBuilder private func replyableAttachment(_ attachment: Attachment) -> some View {
         MediaAttachmentView(attachment: attachment, clientId: message.clientId)
+            .modifier(ReplySwipeModifier(enabled: message.attachments.count > 1) {
+                model.reply(to: message, attachment: attachment)
+            })
             .contextMenu {
                 Button {
                     replyToAttachment(attachment)
@@ -390,6 +364,53 @@ struct MessageRow: View {
                     .foregroundStyle(VeilTheme.muted)
             }
             }
+        }
+    }
+}
+
+/// Swipe-to-reply that can also live on an individual grid cell, so swiping
+/// the 2nd/3rd photo replies to that photo instead of the first one.
+struct ReplySwipeModifier: ViewModifier {
+    let enabled: Bool
+    let onReply: () -> Void
+
+    @AppStorage("veil.reply.direction") private var direction = "leading"
+    @GestureState private var drag: CGFloat = 0
+
+    private var swipeRight: Bool { direction == "leading" }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .offset(x: swipeRight ? drag : -drag)
+                .overlay(alignment: swipeRight ? .leading : .trailing) {
+                    if drag > 8 {
+                        Image(systemName: swipeRight ? "arrowshape.turn.up.left.fill" : "arrowshape.turn.up.right.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(VeilTheme.violet)
+                            .opacity(Double(min(1, drag / 60)))
+                            .padding(.horizontal, 6)
+                    }
+                }
+                .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.8), value: drag)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 20)
+                        .updating($drag) { value, state, _ in
+                            let dx = swipeRight ? value.translation.width : -value.translation.width
+                            guard dx > 0,
+                                  abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
+                            state = min(dx, 80)
+                        }
+                        .onEnded { value in
+                            let dx = swipeRight ? value.translation.width : -value.translation.width
+                            if dx > 60, abs(value.translation.width) > abs(value.translation.height) * 1.4 {
+                                onReply()
+                            }
+                        }
+                )
+        } else {
+            content
         }
     }
 }
