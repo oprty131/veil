@@ -11,17 +11,17 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Shrinks photos before they are uploaded.
+ * Shrinks photos before upload.
  *
- * Phones produce 3–12 MB camera files. The blueprint targets ~150–250 KB per
- * photo, so the longest side is capped at 1600 px and re-encoded at quality 82.
- * GIFs keep their animation, transparent images stay PNG, and anything that
- * cannot be decoded is uploaded untouched. Video, audio and documents are never
- * touched here.
+ * The picked content URI is copied to one local cache file first (some pickers
+ * only allow a limited number of reads), then that local file is downscaled to
+ * 1600 px and JPEG-encoded. Any decode/encoder/OOM failure keeps the original
+ * copy, so a photo always has a real file to upload.
  */
 object AttachmentPrep {
     /** Last compression failure, for diagnostics/tests. */
     @Volatile var lastError: String? = null
+
     private const val MAX_DIMEN = 1600
     private const val SMALL_ENOUGH = 400 * 1024
     private const val QUALITY = 82
@@ -42,65 +42,55 @@ object AttachmentPrep {
         target: File,
         filename: String,
     ): Prepared {
-        if (kind != "image" || mime == "image/gif") {
-            return copyOriginal(context, uri, target, filename, mime)
-        }
-        // Any decoding/OOM/encoder failure must still send the original photo:
-        // on low-RAM phones a 12 MP bitmap can throw OutOfMemoryError, and that
-        // used to leave the whole message stuck as a local bubble.
-        return runCatching { compress(context, uri, target, filename, mime) }
+        // One read from the provider, always produces a usable file.
+        val original = copyOriginal(context, uri, target, filename, mime)
+        if (kind != "image" || mime == "image/gif") return original
+        return runCatching { compress(original.file, filename, mime) }
             .getOrElse { error ->
                 lastError = error.stackTraceToString()
-                copyOriginal(context, uri, target, filename, mime)
+                original
             }
     }
 
-    private fun compress(
-        context: Context,
-        uri: Uri,
-        target: File,
-        filename: String,
-        mime: String,
-    ): Prepared {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: throw IllegalStateException("That file could not be opened")
-
-        val sourceWidth = bounds.outWidth
-        val sourceHeight = bounds.outHeight
+    private fun compress(source: File, filename: String, mime: String): Prepared {
+        val sourceWidth: Int
+        val sourceHeight: Int
+        BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { bounds ->
+            BitmapFactory.decodeFile(source.absolutePath, bounds)
+            sourceWidth = bounds.outWidth
+            sourceHeight = bounds.outHeight
+        }
         if (sourceWidth <= 0 || sourceHeight <= 0) {
-            // Some codecs (HEIC on old releases, odd provider streams) refuse a
-            // bounds-only decode; fall back to the untouched file.
-            return copyOriginal(context, uri, target, filename, mime)
+            return Prepared(source, filename, mime)
         }
-        val sourceBytes = runCatching {
-            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-        }.getOrNull() ?: -1L
-        if (max(sourceWidth, sourceHeight) <= MAX_DIMEN && sourceBytes in 1L..SMALL_ENOUGH.toLong()) {
-            return copyOriginal(context, uri, target, filename, mime)
+        if (max(sourceWidth, sourceHeight) <= MAX_DIMEN && source.length() <= SMALL_ENOUGH) {
+            return Prepared(source, filename, mime)
         }
 
-        val decoded = decodeSampled(context, uri, sourceWidth, sourceHeight)
-            ?: return copyOriginal(context, uri, target, filename, mime)
-        val upright = applyExifRotation(context, uri, decoded)
+        var sample = 1
+        while (max(sourceWidth, sourceHeight) / sample > 2048) sample *= 2
+        val decoded = BitmapFactory.decodeFile(
+            source.absolutePath,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            },
+        ) ?: return Prepared(source, filename, mime)
+
+        val upright = applyExifRotation(source, decoded)
         val scaled = scaleDown(upright)
         val outWidth = scaled.width
         val outHeight = scaled.height
 
-        // Bitmap.hasAlpha() is about the pixel format (ARGB_8888 is always
-        // "alpha capable"), not the pixels. Treating every camera photo as
-        // transparent made us encode a huge lossless PNG, which was larger
-        // than the source and forced the original fallback.
+        // Bitmap.hasAlpha() only means the format can hold alpha; scan pixels
+        // instead. Treating every ARGB_8888 camera photo as transparent made us
+        // encode a giant PNG, which was larger than the source and fell back.
         val transparent = hasTransparency(scaled)
         val extension = if (transparent) "png" else "jpg"
         val outMime = if (transparent) "image/png" else "image/jpeg"
         val base = filename.substringBeforeLast('.', filename).ifEmpty { "photo" }
         val outName = "$base.$extension"
-        // Cache files are prefixed with the client id and index, so two picks
-        // with the same display name never collide.
-        val uniqueBase = target.name.substringBeforeLast('.', target.name)
-        val outFile = File(target.parentFile ?: target.absoluteFile.parentFile, "$uniqueBase.$extension")
+        val outFile = File(source.parentFile, source.nameWithoutExtension + "-small.$extension")
 
         val wrote = runCatching {
             outFile.outputStream().use { stream ->
@@ -112,8 +102,7 @@ object AttachmentPrep {
             }
         }.getOrDefault(false)
 
-        val compressed = wrote && outFile.length() > 0L &&
-            (sourceBytes <= 0 || outFile.length() < sourceBytes)
+        val compressed = wrote && outFile.length() in 1 until source.length()
 
         if (scaled !== upright) scaled.recycle()
         if (upright !== decoded) upright.recycle()
@@ -121,47 +110,18 @@ object AttachmentPrep {
 
         if (!compressed) {
             outFile.delete()
-            return copyOriginal(context, uri, target, filename, mime)
+            return Prepared(source, filename, mime)
         }
+        source.delete()
         return Prepared(outFile, outName, outMime, outWidth, outHeight)
     }
 
-    private fun hasTransparency(bitmap: Bitmap): Boolean {
-        val width = bitmap.width
-        val row = IntArray(width)
-        var y = 0
-        while (y < bitmap.height) {
-            bitmap.getPixels(row, 0, width, 0, y, width, 1)
-            for (pixel in row) {
-                if ((pixel ushr 24) < 255) return true
-            }
-            y += 4
-        }
-        return false
-    }
-
-    private fun decodeSampled(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
-        var sample = 1
-        // Decode close to the target size instead of 2x it; a 12 MP ARGB_8888
-        // bitmap is 48 MB and was enough to break low-RAM Android phones.
-        while (max(width, height) / sample > 2048) sample *= 2
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, options)
-        }
-    }
-
-    private fun applyExifRotation(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
+    private fun applyExifRotation(source: File, bitmap: Bitmap): Bitmap {
         val orientation = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-            }
+            ExifInterface(source.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
         }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
         val matrix = Matrix()
         when (orientation) {
@@ -193,6 +153,20 @@ object AttachmentPrep {
         val height = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
         return runCatching { Bitmap.createScaledBitmap(bitmap, width, height, true) }
             .getOrDefault(bitmap)
+    }
+
+    private fun hasTransparency(bitmap: Bitmap): Boolean {
+        val width = bitmap.width
+        val row = IntArray(width)
+        var y = 0
+        while (y < bitmap.height) {
+            bitmap.getPixels(row, 0, width, 0, y, width, 1)
+            for (pixel in row) {
+                if ((pixel ushr 24) < 255) return true
+            }
+            y += 4
+        }
+        return false
     }
 
     private fun copyOriginal(
