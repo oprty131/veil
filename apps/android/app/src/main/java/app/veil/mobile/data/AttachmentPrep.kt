@@ -83,7 +83,11 @@ object AttachmentPrep {
         val outWidth = scaled.width
         val outHeight = scaled.height
 
-        val transparent = scaled.hasAlpha()
+        // Bitmap.hasAlpha() is about the pixel format (ARGB_8888 is always
+        // "alpha capable"), not the pixels. Treating every camera photo as
+        // transparent made us encode a huge lossless PNG, which was larger
+        // than the source and forced the original fallback.
+        val transparent = hasTransparency(scaled)
         val extension = if (transparent) "png" else "jpg"
         val outMime = if (transparent) "image/png" else "image/jpeg"
         val base = filename.substringBeforeLast('.', filename).ifEmpty { "photo" }
@@ -115,6 +119,20 @@ object AttachmentPrep {
             return copyOriginal(context, uri, target, filename, mime)
         }
         return Prepared(outFile, outName, outMime, outWidth, outHeight)
+    }
+
+    private fun hasTransparency(bitmap: Bitmap): Boolean {
+        val width = bitmap.width
+        val row = IntArray(width)
+        var y = 0
+        while (y < bitmap.height) {
+            bitmap.getPixels(row, 0, width, 0, y, width, 1)
+            for (pixel in row) {
+                if ((pixel ushr 24) < 255) return true
+            }
+            y += 4
+        }
+        return false
     }
 
     private fun decodeSampled(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
