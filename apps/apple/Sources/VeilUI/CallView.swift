@@ -242,7 +242,7 @@ private struct BroadcastPickerSheet: View {
                 .foregroundStyle(VeilTheme.muted)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-            SystemBroadcastPicker(preferredExtension: "app.veil.ios.broadcast")
+            SystemBroadcastPicker(preferredExtension: (Bundle.main.bundleIdentifier ?? "app.veil.ios") + ".broadcast")
                 .frame(width: 230, height: 56)
             Button {
                 model.stopScreenShare()

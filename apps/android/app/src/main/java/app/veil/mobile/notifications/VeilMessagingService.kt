@@ -50,6 +50,7 @@ class VeilMessagingService : FirebaseMessagingService() {
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val sound = settings.getBoolean("notify.sound", false)
         val notification = NotificationCompat.Builder(this, "messages")
             .setSmallIcon(R.drawable.ic_stat_veil)
             .setContentTitle(title)
@@ -59,6 +60,7 @@ class VeilMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setSilent(!sound)
             .build()
         manager.notify(conversationId.hashCode(), notification)
     }

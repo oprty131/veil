@@ -33,6 +33,7 @@ jobs:
           cp -R "$RUNNER_TEMP/VeilIOS.xcarchive/Products/Applications/Veil.app" dist/ios/Payload/
           # The sideloaded IPA must carry the Broadcast Upload Extension inside
           # PlugIns, with no App Group entitlements.
+          ! grep -q application-groups apps/apple/Resources/*.entitlements
           test -d "dist/ios/Payload/Veil.app/PlugIns/VeilBroadcast.appex"
           /usr/libexec/PlistBuddy -c "Print :NSExtension:RPBroadcastProcessMode"             "dist/ios/Payload/Veil.app/PlugIns/VeilBroadcast.appex/Info.plist" | grep -q RPBroadcastProcessModeSampleBuffer
           cd dist/ios

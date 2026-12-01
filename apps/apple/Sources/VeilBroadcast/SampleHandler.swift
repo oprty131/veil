@@ -51,6 +51,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         sessionToken = String(parts[0])
         apiBase = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // The token is single-use configuration, not something to leave in a
+        // system-wide pasteboard after the broadcast starts.
+        UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: false)?.string = nil
         queue.async { [weak self] in self?.loadSessionAndConnect() }
     }
 
