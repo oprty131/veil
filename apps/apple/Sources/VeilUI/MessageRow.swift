@@ -13,7 +13,6 @@ struct MessageRow: View {
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
-    @State private var browser: BrowserTarget?
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
@@ -263,7 +262,7 @@ struct MessageRow: View {
                 if let link = Self.firstLink(text), let destination = URL(string: link) {
                     Button {
                         #if os(iOS)
-                        browser = BrowserTarget(url: destination)
+                        model.openBrowser(destination)
                         #else
                         PlatformLink.open(destination)
                         #endif
@@ -285,7 +284,6 @@ struct MessageRow: View {
             }
             }
         }
-        .veilBrowserCover(item: $browser)
     }
 }
 

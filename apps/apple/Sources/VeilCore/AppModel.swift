@@ -72,6 +72,7 @@ public final class AppModel: ObservableObject {
     private var lastTypingSent: [String: Date] = [:]
     private var typingReset: [String: Task<Void, Never>] = [:]
 
+    @Published public var browserURL: URL?
     public var currentUser: User? { session?.user }
     public var me: String? { session?.user.id }
     public var selectedConversation: Conversation? {
@@ -895,6 +896,10 @@ public final class AppModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func openBrowser(_ url: URL) {
+        browserURL = url
     }
 
     public func closeConversation() {

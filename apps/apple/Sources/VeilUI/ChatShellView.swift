@@ -60,5 +60,9 @@ struct ChatShellView: View {
             SettingsView()
                 .environmentObject(model)
         }
+        .veilBrowserCover(item: Binding(
+            get: { model.browserURL.map { BrowserTarget(url: $0) } },
+            set: { if $0 == nil { model.browserURL = nil } }
+        ))
     }
 }

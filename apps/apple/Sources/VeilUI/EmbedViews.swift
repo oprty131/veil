@@ -55,7 +55,6 @@ struct EmbedCard: View {
     @State private var playing = false
     @State private var poster: CGImage?
     @State private var aspect: CGFloat = 16.0 / 9.0
-    @State private var browser: BrowserTarget?
     private var cardWidth: CGFloat {
         let ratio = min(max(aspect, 0.5), 2.2)
         let height = 300 / ratio
@@ -119,7 +118,7 @@ struct EmbedCard: View {
                 // No separate "Open link" button: the URL chip is the link.
                 Button {
                     #if os(iOS)
-                    browser = BrowserTarget(url: destination)
+                    model.openBrowser(destination)
                     #else
                     PlatformLink.open(destination)
                     #endif
@@ -135,7 +134,6 @@ struct EmbedCard: View {
                 .buttonStyle(.plain)
             }
         }
-        .veilBrowserCover(item: $browser)
         .task(id: url) {
             info = await model.resolveEmbed(url)
             loading = false
