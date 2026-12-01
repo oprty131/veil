@@ -6,6 +6,9 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.projection.MediaProjection
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import livekit.org.webrtc.AudioSource
 import livekit.org.webrtc.AudioTrack
 import livekit.org.webrtc.Camera1Enumerator
@@ -31,8 +34,10 @@ import livekit.org.webrtc.VideoSource
 import livekit.org.webrtc.VideoTrack
 import livekit.org.webrtc.audio.JavaAudioDeviceModule
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -54,6 +59,14 @@ class CallManager(
     private val onTracksChanged: () -> Unit,
 ) {
     data class RemoteVideo(val name: String, val track: VideoTrack)
+
+    // WebRTC's Camera1/Camera2 sessions create a Handler without an explicit
+    // Looper. Running the factory/capturer setup on Dispatchers.Default (which
+    // has no Looper) made those constructors throw and crashed calls. All
+    // signaling/media setup now lives on this dedicated Looper thread.
+    private val webRTCThread = HandlerThread("VeilWebRTC").apply { start() }
+    val dispatcher: CoroutineDispatcher = webRTCThread.looper.asCoroutineDispatcher()
+    private val webRTCHandler = Handler(webRTCThread.looper)
 
     private var callId: String? = null
     private var factory: PeerConnectionFactory? = null
@@ -80,9 +93,9 @@ class CallManager(
     @Volatile private var subRemoteSet = false
     private val pendingCandidates = mutableMapOf<String, MutableList<IceCandidate>>()
 
-    var localVideo: VideoTrack? = null
+    @Volatile var localVideo: VideoTrack? = null
         private set
-    var remoteVideos: List<RemoteVideo> = emptyList()
+    @Volatile var remoteVideos: List<RemoteVideo> = emptyList()
         private set
     val eglContext: EglBase.Context? get() = eglBase?.eglBaseContext
     val currentCallId: String? get() = callId
@@ -116,6 +129,10 @@ class CallManager(
     }
 
     fun onSignal(id: String, data: JSONObject) {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { onSignal(id, data) }
+            return
+        }
         if (id != callId) return
         when (data.optString("type")) {
             "joined" -> {
@@ -190,6 +207,10 @@ class CallManager(
     }
 
     fun switchCamera() {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { switchCamera() }
+            return
+        }
         val current = capturer ?: return
         current.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
             override fun onCameraSwitchDone(isFrontFacing: Boolean) = Unit
@@ -198,6 +219,7 @@ class CallManager(
     }
 
     fun setScreenShare(enabled: Boolean, permissionData: Intent? = null): Boolean {
+        if (Looper.myLooper() != webRTCHandler.looper) return false
         if (!enabled) {
             runCatching { screenCapturer?.stopCapture() }
             runCatching { screenCapturer?.dispose() }
@@ -236,6 +258,10 @@ class CallManager(
     }
 
     fun disconnect() {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { disconnect() }
+            return
+        }
         joinTimeout?.cancel()
         joinTimeout = null
         val id = callId

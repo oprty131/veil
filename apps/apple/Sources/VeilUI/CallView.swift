@@ -1,7 +1,9 @@
 import SwiftUI
 import LiveKitWebRTC
 import QuartzCore
+#if os(iOS)
 import ReplayKit
+#endif
 import VeilCore
 
 struct CallView: View {
@@ -32,11 +34,7 @@ struct CallView: View {
         .onChange(of: model.screenSharing) { sharing in
             if sharing { showBroadcastPicker = true }
         }
-        .sheet(isPresented: $showBroadcastPicker) {
-            BroadcastPickerSheet(model: model)
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-        }
+        .veilBroadcastPicker(isPresented: $showBroadcastPicker, model: model)
         .sheet(isPresented: $showCallMenu) {
             CallMenuSheet(
                 deafened: $deafened,
@@ -227,6 +225,7 @@ struct CallView: View {
 
 }
 
+#if os(iOS)
 private struct BroadcastPickerSheet: View {
     @ObservedObject var model: AppModel
 
@@ -275,6 +274,8 @@ private struct SystemBroadcastPicker: UIViewRepresentable {
         uiView.preferredExtension = preferredExtension
     }
 }
+
+#endif
 
 private struct CallMenuSheet: View {
     @Binding var deafened: Bool
@@ -470,3 +471,19 @@ private struct VeilVideoView: NSViewRepresentable {
     }
 }
 #endif
+
+
+private extension View {
+    @ViewBuilder
+    func veilBroadcastPicker(isPresented: Binding<Bool>, model: AppModel) -> some View {
+        #if os(iOS)
+        self.sheet(isPresented: isPresented) {
+            BroadcastPickerSheet(model: model)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        #else
+        self
+        #endif
+    }
+}

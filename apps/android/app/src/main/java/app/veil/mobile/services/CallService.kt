@@ -61,6 +61,8 @@ class CallService : Service() {
                     startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                 } catch (error: RuntimeException) {
                     android.util.Log.e("CallService", "foreground start failed", error)
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
             }
         } else {

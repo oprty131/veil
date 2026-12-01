@@ -1260,10 +1260,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 screenSharing = false
                 callStatus = "connecting"
                 val servers = iceServersFor(call.id)
-                // PeerConnectionFactory, EglBase and camera setup are heavy;
-                // doing them on the main thread froze the call screen.
-                withContext(Dispatchers.Default) {
-                    callManager?.connect(call.id, call.mode == "video", servers)
+                // WebRTC needs a Looper thread for its camera sessions and
+                // factory callbacks. Dispatchers.Default has no Looper and
+                // crashed the call as soon as it opened the camera.
+                callManager?.let { manager ->
+                    withContext(manager.dispatcher) {
+                        manager.connect(call.id, call.mode == "video", servers)
+                    }
                 }
             }.onFailure { failure ->
                 callError = messageOf(failure)
@@ -1296,8 +1299,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 cameraEnabled = accepted.mode == "video"
                 screenSharing = false
                 val servers = iceServersFor(accepted.id)
-                withContext(Dispatchers.Default) {
-                    callManager?.connect(accepted.id, accepted.mode == "video", servers)
+                callManager?.let { manager ->
+                    withContext(manager.dispatcher) {
+                        manager.connect(accepted.id, accepted.mode == "video", servers)
+                    }
                 }
             }.onFailure { failure ->
                 callError = messageOf(failure)
@@ -1342,7 +1347,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val next = !cameraEnabled
         cameraEnabled = next
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.Default) { callManager?.setCamera(next) } }
+            runCatching {
+                callManager?.let { manager ->
+                    withContext(manager.dispatcher) { manager.setCamera(next) }
+                }
+            }
                 .onFailure {
                     cameraEnabled = false
                     callError = messageOf(it)
@@ -1371,7 +1380,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             runCatching {
-                val changed = callManager?.setScreenShare(next, permissionData) ?: false
+                val changed = callManager?.let { manager ->
+                    withContext(manager.dispatcher) { manager.setScreenShare(next, permissionData) }
+                } ?: false
                 if (!changed) throw IllegalStateException("Screen sharing could not start on this device.")
                 screenSharing = next
                 callRevision++
