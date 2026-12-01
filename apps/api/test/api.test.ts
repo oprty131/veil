@@ -303,19 +303,22 @@ test("chat: conversations, messages, idempotency, receipts", async () => {
   assert.ok(deleted.deletedAt);
   assert.deepEqual(deleted.body, {});
 
-  const updatedHistory = await api(
-    "/v1/conversations/" + conv.id + "/messages?limit=10&before=" + page.messages[0].seq,
-    { token: bob.accessToken },
-  );
-  assert.deepEqual(updatedHistory.messages[0].body, {});
-  assert.ok(updatedHistory.messages[0].deletedAt, "edited/deleted history cache is invalidated");
+  // Hard delete: the row is gone from the database, not a "deleted" tombstone.
+  const gone = await fetch(base + "/v1/messages/" + first.message.id, {
+    headers: { authorization: "Bearer " + alice.accessToken },
+  });
+  assert.equal(gone.status, 404);
 
   await api("/v1/conversations/" + conv.id + "/messages", {
     token: alice.accessToken,
     body: { clientId: randomUUID(), type: "text", body: { text: "cache invalidation check" } },
   });
-  const refreshedLatest = await api("/v1/conversations/" + conv.id + "/messages?limit=3", { token: bob.accessToken });
+  const refreshedLatest = await api("/v1/conversations/" + conv.id + "/messages?limit=10", { token: bob.accessToken });
   assert.equal(refreshedLatest.messages.at(-1).body.text, "cache invalidation check");
+  assert.ok(
+    !refreshedLatest.messages.some((message: any) => message.id === first.message.id),
+    "hard-deleted message must not be returned in history",
+  );
 
   const outsider = await api("/v1/auth/register", {
     body: { username: prefix + "_eve", password: "password-123", displayName: "Eve", device: device("web") },
@@ -335,14 +338,16 @@ test("chat: conversations, messages, idempotency, receipts", async () => {
 });
 
 test("media: upload, download, membership enforcement", async () => {
-  const alice = await api("/v1/auth/login", {
-    body: { username: prefix + "_alice", password: "password-123", device: device("iPhone2") },
+  const alice = await api("/v1/auth/register", {
+    body: { username: prefix + "_media_alice", password: "password-123", displayName: "Alice M", device: device("iPhone2") },
   });
-  const bob = await api("/v1/auth/login", {
-    body: { username: prefix + "_bob", password: "password-123", device: device("Pixel2") },
+  const bob = await api("/v1/auth/register", {
+    body: { username: prefix + "_media_bob", password: "password-123", displayName: "Bob M", device: device("Pixel2") },
   });
-  const convs = await api("/v1/conversations", { token: alice.accessToken });
-  const conv = convs.find((c: any) => c.kind === "direct");
+  const conv = await api("/v1/conversations", {
+    token: alice.accessToken,
+    body: { kind: "direct", memberIds: [bob.user.id] },
+  });
 
   const form = new FormData();
   form.set("file", new Blob([Buffer.from("hello file bytes")], { type: "text/plain" }), "note.txt");
@@ -361,8 +366,8 @@ test("media: upload, download, membership enforcement", async () => {
   assert.equal(download.status, 200);
   assert.equal(await download.text(), "hello file bytes");
 
-  const outsider = await api("/v1/auth/login", {
-    body: { username: prefix + "_eve", password: "password-123", device: device("web2") },
+  const outsider = await api("/v1/auth/register", {
+    body: { username: prefix + "_media_eve", password: "password-123", displayName: "Eve M", device: device("web2") },
   });
   const denied = await fetch(base + uploaded.url, { headers: { authorization: "Bearer " + outsider.accessToken } });
   assert.equal(denied.status, 403);

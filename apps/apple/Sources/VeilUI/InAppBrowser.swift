@@ -176,8 +176,10 @@ private struct BrowserWebView: NSViewRepresentable {
 
 /// Identifiable wrapper so `.sheet(item:)` can present a URL.
 struct BrowserTarget: Identifiable {
-    let id = UUID()
     let url: URL
+    /// Stable identity: a fresh UUID on every SwiftUI body pass made
+    /// `fullScreenCover(item:)` think the item changed and refuse to present.
+    var id: String { url.absoluteString }
 }
 
 
