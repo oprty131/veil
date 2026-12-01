@@ -100,9 +100,6 @@ struct MediaGrid: View {
         )
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .modifier(ReplySwipeModifier(enabled: onReply != nil) {
-            onReply?(attachment)
-        })
         .contextMenu {
             if let onReply, attachment.isImage || attachment.isVideo {
                 Button {

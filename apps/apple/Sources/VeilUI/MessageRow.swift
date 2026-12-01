@@ -91,7 +91,7 @@ struct MessageRow: View {
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
         )
         .contentShape(Rectangle())
-        .modifier(ReplySwipeModifier(enabled: message.attachments.count <= 1) {
+        .modifier(ReplySwipeModifier(enabled: true) {
             model.reply(to: message)
         })
         .contextMenu {
@@ -287,9 +287,6 @@ struct MessageRow: View {
 
     @ViewBuilder private func replyableAttachment(_ attachment: Attachment) -> some View {
         MediaAttachmentView(attachment: attachment, clientId: message.clientId)
-            .modifier(ReplySwipeModifier(enabled: message.attachments.count > 1) {
-                model.reply(to: message, attachment: attachment)
-            })
             .contextMenu {
                 Button {
                     replyToAttachment(attachment)

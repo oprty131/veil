@@ -19,19 +19,9 @@ struct ConversationView: View {
         .background(VeilTheme.background.opacity(0.28))
         #if os(iOS)
         .overlay(alignment: .leading) {
-            // Discord-style edge swipe: drag from the left side of the screen
-            // to leave the DM without hunting for the back chevron.
-            Color.clear
-                .frame(width: 20)
-                .contentShape(Rectangle())
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 12).onEnded { value in
-                        if value.translation.width > 70,
-                           abs(value.translation.height) < 90 {
-                            model.closeConversation()
-                        }
-                    }
-                )
+            // Discord-style edge swipe: drag from the left edge to leave the DM.
+            EdgeSwipeBack { model.closeConversation() }
+                .frame(width: 24)
                 .ignoresSafeArea()
         }
         #endif
