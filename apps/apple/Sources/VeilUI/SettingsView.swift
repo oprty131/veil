@@ -5,6 +5,7 @@ import VeilCore
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var confirmSignOut = false
     @State private var avatarItem: PhotosPickerItem?
@@ -288,7 +289,13 @@ struct SettingsView: View {
                 #if os(iOS)
                 Divider().overlay(VeilTheme.border).padding(.vertical, 4)
                 Button {
-                    Task { await model.requestCameraPermission() }
+                    if model.cameraPermissionDenied {
+                        #if os(iOS)
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        #endif
+                    } else {
+                        Task { await model.requestCameraPermission() }
+                    }
                 } label: {
                     HStack {
                         Image(systemName: "camera.fill")
