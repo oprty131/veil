@@ -325,6 +325,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: - Teardown
 
     private func stopEverything() {
+        if !failed, started { sendSignal(["type": "leave"]) }
         failed = true
         pollTimer?.cancel()
         pollTimer = nil
