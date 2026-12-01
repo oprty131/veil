@@ -315,11 +315,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (task.isSuccessful) {
                     registerPushToken(task.result)
                 } else {
-                    setPushStatus("FCM unavailable: " + (task.exception?.message ?: "unknown error"))
+                    updatePushStatus("FCM unavailable: " + (task.exception?.message ?: "unknown error"))
                 }
             }
         }.onFailure {
-            setPushStatus("FCM unavailable: " + messageOf(it))
+            updatePushStatus("FCM unavailable: " + messageOf(it))
         }
         settings.getString("push.token", null)?.let(::registerPushToken)
         settings.getString("push.relay", null)?.let { registerPushToken(it, relay = true) }
@@ -950,14 +950,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             result.onSuccess {
-                setPushStatus(if (isRelay) "Relay registered" else "FCM registered")
+                updatePushStatus(if (isRelay) "Relay registered" else "FCM registered")
             }.onFailure {
-                setPushStatus("Push registration failed: " + messageOf(it))
+                updatePushStatus("Push registration failed: " + messageOf(it))
             }
         }
     }
 
-    private fun setPushStatus(value: String) {
+    private fun updatePushStatus(value: String) {
         pushStatus = value
         settings.edit().putString("push.status", value).apply()
     }

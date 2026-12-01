@@ -21,6 +21,20 @@ class VeilApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                java.io.File(filesDir, "last_crash.txt").writeText(
+                    "Veil crash at " + java.util.Date().toString() + "\n" +
+                        android.util.Log.getStackTraceString(error) + "\n",
+                )
+            }
+            if (previousHandler != null) {
+                previousHandler.uncaughtException(thread, error)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }
         // Explicit initialization is a safety net for OEMs/build types where
         // the generated FirebaseInitProvider did not run; without this the
         // FCM token request throws and Android never registers a push token.

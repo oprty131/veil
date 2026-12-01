@@ -423,6 +423,28 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 checked = model.phoneCalls,
             ) { model.changePhoneCalls(it) }
 
+            if (java.io.File(context.filesDir, "last_crash.txt").exists()) {
+                TextButton(
+                    onClick = {
+                        val file = java.io.File(context.filesDir, "last_crash.txt")
+                        val text = runCatching { file.readText() }.getOrDefault("Veil crash log")
+                        context.startActivity(
+                            android.content.Intent.createChooser(
+                                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Veil crash log")
+                                    putExtra(android.content.Intent.EXTRA_TEXT, text)
+                                },
+                                "Share crash log",
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Share last crash log", color = VeilMuted, fontSize = 10.sp)
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = VeilBorder)
             TextButton(

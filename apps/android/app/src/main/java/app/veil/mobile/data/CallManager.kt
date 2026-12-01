@@ -68,6 +68,12 @@ class CallManager(
     private val webRTCHandler = Handler(webRTCThread.looper)
     val dispatcher: CoroutineDispatcher = webRTCHandler.asCoroutineDispatcher()
 
+    init {
+        // Native WebRTC initialization is safest on the main thread; only the
+        // peer connections and camera sessions need the dedicated Looper.
+        ensurePeerFactoryInitialized()
+    }
+
     private var callId: String? = null
     private var factory: PeerConnectionFactory? = null
     private var audioModule: JavaAudioDeviceModule? = null
@@ -324,16 +330,7 @@ class CallManager(
         onTracksChanged()
     }
 
-    private fun initialize(video: Boolean) {
-        // A revoked microphone grant makes the native audio module abort the
-        // process instead of throwing. Fail with a readable status instead.
-        if (androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.RECORD_AUDIO,
-            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            throw IllegalStateException("Microphone access is needed for calls.")
-        }
+    private fun ensurePeerFactoryInitialized() {
         synchronized(initLock) {
             if (!initialized) {
                 PeerConnectionFactory.initialize(
@@ -344,6 +341,19 @@ class CallManager(
                 initialized = true
             }
         }
+    }
+
+    private fun initialize(video: Boolean) {
+        // A revoked microphone grant makes the native audio module abort the
+        // process instead of throwing. Fail with a readable status instead.
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.RECORD_AUDIO,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            throw IllegalStateException("Microphone access is needed for calls.")
+        }
+        ensurePeerFactoryInitialized()
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager?.isSpeakerphoneOn = true
