@@ -288,14 +288,26 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val mode = pendingMode
         pendingMode = null
-        if (mode != null && grants.filterKeys { it != Manifest.permission.BLUETOOTH_CONNECT }.values.all { it }) model.startCall(mode)
+        // CALL_PHONE and BLUETOOTH_CONNECT are optional: a denied CALL_PHONE
+        // still falls back to the system dialer, and Bluetooth is only a
+        // routing preference. Never block a call on them.
+        val optional = setOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.CALL_PHONE)
+        if (mode != null && grants.filterKeys { it !in optional }.values.all { it }) model.startCall(mode)
         else if (mode != null) model.error = "Microphone and camera access are needed for native calls."
     }
     fun requestCall(mode: String) {
+        val numericPeer = conversation.peer(model.me)?.username?.trim()
+            ?.matches(Regex("^\\+?[0-9]{6,}$")) == true
         val needed = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            if (mode == "video") add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+            if (model.phoneCalls && mode == "audio" && numericPeer) {
+                // Direct system-phone calling. If the user declines this,
+                // AppModel falls back to ACTION_DIAL, which still works.
+                add(Manifest.permission.CALL_PHONE)
+            } else {
+                add(Manifest.permission.RECORD_AUDIO)
+                if (mode == "video") add(Manifest.permission.CAMERA)
+                if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
         }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isEmpty()) model.startCall(mode) else {
             pendingMode = mode

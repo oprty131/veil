@@ -43,8 +43,11 @@ android {
             // all four ABIs for emulators.
             ndk { abiFilters += listOf("arm64-v8a") }
         }
+        // Keep the production application id for debug builds too. Firebase's
+        // google-services.json only registers app.veil.mobile, and a ".debug"
+        // suffix made processDebugGoogleServices fail the whole CI build.
         debug {
-            applicationIdSuffix = ".debug"
+            isMinifyEnabled = false
         }
     }
 

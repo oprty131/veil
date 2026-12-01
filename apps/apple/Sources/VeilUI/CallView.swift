@@ -1,6 +1,7 @@
 import SwiftUI
 import LiveKitWebRTC
 import QuartzCore
+import ReplayKit
 import VeilCore
 
 struct CallView: View {
@@ -9,6 +10,8 @@ struct CallView: View {
     @State private var noiseSuppression = true
     @State private var showNonVideo = true
     @State private var showMyCamera = true
+    @State private var showCallMenu = false
+    @State private var showBroadcastPicker = false
 
     private var title: String { model.selectedConversation?.displayTitle(me: model.me) ?? "Veil call" }
     private var peer: User? { model.selectedConversation?.peer(me: model.me) }
@@ -26,6 +29,24 @@ struct CallView: View {
             }
         }
         .transition(.opacity)
+        .onChange(of: model.screenSharing) { sharing in
+            if sharing { showBroadcastPicker = true }
+        }
+        .sheet(isPresented: $showBroadcastPicker) {
+            BroadcastPickerSheet(model: model)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCallMenu) {
+            CallMenuSheet(
+                deafened: $deafened,
+                noiseSuppression: $noiseSuppression,
+                showNonVideo: $showNonVideo,
+                showMyCamera: $showMyCamera
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private var header: some View {
@@ -159,19 +180,24 @@ struct CallView: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
 
-            ScrollView {
-                VStack(spacing: 0) {
-                    menuToggle("Deafen", icon: "headphones", isOn: $deafened)
-                    menuToggle("Noise Suppression", icon: "waveform", isOn: $noiseSuppression)
-                    menuToggle("Show Non-Video Participants", icon: "person.2.fill", isOn: $showNonVideo)
-                    menuToggle("Show My Camera", icon: "video.fill", isOn: $showMyCamera)
+            Button { showCallMenu = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(VeilTheme.muted)
+                    Text("Call menu")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(VeilTheme.text)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(VeilTheme.muted)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .scrollIndicators(.visible)
-            .frame(maxHeight: 220)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .buttonStyle(.plain)
             .padding(.horizontal, 14)
             .padding(.bottom, 18)
         }
@@ -199,6 +225,96 @@ struct CallView: View {
         .frame(width: 56)
     }
 
+}
+
+private struct BroadcastPickerSheet: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "rectangle.inset.filled.and.person.filled")
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(VeilTheme.violet)
+            Text("Share your whole screen")
+                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .foregroundStyle(VeilTheme.text)
+            Text("Tap the button below, then choose **Veil Broadcast**. Veil keeps sharing while you switch apps or lock the screen.")
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(VeilTheme.muted)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            SystemBroadcastPicker(preferredExtension: "app.veil.ios.broadcast")
+                .frame(width: 230, height: 56)
+            Button {
+                model.stopScreenShare()
+            } label: {
+                Text("Stop sharing")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.48))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(red: 0.17, green: 0.14, blue: 0.15))
+    }
+}
+
+private struct SystemBroadcastPicker: UIViewRepresentable {
+    let preferredExtension: String
+
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let view = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 230, height: 56))
+        view.preferredExtension = preferredExtension
+        view.showsMicrophoneButton = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {
+        uiView.preferredExtension = preferredExtension
+    }
+}
+
+private struct CallMenuSheet: View {
+    @Binding var deafened: Bool
+    @Binding var noiseSuppression: Bool
+    @Binding var showNonVideo: Bool
+    @Binding var showMyCamera: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Call menu")
+                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .foregroundStyle(VeilTheme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 6)
+            Text("Voice and video settings")
+                .font(.system(size: 11, design: .rounded))
+                .foregroundStyle(VeilTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+            Divider().overlay(VeilTheme.border)
+            // Discord-style sheet: it opens at medium height and scrolls when
+            // the device is short or the list grows.
+            ScrollView {
+                VStack(spacing: 0) {
+                    menuToggle("Deafen", icon: "headphones", isOn: $deafened)
+                    menuToggle("Noise Suppression", icon: "waveform", isOn: $noiseSuppression)
+                    menuToggle("Show Non-Video Participants", icon: "person.2.fill", isOn: $showNonVideo)
+                    menuToggle("Show My Camera", icon: "video.fill", isOn: $showMyCamera)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .scrollIndicators(.visible)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
     private func menuToggle(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -214,9 +330,8 @@ struct CallView: View {
                 .tint(VeilTheme.violet)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.vertical, 11)
     }
-
 }
 
 private struct CallControl: View {

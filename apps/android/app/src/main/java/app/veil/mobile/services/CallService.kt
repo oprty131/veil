@@ -50,7 +50,19 @@ class CallService : Service() {
             if (screen) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
-            startForeground(NOTIFICATION_ID, notification, types)
+            // Some OEM builds reject the mediaProjection/camera type even after
+            // the runtime grant. Falling back keeps the voice call alive
+            // instead of crashing the process from onStartCommand.
+            try {
+                startForeground(NOTIFICATION_ID, notification, types)
+            } catch (error: RuntimeException) {
+                android.util.Log.w("CallService", "typed foreground start failed; retrying microphone only", error)
+                try {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } catch (error: RuntimeException) {
+                    android.util.Log.e("CallService", "foreground start failed", error)
+                }
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

@@ -1,13 +1,16 @@
 package app.veil.mobile.data
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -120,6 +123,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var notifySound by mutableStateOf(settings.getBoolean("notify.sound", false))
         private set
     var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", false))
+        private set
+    /** Optional ntfy/Bark URL that works even when Android kills the process. */
+    var pushRelay by mutableStateOf(settings.getString("push.relay", "").orEmpty())
         private set
     var replyingTo by mutableStateOf<Message?>(null)
         private set
@@ -303,6 +309,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
         }
         settings.getString("push.token", null)?.let(::registerPushToken)
+        settings.getString("push.relay", null)?.let { registerPushToken(it, relay = true) }
         if (selectedId == null) {
             conversations.firstOrNull()?.let {
                 selectedId = it.id
@@ -896,10 +903,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         phoneCalls = enabled
     }
 
-    /** Register the FCM token so notifications arrive when the process is dead. */
-    fun registerPushToken(token: String) {
+    fun changePushRelay(value: String) {
+        val trimmed = value.trim()
+        settings.edit().putString("push.relay", trimmed).apply()
+        pushRelay = trimmed
+        if (trimmed.isNotEmpty()) registerPushToken(trimmed, relay = true)
+    }
+
+    /**
+     * Register either the FCM token or a user-supplied ntfy/Bark relay. Both
+     * survive process death; the relay also works when Firebase credentials
+     * are unavailable on the self-hosted API.
+     */
+    fun registerPushToken(token: String, relay: Boolean = false) {
         if (token.isBlank()) return
-        settings.edit().putString("push.token", token).apply()
+        settings.edit().putString(if (relay) "push.relay" else "push.token", token).apply()
         val current = session ?: return
         Thread {
             runCatching {
@@ -915,7 +933,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val body = JSONObject()
                     .put("deviceId", current.deviceId)
                     .put("token", token)
-                    .put("platform", "android")
+                    .put("platform", if (relay) "relay" else "android")
                 connection.outputStream.use { it.write(body.toString().toByteArray()) }
                 connection.responseCode
                 connection.disconnect()
@@ -1203,9 +1221,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (phoneCalls && mode == "audio") {
             val number = conversation.peer(me)?.username?.trim()
             if (number != null && Regex("^\\+?[0-9]{6,}$").matches(number)) {
+                val app = getApplication<Application>()
+                // With CALL_PHONE the system phone app places the call
+                // directly; otherwise ACTION_DIAL still opens the dialer with
+                // the number filled in. Both are fully free system calls.
+                val direct = ContextCompat.checkSelfPermission(app, Manifest.permission.CALL_PHONE) ==
+                    PackageManager.PERMISSION_GRANTED
                 runCatching {
-                    getApplication<Application>().startActivity(
-                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number"))
+                    app.startActivity(
+                        Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:$number"))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
                 }
@@ -1319,7 +1343,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         cameraEnabled = next
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.Default) { callManager?.setCamera(next) } }
-                .onFailure { callError = messageOf(it) }
+                .onFailure {
+                    cameraEnabled = false
+                    callError = messageOf(it)
+                }
         }
     }
 

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -219,6 +220,8 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     var displayEdit by remember { mutableStateOf(model.currentUser?.displayName.orEmpty()) }
     var usernameEdit by remember { mutableStateOf(model.currentUser?.username.orEmpty()) }
     var profileSaving by remember { mutableStateOf(false) }
+    var relayEdit by remember { mutableStateOf(model.pushRelay) }
+    var showRelayEdit by remember { mutableStateOf(false) }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadAvatar(uri)
     }
@@ -364,6 +367,30 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 checked = model.notifySound,
             ) { model.changeNotifySound(it) }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(VeilElevated.copy(alpha = 0.5f))
+                    .clickable { relayEdit = model.pushRelay; showRelayEdit = true }
+                    .padding(11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Notifications, contentDescription = null, tint = VeilMuted, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Push relay (optional)", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        model.pushRelay.ifBlank { "ntfy or Bark URL for force-quit delivery" },
+                        color = VeilMuted,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text("Edit", color = VeilViolet, fontSize = 10.sp)
+            }
+
             SettingToggle(
                 icon = Icons.Outlined.Call,
                 title = "Use phone dialer for calls",
@@ -390,6 +417,43 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 fontSize = 8.sp,
             )
         }
+    }
+    if (showRelayEdit) {
+        AlertDialog(
+            onDismissRequest = { showRelayEdit = false },
+            containerColor = VeilPanel,
+            title = { Text("Push relay", color = VeilText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste an ntfy topic URL or a Bark URL. It is called by the Veil API when a message arrives, so it keeps working after Android force-stops Veil.",
+                        color = VeilMuted,
+                        fontSize = 11.sp,
+                    )
+                    OutlinedTextField(
+                        value = relayEdit,
+                        onValueChange = { relayEdit = it },
+                        singleLine = true,
+                        placeholder = { Text("https://ntfy.sh/your-topic", color = VeilMuted, fontSize = 11.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = VeilViolet,
+                            unfocusedBorderColor = VeilBorder,
+                            focusedTextColor = VeilText,
+                            unfocusedTextColor = VeilText,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.changePushRelay(relayEdit)
+                    showRelayEdit = false
+                }) { Text("Save", color = VeilViolet) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRelayEdit = false }) { Text("Cancel", color = VeilMuted) }
+            },
+        )
     }
 }
 

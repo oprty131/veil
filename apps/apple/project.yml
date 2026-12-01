@@ -117,6 +117,27 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: app.veil.ios.uitests
         TEST_TARGET_NAME: VeilIOS
+  VeilBroadcast:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/VeilBroadcast
+    settings:
+      base:
+        INFOPLIST_FILE: Resources/Info-Broadcast.plist
+        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.ios.broadcast
+        PRODUCT_NAME: VeilBroadcast
+        MARKETING_VERSION: "3.3.1"
+        CURRENT_PROJECT_VERSION: "3301"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_ENTITLEMENTS: Resources/Veil-Broadcast.entitlements
+    dependencies:
+      - package: WebRTC
+        product: LiveKitWebRTC
+
   VeilIOS:
     type: application
     platform: iOS
@@ -129,6 +150,8 @@ targets:
       - target: VeilUIIOS
         embed: true
       - target: VeilCoreIOS
+        embed: true
+      - target: VeilBroadcast
         embed: true
       - package: WebRTC
         product: LiveKitWebRTC

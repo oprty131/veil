@@ -17,6 +17,7 @@ import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerMediaRoutes } from "./routes/media.js";
 import { registerEmbedRoutes } from "./routes/embed.js";
 import { registerMessageRoutes } from "./routes/messages.js";
+import { registerScreenRoutes } from "./routes/screen.js";
 import { registerMiscRoutes } from "./routes/misc.js";
 import { registerServerRoutes } from "./routes/servers.js";
 import { registerWebRoutes } from "./routes/web.js";
@@ -74,6 +75,7 @@ export async function buildServer(): Promise<Server> {
   registerEmbedRoutes(app, { cache });
   registerMediaRoutes(app, { cache });
   registerCallRoutes(app, { cache, hub });
+  registerScreenRoutes(app, { cache });
   registerInternalRoutes(app, { hub });
   registerWebsocket(app, { cache, hub });
 

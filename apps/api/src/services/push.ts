@@ -179,10 +179,12 @@ async function sendFcm(
         },
         body: JSON.stringify({
           message: {
+            // Data-only so VeilMessagingService always builds the notification
+            // itself (custom channel, tap target and conversation id), even
+            // when Android would otherwise auto-display a notification block.
             token,
-            notification: { title: payload.title.slice(0, 120), body: payload.body.slice(0, 400) },
             data,
-            android: { priority: "HIGH", notification: { channel_id: "messages" } },
+            android: { priority: "HIGH", ttl: "3600s" },
           },
         }),
       },

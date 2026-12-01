@@ -1,5 +1,6 @@
 import SwiftUI
 import BackgroundTasks
+import Intents
 import VeilCore
 import VeilUI
 
@@ -11,8 +12,37 @@ struct VeilIOSApp: App {
         WindowGroup {
             RootView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onContinueUserActivity("INStartCallIntent") { activity in
+                    startCall(from: activity)
+                }
+                .onContinueUserActivity("INStartAudioCallIntent") { activity in
+                    startCall(from: activity)
+                }
+                .onContinueUserActivity("INStartVideoCallIntent") { activity in
+                    startCall(from: activity)
+                }
         }
     }
+}
+
+/// Handles Phone > Recents redials and Siri "Call <name> on Veil" requests.
+@MainActor
+private func startCall(from activity: NSUserActivity) {
+    guard let intent = activity.interaction?.intent else { return }
+    let handles: [INPersonHandle] = {
+        if let call = intent as? INStartCallIntent {
+            return call.contacts?.compactMap(\.personHandle) ?? []
+        }
+        if let call = intent as? INStartAudioCallIntent {
+            return call.contacts?.compactMap(\.personHandle) ?? []
+        }
+        if let call = intent as? INStartVideoCallIntent {
+            return call.contacts?.compactMap(\.personHandle) ?? []
+        }
+        return []
+    }()
+    guard let value = handles.compactMap(\.value).first else { return }
+    Task { await AppModel.shared.startCall(withHandle: value) }
 }
 
 /// Registers the background refresher so local notifications can still be

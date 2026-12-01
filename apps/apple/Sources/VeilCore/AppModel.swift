@@ -64,6 +64,7 @@ public final class AppModel: ObservableObject {
     @Published public var micEnabled = true
     @Published public var cameraEnabled = false
     @Published public var screenSharing = false
+    @Published public private(set) var screenSessionToken: String?
     @Published public private(set) var callRevision = 0
     public private(set) lazy var callController = CallController()
 
@@ -102,6 +103,9 @@ public final class AppModel: ObservableObject {
         URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024,
                                    diskCapacity: 512 * 1024 * 1024,
                                    diskPath: "VeilHTTP")
+        #if os(iOS)
+        CallKitManager.shared.model = self
+        #endif
         #if canImport(UserNotifications)
         VeilNotifications.registerCategories()
         UNUserNotificationCenter.current().delegate = VeilNotificationDelegate.shared
@@ -1067,6 +1071,34 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// Used by Phone > Recents and Siri `INStartCallIntent` redials.
+    public func startCall(withHandle handle: String) async {
+        let normalized = handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        let match = conversations.first { conversation in
+            let peer = conversation.peer(me: me)
+            return peer?.username.lowercased() == normalized
+                || peer?.displayName.lowercased() == normalized
+                || conversation.displayTitle(me: me).lowercased() == normalized
+        }
+        guard let match else { return }
+        selectedId = match.id
+        await startCall(mode: "audio")
+    }
+
+    private static func ensureMicrophonePermission() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .audio) { granted in
+                    continuation.resume(returning: granted)
+                }
+            }
+        default: return false
+        }
+    }
+
     public func startCall(mode: String) async {
         guard let core, let conversation = selectedConversation else { return }
         if mode == "audio", UserDefaults.standard.bool(forKey: "veil.phone.calls") {
@@ -1078,6 +1110,10 @@ public final class AppModel: ObservableObject {
                 #endif
                 return
             }
+        }
+        guard await Self.ensureMicrophonePermission() else {
+            failCall("Microphone access is off. Enable Microphone for Veil in Settings and try again.")
+            return
         }
         if mode == "video", !(await Self.ensureCameraPermission()) {
             failCall("Camera access is off. Enable Camera for Veil in Settings and try again.")
@@ -1095,6 +1131,13 @@ public final class AppModel: ObservableObject {
             micEnabled = true
             cameraEnabled = mode == "video"
             screenSharing = false
+            #if os(iOS)
+            CallKitManager.shared.startOutgoing(
+                callId: call.id,
+                handle: conversation.displayTitle(me: me),
+                video: mode == "video"
+            )
+            #endif
             await connect(call, core: core)
         } catch {
             failCall(error.localizedDescription)
@@ -1103,6 +1146,13 @@ public final class AppModel: ObservableObject {
 
     public func acceptCall() async {
         guard let core, let call = incomingCall else { return }
+        guard await Self.ensureMicrophonePermission() else {
+            failCall("Microphone access is off. Enable Microphone for Veil in Settings and try again.")
+            return
+        }
+        #if os(iOS)
+        CallKitManager.shared.answeredInApp(callId: call.id)
+        #endif
         callError = nil
         callStatus = "connecting"
         do {
@@ -1123,11 +1173,15 @@ public final class AppModel: ObservableObject {
         incomingCall = nil
         activeCall = nil
         callStatus = "idle"
+        #if os(iOS)
+        CallKitManager.shared.end(callId: call.id)
+        #endif
         if let core { _ = try? await core.send("call.reject", ["id": call.id]) }
     }
 
     public func endCall() async {
         let call = activeCall
+        if screenSharing { stopScreenShare() }
         activeCall = nil
         incomingCall = nil
         callStatus = "idle"
@@ -1136,6 +1190,9 @@ public final class AppModel: ObservableObject {
         cameraEnabled = false
         screenSharing = false
         await callController.disconnect()
+        #if os(iOS)
+        if let call { CallKitManager.shared.end(callId: call.id) }
+        #endif
         if let core, let call { _ = try? await core.send("call.end", ["id": call.id]) }
     }
 
@@ -1195,15 +1252,61 @@ public final class AppModel: ObservableObject {
 
     public func toggleScreenShare() {
         guard activeCall != nil else { return }
-        let next = !screenSharing
-        screenSharing = next
-        Task {
-            do { try await callController.setScreenShare(next) }
-            catch {
-                screenSharing = !next
-                failCall(error.localizedDescription)
-            }
+        if screenSharing {
+            stopScreenShare()
+        } else {
+            Task { await beginScreenShare() }
         }
+    }
+
+    /// Creates a short-lived backend session, then hands only its token to the
+    /// Broadcast Upload Extension. Video frames never cross an App Group.
+    private func beginScreenShare() async {
+        guard let session, let call = activeCall, call.provider == "sfu" else {
+            callError = "Screen sharing needs an active media call."
+            return
+        }
+        guard let endpoint = URL(string: session.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) +
+                                 "/v1/calls/\(call.id)/screen-session") else { return }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "authorization")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = object["token"] as? String else {
+                throw CallShareError.message("The server did not create a screen-share session.")
+            }
+            screenSessionToken = token
+            #if os(iOS)
+            // Named pasteboards are readable by this app's own extension
+            // without App Groups or provisioning-profile entitlements.
+            let board = UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)
+            board?.string = [token, session.baseURL].joined(separator: "|")
+            #endif
+            screenSharing = true
+        } catch {
+            callError = error.localizedDescription
+        }
+    }
+
+    public func stopScreenShare() {
+        screenSharing = false
+        #if os(iOS)
+        UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)?.string = nil
+        #endif
+        guard let token = screenSessionToken, let session else {
+            screenSessionToken = nil
+            return
+        }
+        screenSessionToken = nil
+        guard let endpoint = URL(string: session.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) +
+                                 "/v1/screen-sessions/\(token)/end") else { return }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        Task { _ = try? await URLSession.shared.data(for: request) }
     }
 
     public func switchCamera() {
@@ -1218,12 +1321,16 @@ public final class AppModel: ObservableObject {
     public func failCall(_ message: String) {
         callError = message
         callStatus = "failed"
+        #if os(iOS)
+        if let id = activeCall?.id ?? incomingCall?.id { CallKitManager.shared.end(callId: id) }
+        #endif
         Task { await callController.disconnect() }
     }
 
     public func bumpCallRevision() { callRevision += 1 }
 
     public func resetCallState() {
+        if screenSharing { stopScreenShare() }
         activeCall = nil
         incomingCall = nil
         callStatus = "idle"
@@ -1231,6 +1338,9 @@ public final class AppModel: ObservableObject {
         micEnabled = true
         cameraEnabled = false
         screenSharing = false
+        #if os(iOS)
+        CallKitManager.shared.endAll()
+        #endif
         Task { await callController.disconnect() }
     }
 
@@ -1239,6 +1349,16 @@ public final class AppModel: ObservableObject {
         case "ringing":
             if call.initiatorId != me, activeCall == nil {
                 incomingCall = call
+                #if os(iOS)
+                let caller = conversations.first(where: { $0.id == call.conversationId })?
+                    .members.first(where: { $0.id == call.initiatorId })?.displayName
+                    ?? "Incoming call"
+                CallKitManager.shared.reportIncoming(
+                    callId: call.id,
+                    handle: caller,
+                    video: call.mode == "video"
+                )
+                #endif
             }
         case "active":
             if activeCall?.id != call.id {
@@ -1252,6 +1372,9 @@ public final class AppModel: ObservableObject {
             if activeCall?.id == call.id { activeCall = nil }
             if incomingCall?.id == call.id { incomingCall = nil }
             if activeCall == nil && incomingCall == nil { callStatus = "idle" }
+            #if os(iOS)
+            CallKitManager.shared.end(callId: call.id)
+            #endif
         default:
             break
         }
@@ -1475,5 +1598,15 @@ public final class AppModel: ObservableObject {
             throw CoreFailure(code: "encode", message: "Could not encode request")
         }
         return object
+    }
+}
+
+
+private enum CallShareError: LocalizedError {
+    case message(String)
+    var errorDescription: String? {
+        switch self {
+        case .message(let text): return text
+        }
     }
 }

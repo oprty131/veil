@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config.js";
 import { parse } from "../errors.js";
+import { appendScreenEvent, screenSessionForPeer } from "../services/screenShare.js";
 import type { Hub } from "../realtime/hub.js";
 
 const SfuEvent = z.object({
@@ -27,6 +28,14 @@ export function registerInternalRoutes(app: FastifyInstance, deps: { hub: Hub })
     const input = parse(SfuEvent, req.body);
     if (JSON.stringify(input.data).length > 128 * 1024) {
       return reply.status(400).send({ error: { code: "bad_request", message: "Signal payload too large" } });
+    }
+    // Signals for the Broadcast Upload Extension are stored on its
+    // short-lived session instead of a WebSocket, because App Groups are not
+    // available on free Apple IDs.
+    if (input.userId.endsWith(":screen")) {
+      const session = await screenSessionForPeer(input.callId, input.userId);
+      if (session) await appendScreenEvent(session.token, input.data);
+      return reply.status(204).send();
     }
     await deps.hub.deliver([input.userId], {
       t: "call.signal",

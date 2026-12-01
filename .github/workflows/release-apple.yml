@@ -31,8 +31,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist/ios/Payload
           cp -R "$RUNNER_TEMP/VeilIOS.xcarchive/Products/Applications/Veil.app" dist/ios/Payload/
+          # The sideloaded IPA must carry the Broadcast Upload Extension inside
+          # PlugIns, with no App Group entitlements.
+          test -d "dist/ios/Payload/Veil.app/PlugIns/VeilBroadcast.appex"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:RPBroadcastProcessMode"             "dist/ios/Payload/Veil.app/PlugIns/VeilBroadcast.appex/Info.plist" | grep -q RPBroadcastProcessModeSampleBuffer
           cd dist/ios
           zip -qry ../Veil-iOS.ipa Payload
+          unzip -l ../Veil-iOS.ipa | grep "PlugIns/VeilBroadcast.appex/VeilBroadcast" >/dev/null
       - name: Archive macOS arm64
         run: |
           xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac-arm64.xcarchive" archive ARCHS="arm64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""

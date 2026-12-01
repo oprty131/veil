@@ -370,6 +370,16 @@ class CallManager(
     }
 
     private fun startCamera(created: PeerConnectionFactory, egl: EglBase) {
+        // Never let Camera1/Camera2 touch the device without the runtime grant;
+        // some OEM camera HALs abort the process instead of throwing.
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.CAMERA,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            status("connecting", "Camera permission is needed to turn on video.")
+            return
+        }
         val enumerators = buildList {
             if (runCatching { Camera2Enumerator.isSupported(context) }.getOrDefault(false)) {
                 runCatching { Camera2Enumerator(context) }.getOrNull()?.let { add(it) }
