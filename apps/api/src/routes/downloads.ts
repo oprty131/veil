@@ -17,7 +17,7 @@ type Release = {
 };
 
 const checksums = [
-  "f736dcc3efb5721b6bb1dbc585397dfa6fa3336af42dee868e9396fe16253739  Veil-android.apk",
+  "e47611b5282a18da65ec6289eb680774afc50bdd43a54f810aad7e2370fc4508  Veil-android.apk",
   "3723f79c088a4a08355b8a8c989da58113697363df18d077e578d9d0130c88be  Veil-iOS.ipa",
   "5967cd823b05b974c8ad830d331890f466a94c604942b89d39580f3604d6fbee  Veil-macOS-arm64.dmg",
   "5595e1e9842e5d6bab6669f8d9c7ad1c62397cfff0504f1b471a3a76afb22482  Veil-macOS-x64.dmg",
@@ -28,8 +28,8 @@ const checksums = [
 const releases: Record<string, Release> = {
   "Veil-android.apk": {
     key: "downloads/Veil-android.apk",
-    size: 18623983,
-    sha256: "f736dcc3efb5721b6bb1dbc585397dfa6fa3336af42dee868e9396fe16253739",
+    size: 18656751,
+    sha256: "e47611b5282a18da65ec6289eb680774afc50bdd43a54f810aad7e2370fc4508",
     type: "application/vnd.android.package-archive",
     filename: "Veil-android.apk",
     cacheControl: "public, max-age=31536000, immutable",
