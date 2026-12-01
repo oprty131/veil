@@ -181,7 +181,6 @@ fun SearchSheet(model: AppModel, onDismiss: () -> Unit) {
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                Spacer(Modifier.weight(1f))
                                 Text(VeilFormat.shortStamp(hit.createdAt), color = VeilMuted.copy(alpha = 0.7f), fontSize = 8.sp)
                             }
                             Text(
@@ -361,6 +360,13 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 subtitle = "Play a sound with notifications",
                 checked = model.notifySound,
             ) { model.changeNotifySound(it) }
+
+            SettingToggle(
+                icon = Icons.Outlined.Call,
+                title = "Use phone dialer for calls",
+                subtitle = "Audio calls to numeric usernames open your dialer",
+                checked = model.phoneCalls,
+            ) { model.changePhoneCalls(it) }
 
             Spacer(Modifier.weight(1f))
             HorizontalDivider(color = VeilBorder)

@@ -263,9 +263,12 @@ class CallManager(
         audioManager?.isSpeakerphoneOn = true
         val egl = EglBase.create()
         eglBase = egl
+        // Forcing the hardware AEC/NS path crashes natively on several Samsung
+        // devices (including the Galaxy A12 on Android 13). WebRTC's software
+        // echo canceller is used instead, which is stable on those phones.
         val adm = JavaAudioDeviceModule.builder(context)
-            .setUseHardwareAcousticEchoCanceler(true)
-            .setUseHardwareNoiseSuppressor(true)
+            .setUseHardwareAcousticEchoCanceler(false)
+            .setUseHardwareNoiseSuppressor(false)
             .createAudioDeviceModule()
         audioModule = adm
         val created = PeerConnectionFactory.builder()

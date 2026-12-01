@@ -112,6 +112,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var notifySound by mutableStateOf(settings.getBoolean("notify.sound", true))
         private set
+    var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", false))
+        private set
     var replyingTo by mutableStateOf<Message?>(null)
         private set
     var editing by mutableStateOf<Message?>(null)
@@ -848,6 +850,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         notifySound = enabled
     }
 
+    fun changePhoneCalls(enabled: Boolean) {
+        settings.edit().putBoolean("phone.calls", enabled).apply()
+        phoneCalls = enabled
+    }
+
     private fun notificationManager(): android.app.NotificationManager? =
         getApplication<Application>().getSystemService(android.app.NotificationManager::class.java)
 
@@ -1119,6 +1126,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun startCall(mode: String) {
         val conversation = selectedConversation ?: return
         if (activeCall != null || callStatus != "idle") return
+        if (phoneCalls && mode == "audio") {
+            val number = conversation.peer(me)?.username?.trim()
+            if (number != null && Regex("^\\+?[0-9]{6,}$").matches(number)) {
+                runCatching {
+                    getApplication<Application>().startActivity(
+                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+                return
+            }
+        }
         callError = null
         callStatus = "starting"
         viewModelScope.launch {

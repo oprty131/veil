@@ -24,7 +24,9 @@ final class VeilIOSUITests: XCTestCase {
         let app = launch()
         openConversation(app)
 
-        let newest = app.staticTexts["Newest message"]
+        let newest = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest message")
+        ).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 10), "chat did not open at the newest message")
         XCTAssertTrue(newest.isHittable, "newest message is off-screen after opening")
 
@@ -32,7 +34,11 @@ final class VeilIOSUITests: XCTestCase {
         let jump = app.buttons["jump-to-latest"]
         XCTAssertTrue(jump.waitForExistence(timeout: 5), "jump-to-latest button did not appear after scrolling up")
         jump.tap()
-        XCTAssertTrue(app.staticTexts["Newest message"].waitForExistence(timeout: 5), "jump did not return to the newest message")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Newest message"))
+                .firstMatch.waitForExistence(timeout: 5),
+            "jump did not return to the newest message"
+        )
     }
 
     func testLinkOpensInAppBrowser() {

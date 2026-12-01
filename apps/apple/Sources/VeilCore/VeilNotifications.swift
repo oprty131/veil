@@ -23,11 +23,8 @@ public enum VeilNotifications {
         UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true
     }
 
-    public static func requestPermission() {
-        // XCUITests cannot dismiss the system permission alert.
-        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
+    public static func registerCategories() {
         let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         let reply = UNTextInputNotificationAction(
             identifier: "reply",
             title: "Reply",
@@ -42,6 +39,13 @@ public enum VeilNotifications {
             options: []
         )
         center.setNotificationCategories([category])
+    }
+
+    public static func requestPermission() {
+        // XCUITests cannot dismiss the system permission alert.
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
+        registerCategories()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     public static func postMessage(title: String, body: String, conversationId: String) {

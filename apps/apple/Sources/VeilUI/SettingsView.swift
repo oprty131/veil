@@ -17,6 +17,7 @@ struct SettingsView: View {
     @AppStorage(VeilNotifications.messagesKey) private var notifyMessages = true
     @AppStorage(VeilNotifications.callsKey) private var notifyCalls = true
     @AppStorage(VeilNotifications.soundKey) private var notifySound = true
+    @AppStorage("veil.phone.calls") private var phoneCalls = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -220,6 +221,24 @@ struct SettingsView: View {
                 .onChange(of: notifyCalls) { enabled in
                     if enabled { VeilNotifications.requestPermission() }
                 }
+
+                Toggle(isOn: $phoneCalls) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "phone.arrow.up.right")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeilTheme.violet)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Use phone dialer for calls").font(.system(.subheadline, design: .rounded))
+                            Text("Audio calls to numeric usernames open the dialer")
+                                .font(.system(size: 9, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(VeilTheme.violet)
+                .accessibilityIdentifier("phone-calls")
 
                 Toggle(isOn: $notifySound) {
                     HStack(spacing: 9) {

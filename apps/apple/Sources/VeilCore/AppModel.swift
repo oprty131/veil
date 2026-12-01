@@ -3,6 +3,9 @@ import Combine
 import UniformTypeIdentifiers
 import ImageIO
 import AVFoundation
+#if os(iOS)
+import UIKit
+#endif
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
@@ -88,6 +91,7 @@ public final class AppModel: ObservableObject {
                                    diskCapacity: 512 * 1024 * 1024,
                                    diskPath: "VeilHTTP")
         #if canImport(UserNotifications)
+        VeilNotifications.registerCategories()
         UNUserNotificationCenter.current().delegate = VeilNotificationDelegate.shared
         VeilNotificationDelegate.shared.model = self
         #endif
@@ -198,8 +202,8 @@ public final class AppModel: ObservableObject {
         for index in 1...60 {
             let text: String
             switch index {
-            case 59: text = "Tap https://example.com here"
-            case 60: text = "Newest message"
+            case 59: text = "Message 59"
+            case 60: text = "Newest message https://example.com"
             default: text = "Message \(index)"
             }
             seeded.append(Message(
@@ -966,6 +970,16 @@ public final class AppModel: ObservableObject {
 
     public func startCall(mode: String) async {
         guard let core, let conversation = selectedConversation else { return }
+        if mode == "audio", UserDefaults.standard.bool(forKey: "veil.phone.calls") {
+            let number = conversation.peer(me: me)?.username.trimmingCharacters(in: .whitespaces) ?? ""
+            if number.range(of: "^\\+?[0-9]{6,}$", options: .regularExpression) != nil,
+               let url = URL(string: "tel:\(number)") {
+                #if os(iOS)
+                await UIApplication.shared.open(url)
+                #endif
+                return
+            }
+        }
         callError = nil
         callStatus = "starting"
         do {
