@@ -21,7 +21,8 @@ struct ConversationView: View {
         .background(
             // Window-level edge gesture: the ScrollView can no longer steal it.
             WindowEdgeBack { model.closeConversation() }
-                .frame(width: 0, height: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
         )
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {

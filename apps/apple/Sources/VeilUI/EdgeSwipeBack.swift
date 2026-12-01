@@ -56,12 +56,15 @@ struct WindowEdgeBack: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard let window, pan == nil else { return }
-            let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
-            gesture.edges = .left
-            gesture.cancelsTouchesInView = true
-            window.addGestureRecognizer(gesture)
-            pan = gesture
+            guard let window else { return }
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.pan == nil else { return }
+                let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.handle(_:)))
+                gesture.edges = .left
+                gesture.cancelsTouchesInView = true
+                window.addGestureRecognizer(gesture)
+                self.pan = gesture
+            }
         }
 
         @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
