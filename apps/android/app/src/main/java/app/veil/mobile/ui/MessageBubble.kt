@@ -277,11 +277,20 @@ fun MessageBubble(
                 ) {
                     if (!deleted && message.replyTo != null) {
                         val target = model.selectedMessages.firstOrNull { it.id == message.replyTo }
+                        val specific = message.body.replyAttachmentId?.let { id ->
+                            target?.attachments?.firstOrNull { it.id == id }
+                        }
+                        val visual = specific?.takeIf { it.isImage || it.isVideo }
+                            ?: if (message.body.replyAttachmentId == null) {
+                                target?.attachments?.firstOrNull { it.isImage || it.isVideo }
+                            } else null
                         ReplyQuote(
                             name = target?.senderId?.let { id ->
                                 conversation.members.firstOrNull { it.id == id }?.displayName
                             } ?: "Message",
-                            snippet = target?.let { replySnippet(it) } ?: "Original message",
+                            snippet = specific?.filename
+                                ?: target?.let { replySnippet(it) } ?: "Original message",
+                            attachment = visual,
                             onOpen = message.replyTo?.let { id -> { onJumpTo?.invoke(id) } },
                         )
                     }
@@ -292,10 +301,14 @@ fun MessageBubble(
                         val visual = message.attachments.filter { it.isImage || it.isVideo }
                         val files = message.attachments.filter { !it.isImage && !it.isVideo }
                         if (visual.size > 1) {
-                            MediaGrid(visual, model, message.clientId)
+                            MediaGrid(visual, model, message.clientId) { target ->
+                                model.reply(message, target)
+                            }
                         } else {
                             visual.forEach { attachment ->
-                                AttachmentView(attachment, model, message.clientId)
+                                AttachmentView(attachment, model, message.clientId) {
+                                    model.reply(message, attachment)
+                                }
                             }
                         }
                         files.forEach { attachment ->
@@ -415,8 +428,22 @@ private fun replySnippet(message: Message): String =
         else -> "Message"
     }
 
+private fun replyThumbModel(attachment: Attachment): Any {
+    val url = attachment.url
+    return when {
+        url.startsWith("content://") || url.startsWith("http") -> url
+        url.startsWith("file://") -> Uri.parse(url)
+        else -> File(url)
+    }
+}
+
 @Composable
-private fun ReplyQuote(name: String, snippet: String, onOpen: (() -> Unit)?) {
+private fun ReplyQuote(
+    name: String,
+    snippet: String,
+    attachment: Attachment? = null,
+    onOpen: (() -> Unit)?,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -434,6 +461,15 @@ private fun ReplyQuote(name: String, snippet: String, onOpen: (() -> Unit)?) {
                 .background(VeilViolet),
         )
         Spacer(Modifier.width(7.dp))
+        if (attachment != null) {
+            AsyncImage(
+                model = replyThumbModel(attachment),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)),
+            )
+            Spacer(Modifier.width(7.dp))
+        }
         Column {
             Text(name, color = VeilViolet, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(snippet, color = VeilMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -554,7 +590,12 @@ private fun LinkEmbed(text: String, model: AppModel) {
 }
 
 @Composable
-private fun MediaGrid(attachments: List<Attachment>, model: AppModel, clientId: String?) {
+private fun MediaGrid(
+    attachments: List<Attachment>,
+    model: AppModel,
+    clientId: String?,
+    onReply: ((Attachment) -> Unit)? = null,
+) {
     val columns = if (attachments.size == 3) 3 else 2
     Column(
         modifier = Modifier.widthIn(max = 344.dp).fillMaxWidth(),
@@ -572,7 +613,7 @@ private fun MediaGrid(attachments: List<Attachment>, model: AppModel, clientId: 
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(10.dp)),
                     ) {
-                        MediaCell(attachment, model, clientId)
+                        MediaCell(attachment, model, clientId, onReply)
                     }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -582,7 +623,12 @@ private fun MediaGrid(attachments: List<Attachment>, model: AppModel, clientId: 
 }
 
 @Composable
-private fun MediaCell(attachment: Attachment, model: AppModel, clientId: String?) {
+private fun MediaCell(
+    attachment: Attachment,
+    model: AppModel,
+    clientId: String?,
+    onReply: ((Attachment) -> Unit)? = null,
+) {
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var viewer by remember(attachment.id) { mutableStateOf(false) }
     var playing by remember(attachment.id) { mutableStateOf(false) }
@@ -608,7 +654,14 @@ private fun MediaCell(attachment: Attachment, model: AppModel, clientId: String?
     }
 
     if (attachment.isVideo) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.2f)).clickable { playing = true }) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.2f))
+                .combinedClickable(
+                    onClick = { playing = true },
+                    onLongClick = { onReply?.invoke(attachment) },
+                ),
+        ) {
             val frame = thumbnail
             if (frame != null) {
                 Image(frame.asImageBitmap(), contentDescription = "Video", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -635,7 +688,10 @@ private fun MediaCell(attachment: Attachment, model: AppModel, clientId: String?
                 model = modelAny,
                 contentDescription = attachment.filename,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clickable { viewer = true },
+                modifier = Modifier.fillMaxSize().combinedClickable(
+                    onClick = { viewer = true },
+                    onLongClick = { onReply?.invoke(attachment) },
+                ),
             )
             UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
         }
@@ -694,7 +750,13 @@ private fun androidx.compose.foundation.layout.BoxScope.UploadScrim(
 }
 
 @Composable
-internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: String? = null) {
+@OptIn(ExperimentalFoundationApi::class)
+internal fun AttachmentView(
+    attachment: Attachment,
+    model: AppModel,
+    clientId: String? = null,
+    onReply: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
@@ -802,7 +864,10 @@ internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: S
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.10f))
-                            .clickable { viewer = true },
+                            .combinedClickable(
+                                onClick = { viewer = true },
+                                onLongClick = { onReply?.invoke() },
+                            ),
                     )
                     if (painterState is coil.compose.AsyncImagePainter.State.Loading) {
                         CircularProgressIndicator(

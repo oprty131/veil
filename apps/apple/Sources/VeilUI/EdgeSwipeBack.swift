@@ -43,6 +43,8 @@ struct EdgeSwipeBack: UIViewRepresentable {
 }
 #endif
 
+#if os(iOS)
+
 /// Attaches the edge gesture to the window, so the message ScrollView cannot
 /// win the gesture race. Place this as a zero-size background while a DM is open.
 struct WindowEdgeBack: UIViewRepresentable {
@@ -87,3 +89,5 @@ struct WindowEdgeBack: UIViewRepresentable {
         view.onBack = onBack
     }
 }
+
+#endif

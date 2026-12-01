@@ -120,6 +120,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var replyingTo by mutableStateOf<Message?>(null)
         private set
+    var replyingAttachmentId by mutableStateOf<String?>(null)
+        private set
     var editing by mutableStateOf<Message?>(null)
         private set
     var realtimeConnected by mutableStateOf(false)
@@ -389,7 +391,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (text.isEmpty()) return
         val clientId = UUID.randomUUID().toString()
         val target = replyingTo
+        val attachmentTarget = replyingAttachmentId
         replyingTo = null
+        replyingAttachmentId = null
         // Show the bubble immediately; the server response replaces this
         // temporary row by clientId. This makes sending feel instant even on a
         // slow mobile connection and allows several messages in a row.
@@ -400,13 +404,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             senderId = me,
             clientId = clientId,
             type = "text",
-            body = MessageBody(text = text),
+            body = MessageBody(text = text, replyAttachmentId = attachmentTarget),
             replyTo = target?.id,
             createdAt = Instant.now().toString(),
         )
         draft = ""
         insert(optimistic)
-        viewModelScope.launch { sendText(text, id, clientId, optimistic, target?.id) }
+        viewModelScope.launch {
+            sendText(text, id, clientId, optimistic, target?.id, attachmentTarget)
+        }
     }
 
     private suspend fun sendText(
@@ -415,6 +421,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         clientId: String = UUID.randomUUID().toString(),
         optimistic: Message? = null,
         replyToId: String? = null,
+        replyAttachmentId: String? = null,
     ) {
         sendingCount += 1
         try {
@@ -424,7 +431,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     "clientId" to clientId,
                     "conversationId" to conversationId,
                     "type" to "text",
-                    "body" to mapOf("text" to text),
+                    "body" to mapOf("text" to text, "replyAttachmentId" to replyAttachmentId),
                     "replyTo" to replyToId,
                 ),
             )
@@ -463,6 +470,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val conversationId: String,
         var caption: String,
         var replyTo: String?,
+        val replyAttachmentId: String?,
         val items: MutableList<PendingItem> = mutableListOf(),
         var sending: Boolean = false,
     )
@@ -482,6 +490,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
         val conversationId = selectedId ?: return
         val clientId = UUID.randomUUID().toString()
+        val attachmentTarget = replyingAttachmentId
         val optimistic = Message(
             id = "local-" + clientId,
             seq = Long.MAX_VALUE.toString(),
@@ -494,7 +503,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 items.all { it.kind == "audio" } -> "audio"
                 else -> "file"
             },
-            body = MessageBody(caption = caption.trim().ifBlank { null }),
+            body = MessageBody(
+                caption = caption.trim().ifBlank { null },
+                replyAttachmentId = attachmentTarget,
+            ),
             attachments = items.mapIndexed { index, item ->
                 Attachment(
                     id = "local-$clientId-$index",
@@ -513,9 +525,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             createdAt = Instant.now().toString(),
         )
         this.replyingTo = null
+        this.replyingAttachmentId = null
         insert(optimistic)
 
-        val pending = PendingSend(clientId, conversationId, caption.trim(), replyTo?.id)
+        val pending = PendingSend(clientId, conversationId, caption.trim(), replyTo?.id, attachmentTarget)
         pendingSends[clientId] = pending
         items.forEachIndexed { index, item ->
             pending.items.add(PendingItem("local-$clientId-$index", null, item.filename, "", item.kind))
@@ -602,6 +615,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                             "clientId" to send.clientId,
                             "caption" to send.caption,
                             "replyTo" to send.replyTo,
+                            "replyAttachmentId" to send.replyAttachmentId,
                             "attachments" to attachments,
                         ),
                     )
@@ -689,18 +703,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         replaceMessage(message.copy(attachments = updated))
     }
 
-    fun reply(message: Message) {
+    fun reply(message: Message, attachment: Attachment? = null) {
         editing = null
         replyingTo = message
+        replyingAttachmentId = attachment?.id
     }
 
     fun cancelReply() {
         replyingTo = null
+        replyingAttachmentId = null
     }
 
     fun startEdit(message: Message) {
         if (message.senderId != me || message.attachments.isNotEmpty()) return
         replyingTo = null
+        replyingAttachmentId = null
         editing = message
         draft = message.body.text.orEmpty()
     }

@@ -47,6 +47,8 @@ struct UploadManyArgs {
     reply_to: Option<String>,
     #[serde(default)]
     upload_id: Option<String>,
+    #[serde(default)]
+    reply_attachment_id: Option<String>,
     attachments: Vec<UploadItem>,
 }
 
@@ -278,7 +280,12 @@ impl Core {
             client_id: args.client_id,
             conversation_id: args.conversation_id,
             kind: if mixed { "file".into() } else { kind.unwrap_or_else(|| "file".into()) },
-            body: MessageBody { caption: args.caption, attachment_ids: Some(ids), ..Default::default() },
+            body: MessageBody {
+                caption: args.caption,
+                attachment_ids: Some(ids),
+                reply_attachment_id: args.reply_attachment_id,
+                ..Default::default()
+            },
             reply_to: args.reply_to,
         };
         self.api.send(payload).await

@@ -161,10 +161,18 @@ fun Composer(model: AppModel) {
             .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
         model.replyingTo?.let { target ->
+            val targetAttachment = target.attachments.firstOrNull { it.id == model.replyingAttachmentId }
+                ?: target.attachments.firstOrNull { it.isImage || it.isVideo }
             ReplyBanner(
                 title = "Replying to",
                 name = target.senderId?.let { id -> model.selectedConversation?.members?.firstOrNull { it.id == id }?.displayName } ?: "message",
-                snippet = target.body.text ?: target.body.caption ?: target.attachments.firstOrNull()?.filename ?: "Attachment",
+                snippet = if (model.replyingAttachmentId != null) {
+                    targetAttachment?.filename ?: "Attachment"
+                } else {
+                    target.body.text ?: target.body.caption
+                        ?: target.attachments.firstOrNull()?.filename ?: "Attachment"
+                },
+                attachment = targetAttachment,
                 onCancel = { model.cancelReply() },
             )
         }
@@ -375,8 +383,23 @@ fun Composer(model: AppModel) {
 }
 
 
+private fun attachmentThumbModel(attachment: app.veil.mobile.core.Attachment): Any {
+    val url = attachment.url
+    return when {
+        url.startsWith("content://") || url.startsWith("http") -> url
+        url.startsWith("file://") -> Uri.parse(url)
+        else -> File(url)
+    }
+}
+
 @Composable
-private fun ReplyBanner(title: String, name: String, snippet: String, onCancel: () -> Unit) {
+private fun ReplyBanner(
+    title: String,
+    name: String,
+    snippet: String,
+    attachment: app.veil.mobile.core.Attachment? = null,
+    onCancel: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -394,6 +417,15 @@ private fun ReplyBanner(title: String, name: String, snippet: String, onCancel: 
                 .background(VeilViolet),
         )
         Spacer(Modifier.width(8.dp))
+        if (attachment != null && (attachment.isImage || attachment.isVideo)) {
+            AsyncImage(
+                model = attachmentThumbModel(attachment),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(6.dp)),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 listOf(title, name).filter { it.isNotBlank() }.joinToString(" "),

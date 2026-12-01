@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -330,7 +333,35 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+    val density = LocalDensity.current
+    var edgeStart by remember { mutableStateOf(-1f) }
+    var edgeDrag by remember { mutableStateOf(0f) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .imePadding()
+            .pointerInput(conversation.id) {
+                val edgeWidth = with(density) { 36.dp.toPx() }
+                val trigger = with(density) { 80.dp.toPx() }
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> edgeStart = offset.x; edgeDrag = 0f },
+                    onDragCancel = { edgeStart = -1f; edgeDrag = 0f },
+                    onDragEnd = {
+                        if (edgeStart in 0f..edgeWidth && edgeDrag > trigger) {
+                            model.clearSelection()
+                        }
+                        edgeStart = -1f
+                        edgeDrag = 0f
+                    },
+                ) { change, amount ->
+                    if (edgeStart in 0f..edgeWidth) {
+                        edgeDrag += amount
+                        if (edgeDrag > 0f) change.consume()
+                    }
+                }
+            },
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
