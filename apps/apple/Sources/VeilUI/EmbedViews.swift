@@ -135,9 +135,7 @@ struct EmbedCard: View {
                 .buttonStyle(.plain)
             }
         }
-        .sheet(item: $browser) { target in
-            InAppBrowser(url: target.url).ignoresSafeArea().accessibilityIdentifier("in-app-browser")
-        }
+        .veilBrowserCover(item: $browser)
         .task(id: url) {
             info = await model.resolveEmbed(url)
             loading = false

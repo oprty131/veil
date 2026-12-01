@@ -29,7 +29,9 @@ import app.veil.mobile.core.ProfileFrame
 import app.veil.mobile.core.SearchHit
 import app.veil.mobile.core.ServerSession
 import app.veil.mobile.core.User
+import app.veil.mobile.R
 import app.veil.mobile.core.VeilCore
+import app.veil.mobile.notifications.ReplyReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -902,7 +904,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             launch,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
-        val replyIntent = Intent(app, app.veil.mobile.notifications.ReplyReceiver::class.java)
+        val replyIntent = Intent(app, ReplyReceiver::class.java)
             .putExtra("conversationId", message.conversationId)
         val replyPending = android.app.PendingIntent.getBroadcast(
             app,
@@ -919,10 +921,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             replyPending,
         ).addRemoteInput(remoteInput).setAllowGeneratedReplies(true).build()
         val largeIcon = runCatching {
-            android.graphics.BitmapFactory.decodeResource(app.resources, app.veil.mobile.R.mipmap.ic_launcher)
+            android.graphics.BitmapFactory.decodeResource(app.resources, R.mipmap.ic_launcher)
         }.getOrNull()
         val notification = androidx.core.app.NotificationCompat.Builder(app, "messages")
-            .setSmallIcon(app.veil.mobile.R.drawable.ic_stat_veil)
+            .setSmallIcon(R.drawable.ic_stat_veil)
             .setLargeIcon(largeIcon)
             .setContentTitle(title)
             .setContentText(body)

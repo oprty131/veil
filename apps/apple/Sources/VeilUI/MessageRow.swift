@@ -285,11 +285,7 @@ struct MessageRow: View {
             }
             }
         }
-        .sheet(item: $browser) { target in
-            InAppBrowser(url: target.url)
-                .ignoresSafeArea()
-                .accessibilityIdentifier("in-app-browser")
-        }
+        .veilBrowserCover(item: $browser)
     }
 }
 

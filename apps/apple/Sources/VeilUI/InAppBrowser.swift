@@ -179,3 +179,21 @@ struct BrowserTarget: Identifiable {
     let id = UUID()
     let url: URL
 }
+
+
+extension View {
+    /// Full-screen on iPhone/iPad (like X/TikTok's in-app browser); a sheet on
+    /// macOS where fullScreenCover is unavailable.
+    @ViewBuilder
+    func veilBrowserCover(item: Binding<BrowserTarget?>) -> some View {
+        #if os(iOS)
+        self.fullScreenCover(item: item) { target in
+            InAppBrowser(url: target.url)
+        }
+        #else
+        self.sheet(item: item) { target in
+            InAppBrowser(url: target.url)
+        }
+        #endif
+    }
+}

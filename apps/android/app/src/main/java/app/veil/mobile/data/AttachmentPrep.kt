@@ -46,7 +46,7 @@ object AttachmentPrep {
         // Any decoding/OOM/encoder failure must still send the original photo:
         // on low-RAM phones a 12 MP bitmap can throw OutOfMemoryError, and that
         // used to leave the whole message stuck as a local bubble.
-        return runCatching { compress(context, uri, target, filename) }
+        return runCatching { compress(context, uri, target, filename, mime) }
             .getOrElse { copyOriginal(context, uri, target, filename, mime) }
     }
 
@@ -55,6 +55,7 @@ object AttachmentPrep {
         uri: Uri,
         target: File,
         filename: String,
+        mime: String,
     ): Prepared {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
