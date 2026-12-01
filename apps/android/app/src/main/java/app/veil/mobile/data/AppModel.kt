@@ -1346,6 +1346,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun toggleCamera() {
         val next = !cameraEnabled
         cameraEnabled = next
+        if (next) {
+            val app = getApplication<Application>()
+            val title = selectedConversation?.displayTitle(me) ?: "Veil call"
+            // Extend the foreground service with the camera type when the
+            // camera is enabled after an audio-only call started.
+            CallService.start(app, title, video = true, screen = screenSharing)
+        }
         viewModelScope.launch {
             runCatching {
                 callManager?.let { manager ->
@@ -1379,6 +1386,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             CallService.start(app, title, video, screen = true)
         }
         viewModelScope.launch {
+            // Give onStartCommand a moment to enter the foreground with the
+            // mediaProjection type before MediaProjectionManager hands out the
+            // projection. Starting capture first throws on Android 14.
+            if (next) delay(150)
             runCatching {
                 val changed = callManager?.let { manager ->
                     withContext(manager.dispatcher) { manager.setScreenShare(next, permissionData) }

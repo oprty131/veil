@@ -18,10 +18,23 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         val model: AppModel = (application as VeilApplication).model
+        openFromNotification(model, intent)
         setContent {
             VeilTheme {
                 VeilRoot(model)
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFromNotification((application as VeilApplication).model, intent)
+    }
+
+    private fun openFromNotification(model: AppModel, intent: android.content.Intent?) {
+        val conversationId = intent?.getStringExtra("conversationId")?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra("conversationId")
+        model.openConversation(conversationId)
     }
 }

@@ -34,7 +34,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private var frameBusy = false
     private var lastFrameTime: CFTimeInterval = 0
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private lazy var ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     // MARK: - ReplayKit lifecycle
 

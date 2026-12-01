@@ -65,8 +65,8 @@ class CallManager(
     // has no Looper) made those constructors throw and crashed calls. All
     // signaling/media setup now lives on this dedicated Looper thread.
     private val webRTCThread = HandlerThread("VeilWebRTC").apply { start() }
-    val dispatcher: CoroutineDispatcher = webRTCThread.looper.asCoroutineDispatcher()
     private val webRTCHandler = Handler(webRTCThread.looper)
+    val dispatcher: CoroutineDispatcher = webRTCHandler.asCoroutineDispatcher()
 
     private var callId: String? = null
     private var factory: PeerConnectionFactory? = null

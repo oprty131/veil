@@ -82,6 +82,8 @@ public final class AppModel: ObservableObject {
         }
     }()
     private var lastTypingSent: [String: Date] = [:]
+    /// A Phone > Recents / Siri redial can arrive before auth.restore finishes.
+    private var pendingDialHandle: String?
     private var typingReset: [String: Task<Void, Never>] = [:]
 
     @Published public var browserURL: URL?
@@ -276,6 +278,10 @@ public final class AppModel: ObservableObject {
         SessionStore.shared.saveSession(result.session)
         conversations = sort(result.conversations)
         phase = .ready
+        if let handle = pendingDialHandle {
+            pendingDialHandle = nil
+            Task { await startCall(withHandle: handle) }
+        }
         #if os(iOS)
         // The iPhone/iPad shell is a NavigationStack, so a DM is pushed when
         // tapped. Warm the newest conversation in the background anyway: by the
@@ -1075,6 +1081,10 @@ public final class AppModel: ObservableObject {
     public func startCall(withHandle handle: String) async {
         let normalized = handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return }
+        guard phase == .ready, !conversations.isEmpty else {
+            pendingDialHandle = normalized
+            return
+        }
         let match = conversations.first { conversation in
             let peer = conversation.peer(me: me)
             return peer?.username.lowercased() == normalized
