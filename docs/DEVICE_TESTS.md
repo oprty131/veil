@@ -1,28 +1,39 @@
 # Veil device checklist
 
 Run these on real hardware; simulators cannot validate microphone, camera,
-screen capture or peer-to-peer media.
+screen capture, CallKit, FCM or peer-to-peer media.
 
 ## Calls
 
 1. Voice call: start an audio call. Both sides show **Camera off** on entry.
-2. Voice call: tap **Camera**. Local preview appears, the remote side sees
-   video, and stopping the camera leaves the call connected.
+2. Voice call: tap **Camera**. The system camera prompt appears the first time.
+   Local preview appears, the remote side sees video, and stopping the camera
+   leaves the call connected.
 3. Video call: start a video call. Both sides start with the camera on.
 4. Seek/rotate: in a video call, rotate the device and confirm the remote
    preview and the local PiP keep playing.
-5. Screen share (iOS/Android): start sharing, confirm the other side sees the
-   shared screen, then stop and confirm the call returns to camera/voice.
-6. Screen share (Windows): use **Share screen**, pick a window, confirm the
-   remote side sees it, then **Stop share**.
+5. Screen share (iOS): tap **Share**, choose **Veil Broadcast**, and confirm the
+   other side sees the whole screen (not just Veil). Lock the phone and switch
+   apps while it is running; the remote side must keep receiving frames.
+6. Screen share (Android): accept the MediaProjection prompt; the remote side
+   sees the screen. Stopping removes the shared frames and the call stays up.
 7. Drop/rejoin: toggle airplane mode for five seconds. The call should show
    reconnecting and recover, or fail with a visible error instead of hanging.
 8. End from each side: both clients leave the call screen and return to the DM.
+9. Call menu: open **Call menu** and scroll every toggle on a small screen.
+10. Phone dialer: use an account whose username is a phone number. An audio call
+    opens the system Phone app (iOS) or places/opens the call in the system
+    dialer (Android), not a Veil media call.
 
 ## iOS
 
-- DM: swipe right from the left screen edge. The conversation list appears
-  without pressing the back chevron.
+- CallKit recents: place a Veil call, open Phone > Recents, and confirm the call
+  is listed. Tap it and confirm Veil starts a new call to that conversation.
+- Incoming CallKit: with Veil open or recently backgrounded, call that device.
+  The lock-screen/green-bar Accept/Decline UI must appear; accepting connects
+  the Veil call.
+- DM: swipe right from the left screen edge. The conversation view follows the
+  finger and the conversation list appears when the threshold is crossed.
 - Multi-photo message: tap a photo, swipe through the gallery, and confirm the
   page counter matches the number of photos.
 - Search this DM: filter by Photos/Videos/Files/Voice and Today/7 days/30 days;
@@ -30,12 +41,21 @@ screen capture or peer-to-peer media.
 
 ## Android
 
-- DM: swipe right from the left edge. The conversation list appears.
+- Calls: start and accept voice/video calls on a physical device. The app must
+  not crash when opening the camera, toggling speaker/camera, or locking the
+  screen (WebRTC now runs on its own Looper thread).
+- DM: swipe left on a message row to reply; the affordance sits on the left.
 - Multi-photo message: tap a photo, swipe the gallery, and confirm all photos
   are present.
 - Search this DM: apply kind and date filters; tapping a result scrolls to it.
 - Screen share: accept the MediaProjection prompt; the remote side sees the
   screen. Stopping removes the shared frames.
+- Notifications: enable message notifications, swipe Veil out of Recents, then
+  send a message from another account. FCM must post the notification and
+  tapping it must open that conversation. Set the optional ntfy/Bark relay URL
+  to test delivery after a force-stop.
+- Phone dialer: with a numeric username, the call opens the system phone app;
+  granting CALL_PHONE places it directly, denying it still opens the dialer.
 
 ## Windows
 
@@ -43,9 +63,23 @@ screen capture or peer-to-peer media.
 - **Share screen** opens the Chromium display picker; stopping removes the
   screen track and republishes the call.
 
+## Verified in CI
+
+- Unsigned iOS IPA contains `Payload/Veil.app/PlugIns/VeilBroadcast.appex` with
+  `RPBroadcastProcessModeSampleBuffer` and no App Group entitlements.
+- iOS simulator UI tests cover opening a DM, the newest-message jump, the
+  left-edge swipe, links, notifications settings, and profile/password fields.
+- Android release + debug APKs compile with `google-services.json` and the FCM
+  receiver.
+- API TypeScript typecheck and build pass; FCM service-account OAuth exchange
+  succeeds.
+
 ## Known gaps
 
-- iOS system-wide screen sharing needs a Broadcast Upload Extension; the
-  current ReplayKit capture shares the Veil app window.
-- Windows still needs the multi-photo gallery, in-DM search and Discord-style
-  composer menu.
+- FCM delivery after the user taps Android Settings > Force stop cannot work by
+  platform design. Swiping the app out of Recents is supported.
+- CallKit incoming calls require the app process/WebSocket to still be alive;
+  without an APNs key a force-quit iPhone cannot receive a VoIP ring.
+- If the iOS Broadcast Extension is started from Control Center without first
+  tapping Share inside Veil, it shows an explicit error asking the user to
+  start the call/share from the app.

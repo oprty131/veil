@@ -12,6 +12,7 @@ jobs:
   android:
     name: Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -54,7 +55,11 @@ jobs:
           VEIL_KEY_ALIAS: ${{ secrets.VEIL_KEY_ALIAS }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease :app:assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
+          # Firebase + WebRTC give R8 a large class graph. A 2 GB Gradle heap
+          # thrashed on the runner and never finished; 4 GB with two workers
+          # keeps the release shrinker moving.
+          ./gradlew :app:assembleRelease :app:assembleDebug --no-daemon --max-workers=2 \
+            -Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
       - name: Collect APKs
         run: |
           mkdir -p dist
