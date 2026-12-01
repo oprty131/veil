@@ -1,0 +1,45 @@
+name: Veil iOS UI tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "apps/apple/UITests/**"
+      - "apps/apple/Sources/VeilUI/ConversationView.swift"
+      - "apps/apple/Sources/VeilUI/SidebarView.swift"
+      - "apps/apple/Sources/VeilUI/SettingsView.swift"
+      - "apps/apple/Sources/VeilUI/MessageRow.swift"
+      - "apps/apple/Sources/VeilUI/InAppBrowser.swift"
+      - "apps/apple/Sources/VeilCore/AppModel.swift"
+      - ".github/workflows/ios-ui-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ios-ui:
+    name: iOS simulator UI tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-ios-sim x86_64-apple-ios
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: Run UI tests on iPhone simulator
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project apps/apple/Veil.xcodeproj \
+            -scheme VeilIOS \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -only-testing:VeilIOSUITests \
+            2>&1 | tee /tmp/ios-ui.log
+      - name: Show UI test summary
+        if: always()
+        run: |
+          grep -E "Test Case|passed|failed|error:|TEST (SUCCEEDED|FAILED)|in-app-browser|Newest message" /tmp/ios-ui.log | tail -60

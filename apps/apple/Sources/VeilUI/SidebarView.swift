@@ -166,6 +166,7 @@ struct SidebarView: View {
                     .background(VeilTheme.elevated.opacity(0.7), in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("settings-button")
             .veilHelp("Settings")
         }
         .padding(.horizontal, 14)
@@ -238,6 +239,7 @@ private struct ConversationRow: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("conversation-\(conversation.id)")
         .onHover { hovered = $0 }
     }
 }

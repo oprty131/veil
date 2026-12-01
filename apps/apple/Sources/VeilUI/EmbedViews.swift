@@ -136,7 +136,7 @@ struct EmbedCard: View {
             }
         }
         .sheet(item: $browser) { target in
-            InAppBrowser(url: target.url).ignoresSafeArea()
+            InAppBrowser(url: target.url).ignoresSafeArea().accessibilityIdentifier("in-app-browser")
         }
         .task(id: url) {
             info = await model.resolveEmbed(url)

@@ -199,6 +199,7 @@ struct ConversationView: View {
                             .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("jump-to-latest")
                     .padding(.trailing, 16)
                     .padding(.bottom, 12)
                     .transition(.scale.combined(with: .opacity))

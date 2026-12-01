@@ -24,6 +24,8 @@ public enum VeilNotifications {
     }
 
     public static func requestPermission() {
+        // XCUITests cannot dismiss the system permission alert.
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 

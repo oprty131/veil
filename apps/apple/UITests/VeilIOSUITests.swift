@@ -1,0 +1,82 @@
+import XCTest
+
+/// Drives the real iOS shell in a deterministic local mode (`VEIL_UITEST=1`):
+/// no network, no credentials, one conversation with 60 messages.
+final class VeilIOSUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["VEIL_UITEST"] = "1"
+        app.launch()
+        return app
+    }
+
+    private func openConversation(_ app: XCUIApplication) {
+        let row = app.buttons["conversation-uitest-conversation"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "conversation row missing")
+        row.tap()
+    }
+
+    func testConversationOpensAtNewestMessageAndJumpButton() {
+        let app = launch()
+        openConversation(app)
+
+        let newest = app.staticTexts["Newest message"]
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "chat did not open at the newest message")
+        XCTAssertTrue(newest.isHittable, "newest message is off-screen after opening")
+
+        for _ in 0..<4 { app.swipeDown() }
+        let jump = app.buttons["jump-to-latest"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "jump-to-latest button did not appear after scrolling up")
+        jump.tap()
+        XCTAssertTrue(app.staticTexts["Newest message"].waitForExistence(timeout: 5), "jump did not return to the newest message")
+    }
+
+    func testLinkOpensInAppBrowser() {
+        let app = launch()
+        openConversation(app)
+
+        let link = app.links["https://example.com"]
+        var attempts = 0
+        while !link.exists && attempts < 6 {
+            app.swipeDown()
+            attempts += 1
+        }
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "URL link not found in message text")
+        link.tap()
+
+        let browser = app.otherElements["in-app-browser"]
+        let close = app.buttons["Close"]
+        let done = app.buttons["Done"]
+        let appeared = browser.waitForExistence(timeout: 12)
+            || close.waitForExistence(timeout: 3)
+            || done.waitForExistence(timeout: 3)
+        XCTAssertTrue(appeared, "in-app browser did not appear")
+    }
+
+    func testNotificationToggleChangesAndPersists() {
+        let app = launch()
+        let settings = app.buttons["settings-button"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "settings button missing")
+        settings.tap()
+
+        let toggle = app.switches["notify-messages"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "message notifications switch missing")
+        let before = toggle.value as? String
+        toggle.tap()
+        let after = toggle.value as? String
+        XCTAssertNotEqual(before, after, "notification switch did not change")
+
+        app.buttons["settings-close"].tap()
+        app.terminate()
+
+        let again = launch()
+        again.buttons["settings-button"].tap()
+        let persisted = again.switches["notify-messages"]
+        XCTAssertTrue(persisted.waitForExistence(timeout: 5))
+        XCTAssertEqual(persisted.value as? String, after, "notification setting did not persist across launch")
+    }
+}

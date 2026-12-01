@@ -104,6 +104,19 @@ targets:
     platform: macOS
     dependencies:
       - target: VeilCoreMac
+  VeilIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: VeilIOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.veil.ios.uitests
+        TEST_TARGET_NAME: VeilIOS
   VeilIOS:
     type: application
     platform: iOS
@@ -134,7 +147,8 @@ targets:
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
     scheme:
-      testTargets: []
+      testTargets:
+        - VeilIOSUITests
   VeilMac:
     type: application
     platform: macOS

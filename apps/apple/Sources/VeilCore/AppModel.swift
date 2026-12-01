@@ -88,6 +88,12 @@ public final class AppModel: ObservableObject {
     }
 
     public func bootstrap() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" {
+            seedUITestState()
+            return
+        }
+        #endif
         guard let core else {
             phase = .failed(coreFailure ?? "Veil could not start its native core.")
             return
@@ -154,6 +160,60 @@ public final class AppModel: ObservableObject {
             errorMessage = error.localizedDescription
         }
     }
+
+    #if DEBUG
+    /// Deterministic local state for XCUITests: no network, no credentials.
+    private func seedUITestState() {
+        let meUser = User(id: "uitest-me", username: "uitest", displayName: "UI Tester")
+        let peer = User(id: "uitest-peer", username: "testpeer", displayName: "Test Peer")
+        let start = Date().addingTimeInterval(-7_200)
+        let formatter = ISO8601DateFormatter()
+        var seeded: [Message] = []
+        for index in 1...60 {
+            let text: String
+            switch index {
+            case 59: text = "Tap https://example.com here"
+            case 60: text = "Newest message"
+            default: text = "Message \(index)"
+            }
+            seeded.append(Message(
+                id: "uitest-message-\(index)",
+                seq: String(index),
+                conversationId: "uitest-conversation",
+                senderId: index % 3 == 0 ? meUser.id : peer.id,
+                clientId: nil,
+                type: "text",
+                body: MessageBody(text: text),
+                createdAt: formatter.string(from: start.addingTimeInterval(Double(index) * 60))
+            ))
+        }
+        let conversation = Conversation(
+            id: "uitest-conversation",
+            kind: "direct",
+            title: nil,
+            avatarUrl: nil,
+            members: [meUser, peer],
+            lastMessage: seeded.last,
+            unreadCount: 0,
+            lastReadSeq: "60",
+            latestSeq: "60",
+            mutedUntil: nil,
+            retentionDays: nil,
+            createdAt: formatter.string(from: start)
+        )
+        session = ServerSession(
+            baseURL: "https://api.peeky.cc",
+            accessToken: "uitest-token",
+            refreshToken: "uitest-refresh",
+            deviceId: "uitest-device",
+            user: meUser
+        )
+        conversations = [conversation]
+        messages = ["uitest-conversation": seeded]
+        selectedId = nil
+        phase = .ready
+    }
+    #endif
 
     private func applyAuth(_ result: AuthResult) {
         session = result.session

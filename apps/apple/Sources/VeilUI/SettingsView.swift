@@ -29,6 +29,7 @@ struct SettingsView: View {
                         .background(VeilTheme.elevated, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-close")
             }
             .padding(18)
             Divider().overlay(VeilTheme.border)
@@ -141,6 +142,7 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(VeilTheme.violet)
+                .accessibilityIdentifier("notify-messages")
                 .onChange(of: notifyMessages) { enabled in
                     if enabled { VeilNotifications.requestPermission() }
                 }
@@ -161,6 +163,7 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(VeilTheme.violet)
+                .accessibilityIdentifier("notify-calls")
                 .onChange(of: notifyCalls) { enabled in
                     if enabled { VeilNotifications.requestPermission() }
                 }
