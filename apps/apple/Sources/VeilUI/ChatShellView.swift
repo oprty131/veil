@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 import VeilCore
 
 struct ChatShellView: View {
@@ -60,9 +63,12 @@ struct ChatShellView: View {
             SettingsView()
                 .environmentObject(model)
         }
-        .veilBrowserCover(item: Binding(
-            get: { model.browserURL.map { BrowserTarget(url: $0) } },
-            set: { if $0 == nil { model.browserURL = nil } }
-        ))
+        .onChange(of: model.browserURL) { url in
+            guard let url else { return }
+            #if os(iOS)
+            BrowserPresenter.present(url)
+            model.browserURL = nil
+            #endif
+        }
     }
 }

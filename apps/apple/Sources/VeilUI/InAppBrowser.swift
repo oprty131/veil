@@ -1,5 +1,8 @@
 import SwiftUI
 import WebKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Veil's own in-app browser: a WKWebView with a compact title bar. No
 /// SFSafariViewController and no hand-off to the system browser, so links in
@@ -182,6 +185,23 @@ struct BrowserTarget: Identifiable {
     var id: String { url.absoluteString }
 }
 
+
+#if os(iOS)
+@MainActor
+enum BrowserPresenter {
+    static func present(_ url: URL) {
+        guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+              let root = scene.keyWindow?.rootViewController else { return }
+        var top = root
+        while let presented = top.presentedViewController { top = presented }
+        let host = UIHostingController(rootView: InAppBrowser(url: url))
+        host.modalPresentationStyle = .fullScreen
+        top.present(host, animated: true)
+    }
+}
+#endif
 
 extension View {
     /// Full-screen on iPhone/iPad (like X/TikTok's in-app browser); a sheet on

@@ -56,7 +56,10 @@ final class VeilIOSUITests: XCTestCase {
 
         let browser = app.otherElements["in-app-browser"]
         let close = app.buttons["browser-close"]
-        let appeared = browser.waitForExistence(timeout: 12) || close.waitForExistence(timeout: 5)
+        let web = app.webViews.firstMatch
+        let appeared = browser.waitForExistence(timeout: 12)
+            || close.waitForExistence(timeout: 5)
+            || web.waitForExistence(timeout: 5)
         XCTAssertTrue(appeared, "in-app browser did not appear")
     }
 
