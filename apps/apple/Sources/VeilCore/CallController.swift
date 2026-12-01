@@ -393,9 +393,18 @@ public final class CallController {
     private func startCapture() async {
         guard let capturer else { return }
         let devices = LKRTCCameraVideoCapturer.captureDevices()
-        guard !devices.isEmpty else { return }
-        let device = devices.first(where: { $0.position == cameraPosition }) ?? devices[0]
-        let formats = LKRTCCameraVideoCapturer.supportedFormats(for: device)
+        // WebRTC normally enumerates the cameras, but iOS 18 occasionally
+        // returns an empty list until AVFoundation has been touched. Use the
+        // native front camera as a fallback instead of leaving a black track.
+        let fallback = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: cameraPosition)
+        guard let device = devices.first(where: { $0.position == cameraPosition })
+            ?? devices.first
+            ?? fallback else {
+            model?.reportCallError("The camera is unavailable. Close other camera apps and try again.")
+            return
+        }
+        var formats = LKRTCCameraVideoCapturer.supportedFormats(for: device)
+        if formats.isEmpty { formats = device.formats }
         let format = formats
             .filter {
                 let size = CMVideoFormatDescriptionGetDimensions($0.formatDescription)

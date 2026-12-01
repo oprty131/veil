@@ -1569,6 +1569,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         incomingCall = null
                         callStatus = "idle"
+                        cancelCallNotification(call.id)
                         callRevision++
                     }
                 }
