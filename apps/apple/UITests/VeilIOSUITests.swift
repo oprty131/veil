@@ -45,9 +45,13 @@ final class VeilIOSUITests: XCTestCase {
         let app = launch()
         openConversation(app)
 
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end)
+        // Start a few points inside the screen so the system edge gesture does
+        // not steal the touch, then drag slowly enough for SwiftUI to update
+        // the interactive offset before the release.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        start.press(forDuration: 0.15, thenDragTo: end,
+                    withVelocity: .slow, thenHoldForDuration: 0.15)
 
         let row = app.buttons["conversation-uitest-conversation"]
         let hittable = XCTNSPredicateExpectation(
