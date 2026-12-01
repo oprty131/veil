@@ -470,10 +470,10 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 Text("Sending…", color = VeilMuted, fontSize = 10.sp)
             }
         }
+        if (showDmSearch) {
+            ConversationSearchSheet(model, onJump = ::jumpTo, onDismiss = { showDmSearch = false })
+        }
         Composer(model)
-    }
-    if (showDmSearch) {
-        ConversationSearchSheet(model, onJump = ::jumpTo, onDismiss = { showDmSearch = false })
     }
 }
 
