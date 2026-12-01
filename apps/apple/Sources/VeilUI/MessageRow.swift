@@ -220,6 +220,22 @@ struct MessageRow: View {
         return detector.firstMatch(in: text, options: [], range: range)?.url?.absoluteString
     }
 
+    /// Removes the detected URL by its actual range. Replacing the URL string
+    /// could miss when NSDataDetector normalises it (adds a trailing slash),
+    /// which left the raw URL in the bubble and duplicated the link chip.
+    static func removingFirstLink(from text: String) -> String {
+        guard let detector = linkDetector else { return text }
+        let source = text as NSString
+        let range = NSRange(location: 0, length: source.length)
+        guard let match = detector.firstMatch(in: text, options: [], range: range) else { return text }
+        let stripped = source.replacingCharacters(in: match.range, with: " ")
+        return stripped
+            .replacingOccurrences(of: "  ", with: " ")
+            .replacingOccurrences(of: " \n", with: "\n")
+            .replacingOccurrences(of: "\n ", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func snippet(_ message: Message) -> String {
         if let text = message.body.text, !text.isEmpty { return text }
         if let caption = message.body.caption, !caption.isEmpty { return caption }
@@ -229,38 +245,35 @@ struct MessageRow: View {
         return message.attachments.first?.filename ?? "Message"
     }
 
+    /// Pictures and clips share a grid; documents and voice notes always stay
+    /// as full-width rows. Mixing both in one message (a photo plus a PDF) used
+    /// to squash the file card into a 150 pt grid cell.
+    @ViewBuilder private var attachmentsSection: some View {
+        let visual = message.attachments.filter { $0.isImage || $0.isVideo }
+        let files = message.attachments.filter { !$0.isImage && !$0.isVideo }
+        if visual.count > 1 {
+            MediaGrid(attachments: visual, clientId: message.clientId)
+        } else {
+            ForEach(visual) { attachment in
+                MediaAttachmentView(attachment: attachment, clientId: message.clientId)
+            }
+        }
+        ForEach(files) { attachment in
+            MediaAttachmentView(attachment: attachment, clientId: message.clientId)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         Group {
             switch message.type {
-        case "image", "video":
+        case "image", "video", "file", "audio":
             VStack(alignment: .leading, spacing: 7) {
-                if message.attachments.count > 1 {
-                    MediaGrid(attachments: message.attachments, clientId: message.clientId)
-                } else {
-                    ForEach(message.attachments) { attachment in
-                        MediaAttachmentView(attachment: attachment, clientId: message.clientId)
-                    }
-                }
+                attachmentsSection
                 if let caption = message.body.caption, !caption.isEmpty {
                     Text(caption)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text.opacity(0.94))
-                    }
-            }
-        case "file", "audio":
-            VStack(alignment: .leading, spacing: 6) {
-                if message.attachments.count > 1 {
-                    MediaGrid(attachments: message.attachments, clientId: message.clientId)
-                } else {
-                    ForEach(message.attachments) { attachment in
-                        MediaAttachmentView(attachment: attachment, clientId: message.clientId)
-                    }
                 }
-                if let caption = message.body.caption, !caption.isEmpty {
-                    Text(caption)
-                        .font(.system(.body, design: .rounded))
-                        .foregroundStyle(VeilTheme.text.opacity(0.94))
-                    }
             }
         case "call":
             Label(message.body.text ?? "Call", systemImage: "phone.arrow.up.right")
@@ -272,10 +285,7 @@ struct MessageRow: View {
         default:
             if let text = message.body.text, !text.isEmpty {
                 let link = Self.firstLink(text)
-                let display = link.map {
-                    text.replacingOccurrences(of: $0, with: "")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                } ?? text
+                let display = Self.removingFirstLink(from: text)
                 if !display.isEmpty {
                     Text(display)
                         .font(.system(.body, design: .rounded))

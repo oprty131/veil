@@ -32,6 +32,8 @@ import app.veil.mobile.core.User
 import app.veil.mobile.R
 import app.veil.mobile.core.VeilCore
 import app.veil.mobile.notifications.ReplyReceiver
+import app.veil.mobile.services.CallService
+import app.veil.mobile.services.RealtimeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -226,7 +228,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun bootstrap() {
         var saved = store.loadSession()
-        if (saved == null) { phase = Phase.SignedOut; return }
+        if (saved == null) {
+            phase = Phase.SignedOut
+            RealtimeService.stop(getApplication())
+            return
+        }
         if (saved.baseURL.contains("localhost") || saved.baseURL.contains("10.0.2.2")) {
             saved = saved.copy(baseURL = SessionStore.DEFAULT_SERVER)
             store.saveSession(saved)
@@ -242,6 +248,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             store.clearSession()
             session = null
             phase = Phase.SignedOut
+            RealtimeService.stop(getApplication())
         }
     }
 
@@ -284,6 +291,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         serverUrl = result.session.baseURL
         conversations = sort(result.conversations)
         phase = Phase.Ready
+        syncRealtimeService()
         if (selectedId == null) {
             conversations.firstOrNull()?.let {
                 selectedId = it.id
@@ -581,6 +589,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         "filename" to item.filename,
                         "mime" to item.mime,
                         "kind" to item.kind,
+                        "width" to item.width,
+                        "height" to item.height,
+                        "durationMs" to item.durationMs,
                     )
                 }
                 val message = withTimeoutOrNull(10 * 60_000) {
@@ -840,11 +851,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun changeNotifyMessages(enabled: Boolean) {
         settings.edit().putBoolean("notify.messages", enabled).apply()
         notifyMessages = enabled
+        syncRealtimeService()
     }
 
     fun changeNotifyCalls(enabled: Boolean) {
         settings.edit().putBoolean("notify.calls", enabled).apply()
         notifyCalls = enabled
+        syncRealtimeService()
     }
 
     fun changeNotifySound(enabled: Boolean) {
@@ -855,6 +868,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun changePhoneCalls(enabled: Boolean) {
         settings.edit().putBoolean("phone.calls", enabled).apply()
         phoneCalls = enabled
+    }
+
+    private fun syncRealtimeService() {
+        val app = getApplication<Application>()
+        if (phase == Phase.Ready && (notifyMessages || notifyCalls)) {
+            RealtimeService.start(app)
+        } else {
+            RealtimeService.stop(app)
+        }
     }
 
     private fun notificationManager(): android.app.NotificationManager? =
@@ -1150,6 +1172,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 )
                 activeCall = call
                 callRevision++
+                CallService.start(
+                    getApplication(),
+                    conversation.displayTitle(me),
+                    call.mode == "video",
+                )
                 if (call.provider != "sfu") {
                     runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
                     throw IllegalStateException("This server has no media server configured, so native calls cannot connect.")
@@ -1171,6 +1198,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch { runCatching { call<Call>("call.end", mapOf("id" to current.id)) } }
                 }
                 callManager?.disconnect()
+                CallService.stop(getApplication())
             }
         }
     }
@@ -1185,6 +1213,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 incomingCall = null
                 activeCall = accepted
                 callRevision++
+                CallService.start(
+                    getApplication(),
+                    conversations.firstOrNull { it.id == accepted.conversationId }?.displayTitle(me) ?: "Veil call",
+                    accepted.mode == "video",
+                )
                 micEnabled = true
                 cameraEnabled = accepted.mode == "video"
                 screenSharing = false
@@ -1203,13 +1236,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun declineCall() {
         val call = incomingCall ?: return
         incomingCall = null
+        callStatus = "idle"
+        callRevision++
         viewModelScope.launch {
             runCatching { call<Call>("call.reject", mapOf("id" to call.id)) }
         }
     }
 
     fun endCall() {
-        val call = activeCall ?: incomingCall ?: return
+        val call = activeCall ?: incomingCall
+        if (call == null) {
+            // A call that failed before it became active still has a status
+            // screen; let the hang-up button dismiss it.
+            clearCallState()
+            return
+        }
         callStatus = "ending"
         viewModelScope.launch {
             runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
@@ -1263,6 +1304,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun localCameraTrack(): VideoTrack? = callManager?.localVideo
 
     private fun clearCallState() {
+        CallService.stop(getApplication())
         callManager?.disconnect()
         activeCall = null
         incomingCall = null
@@ -1298,6 +1340,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         lastTypingSent = 0L
         realtimeConnected = false
         clearCallState()
+        RealtimeService.stop(getApplication())
     }
 
     private suspend fun markRead(id: String) {
@@ -1463,7 +1506,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun insert(message: Message) {
         val id = message.conversationId
         val current = messages[id] ?: emptyList()
-        val merged = (current.filterNot { it.id == message.id || (message.clientId != null && it.clientId == message.clientId) } + message)
+        // Keep the sender's freshly prepared local preview when the server's
+        // real message arrives. Replacing it with the signed remote URL made the
+        // picture vanish into a download spinner on the sending device.
+        val previous = message.clientId?.let { clientId ->
+            current.firstOrNull { it.clientId == clientId }
+        }
+        val localUrls = previous?.attachments?.map { it.url }.orEmpty()
+        val incoming = if (localUrls.isNotEmpty() && localUrls.size == message.attachments.size) {
+            message.copy(attachments = message.attachments.mapIndexed { index, attachment ->
+                val local = localUrls[index]
+                if (local.startsWith("content://") || local.startsWith("file://") || local.startsWith("/")) {
+                    attachment.copy(url = local)
+                } else {
+                    attachment
+                }
+            })
+        } else {
+            message
+        }
+        val merged = (current.filterNot { it.id == incoming.id || (incoming.clientId != null && it.clientId == incoming.clientId) } + incoming)
             .sortedBy { it.seq.toLongOrNull() ?: 0L }
         messages = messages + (id to merged)
         val index = conversations.indexOfFirst { it.id == id }
@@ -1472,13 +1534,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val conversation = conversations[index]
-        val mine = message.senderId == me
-        val local = message.id.startsWith("local-")
+        val mine = incoming.senderId == me
+        val local = incoming.id.startsWith("local-")
         val unread = if (selectedId == id || mine) 0 else conversation.unreadCount + 1
         val latest = if (local) conversation.latestSeq
-            else maxOf(conversation.latestSeq.toLongOrNull() ?: 0L, message.seq.toLongOrNull() ?: 0L).toString()
+            else maxOf(conversation.latestSeq.toLongOrNull() ?: 0L, incoming.seq.toLongOrNull() ?: 0L).toString()
         conversations = conversations.toMutableList().also {
-            it[index] = conversation.with(lastMessage = message, unreadCount = unread, latestSeq = latest)
+            it[index] = conversation.with(lastMessage = incoming, unreadCount = unread, latestSeq = latest)
         }
         if (selectedId == id) viewModelScope.launch { markRead(id) }
     }

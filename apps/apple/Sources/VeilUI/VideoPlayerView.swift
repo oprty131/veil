@@ -61,7 +61,13 @@ struct VeilVideoPlayer: View {
         .buttonStyle(.plain)
         .task(id: url) {
             guard !isWebM, poster == nil else { return }
-            poster = await Self.makePoster(url)
+            if let cached = VideoPosterCache.cached(url) {
+                poster = Self.platformImage(cached)
+                return
+            }
+            if let generated = await VideoPosterCache.load(url) {
+                poster = Self.platformImage(generated)
+            }
         }
         .veilPlayerCover(isPresented: $expanded) {
             ZStack {
@@ -76,16 +82,10 @@ struct VeilVideoPlayer: View {
         .onDisappear { engine.pause() }
     }
 
-    private static func makePoster(_ url: URL) async -> VideoPoster? {
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        let time = CMTime(seconds: 1, preferredTimescale: 600)
+    private static func platformImage(_ image: CGImage) -> VideoPoster {
         #if os(macOS)
-        guard let image = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
         return NSImage(cgImage: image, size: .zero)
         #else
-        guard let image = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
         return UIImage(cgImage: image)
         #endif
     }

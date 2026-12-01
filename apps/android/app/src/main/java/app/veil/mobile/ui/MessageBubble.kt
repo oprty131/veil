@@ -192,11 +192,12 @@ fun MessageBubble(
     val highlightColor = VeilViolet.copy(alpha = 0.22f)
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        // Reply affordance behind the row while dragging.
+        // Reply affordance behind the row while dragging. It always sits on the
+        // leading edge, like iOS: your own bubble slides right to reveal it too.
         if (swipe > 0f) {
             Box(
                 modifier = Modifier
-                    .align(if (mine) Alignment.CenterEnd else Alignment.CenterStart)
+                    .align(Alignment.CenterStart)
                     .padding(horizontal = 16.dp)
                     .size(26.dp)
                     .clip(CircleShape)
@@ -214,7 +215,7 @@ fun MessageBubble(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset((if (mine) -swipe else swipe).toInt(), 0) }
+                .offset { androidx.compose.ui.unit.IntOffset(swipe.toInt(), 0) }
                 .pointerInput(message.id) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
@@ -223,9 +224,9 @@ fun MessageBubble(
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, amount ->
-                        // Only drag toward the bubble's own side, and never
-                        // fight the vertical scroll.
-                        val next = (swipe + (if (mine) -amount else amount)).coerceIn(0f, swipeLimit)
+                        // Swipe toward the end on every row, matching the iOS
+                        // gesture, and never fight the vertical scroll.
+                        val next = (swipe + amount).coerceIn(0f, swipeLimit)
                         if (next > 0f) {
                             swipe = next
                             change.consume()
@@ -285,12 +286,20 @@ fun MessageBubble(
                         )
                     }
                     if (!deleted) {
-                        if (message.attachments.size > 1) {
-                            MediaGrid(message.attachments, model, message.clientId)
+                        // Pictures and clips share a grid; documents and voice
+                        // notes stay as full-width rows, matching iOS. A PDF in
+                        // a 150 pt grid cell was squashed and unreadable.
+                        val visual = message.attachments.filter { it.isImage || it.isVideo }
+                        val files = message.attachments.filter { !it.isImage && !it.isVideo }
+                        if (visual.size > 1) {
+                            MediaGrid(visual, model, message.clientId)
                         } else {
-                            message.attachments.forEach { attachment ->
+                            visual.forEach { attachment ->
                                 AttachmentView(attachment, model, message.clientId)
                             }
+                        }
+                        files.forEach { attachment ->
+                            AttachmentView(attachment, model, message.clientId)
                         }
                     }
                     when {
@@ -308,7 +317,7 @@ fun MessageBubble(
                         )
                         text != null -> {
                             val link = firstLink(text)
-                            val display = link?.let { text.replace(it, "").trim() } ?: text
+                            val display = displayWithoutLink(text)
                             if (display.isNotEmpty()) {
                                 androidx.compose.foundation.text.BasicText(
                                     text = display,
@@ -438,6 +447,24 @@ private val anyLink = Regex("https?://[^\\s]+")
 private fun firstLink(text: String): String? {
     val match = anyLink.find(text) ?: return null
     return match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':', '\'')
+}
+
+/**
+ * Removes the first link by range so trailing punctuation and surrounding
+ * whitespace do not leave a duplicate behind. The old string replace missed
+ * when the visible URL was trimmed but the match was not.
+ */
+private fun displayWithoutLink(text: String): String {
+    val match = anyLink.find(text) ?: return text
+    val value = match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':', '\'')
+    if (value.isEmpty()) return text
+    val end = match.range.first + value.length
+    if (end > text.length) return text
+    return (text.substring(0, match.range.first) + text.substring(end))
+        .replace("  ", " ")
+        .replace(" \n", "\n")
+        .replace("\n ", "\n")
+        .trim()
 }
 
 @Composable
@@ -708,15 +735,16 @@ internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: S
 
     val localPath = path
     when {
-        localPath == null && !failed -> Box(
+        localPath == null && !failed -> Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(90.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color.Black.copy(alpha = 0.22f)),
-            contentAlignment = Alignment.Center,
+                .background(VeilElevated.copy(alpha = 0.65f))
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilMuted)
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VeilMuted)
+            Text("Loading ${attachment.kind}…", color = VeilMuted, fontSize = 11.sp)
         }
         localPath == null -> Text("Attachment unavailable", color = VeilMuted, fontSize = 11.sp)
         attachment.isImage -> {
@@ -729,12 +757,16 @@ internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: S
             val painter = key(reload) { coil.compose.rememberAsyncImagePainter(model = imageModel) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val intrinsic = painter.intrinsicSize
-            val card: Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp>? = when {
+            // Some senders upload without pixel dimensions. AsyncImagePainter
+            // reports Unspecified until the bitmap has been measured, so the
+            // old null fallback left a spinner forever even though the picture
+            // had loaded. Always give the card a concrete size.
+            val card: Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> = when {
                 attachment.width != null && attachment.height != null -> mediaCardSize(attachment)
                 intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f -> with(density) {
                     fitCard(intrinsic.width.toDp(), intrinsic.height.toDp())
                 }
-                else -> null
+                else -> 240.dp to 160.dp
             }
             val painterState = painter.state
             var stalled by remember(attachment.id, reload) { mutableStateOf(false) }
@@ -749,7 +781,7 @@ internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: S
             if (painterState is coil.compose.AsyncImagePainter.State.Error || stalled) {
                 Box(
                     modifier = Modifier
-                        .size(card?.first ?: 240.dp, card?.second ?: 160.dp)
+                        .size(card.first, card.second)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.Black.copy(alpha = 0.16f))
                         .clickable { reload += 1 },
@@ -757,7 +789,7 @@ internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: S
                 ) {
                     Text("Tap to reload", color = VeilMuted, fontSize = 11.sp)
                 }
-            } else if (card != null) {
+            } else {
                 Box(
                     modifier = Modifier
                         .size(card.first, card.second)
@@ -772,17 +804,14 @@ internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: S
                             .background(Color.Black.copy(alpha = 0.10f))
                             .clickable { viewer = true },
                     )
+                    if (painterState is coil.compose.AsyncImagePainter.State.Loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center).size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = VeilMuted,
+                        )
+                    }
                     UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(240.dp, 160.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.Black.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilMuted)
                 }
             }
             if (viewer) {
@@ -1144,7 +1173,8 @@ private fun FileCard(attachment: Attachment, path: String, context: Context, mod
     var opening by remember(attachment.id) { mutableStateOf(false) }
     fun open() {
         if (opening) return
-        if (!path.startsWith("http")) {
+        val direct = path.startsWith("content://") || path.startsWith("file://") || File(path).exists()
+        if (direct) {
             openLocalFile(context, path, attachment.mime)
             return
         }
@@ -1201,7 +1231,11 @@ private fun FileCard(attachment: Attachment, path: String, context: Context, mod
 
 fun openLocalFile(context: Context, path: String, mime: String) {
     try {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(path))
+        val uri = when {
+            path.startsWith("content://") -> Uri.parse(path)
+            path.startsWith("file://") -> Uri.parse(path)
+            else -> FileProvider.getUriForFile(context, "${context.packageName}.files", File(path))
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime.ifBlank { "*/*" })
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

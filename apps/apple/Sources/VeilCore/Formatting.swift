@@ -1,46 +1,100 @@
 import Foundation
 
 public enum VeilFormat {
-    public static func date(_ iso: String?) -> Date? {
-        guard let iso, !iso.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let value = fractional.date(from: iso) { return value }
-        let basic = ISO8601DateFormatter()
-        basic.formatOptions = [.withInternetDateTime]
-        return basic.date(from: iso)
-    }
-
-    public static func clock(_ iso: String) -> String {
-        guard let date = date(iso) else { return "" }
+    // Formatters are expensive (ISO8601DateFormatter allocates a parser);
+    // rebuilding them for every visible row was the main source of scroll jank.
+    private static let fractionalISO: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let basicISO: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    private static let clockFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.timeStyle = .short
         formatter.dateStyle = .none
-        return formatter.string(from: date)
+        return formatter
+    }()
+    private static let weekdayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE"
+        return formatter
+    }()
+    private static let monthDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMM d")
+        return formatter
+    }()
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE, MMMM d"
+        return formatter
+    }()
+
+    private final class DateBox {
+        let value: Date
+        init(_ value: Date) { self.value = value }
+    }
+
+    private static let dateCache = NSCache<NSString, DateBox>()
+    private static let clockCache = NSCache<NSString, NSString>()
+    private static let shortCache = NSCache<NSString, NSString>()
+    private static let dayCache = NSCache<NSString, NSString>()
+
+    public static func date(_ iso: String?) -> Date? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let key = iso as NSString
+        if let hit = dateCache.object(forKey: key) { return hit.value }
+        let value = fractionalISO.date(from: iso) ?? basicISO.date(from: iso)
+        if let value { dateCache.setObject(DateBox(value), forKey: key) }
+        return value
+    }
+
+    public static func clock(_ iso: String) -> String {
+        let key = iso as NSString
+        if let hit = clockCache.object(forKey: key) { return hit as String }
+        guard let date = date(iso) else { return "" }
+        let value = clockFormatter.string(from: date)
+        clockCache.setObject(value as NSString, forKey: key)
+        return value
     }
 
     public static func shortStamp(_ iso: String) -> String {
+        let key = iso as NSString
+        if let hit = shortCache.object(forKey: key) { return hit as String }
         guard let date = date(iso) else { return "" }
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return clock(iso) }
-        if let days = calendar.dateComponents([.day], from: date, to: Date()).day, days < 6 {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "EEE"
-            return formatter.string(from: date)
+        let value: String
+        if calendar.isDateInToday(date) {
+            value = clock(iso)
+        } else if let days = calendar.dateComponents([.day], from: date, to: Date()).day, days < 6 {
+            value = weekdayFormatter.string(from: date)
+        } else {
+            value = monthDayFormatter.string(from: date)
         }
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("MMM d")
-        return formatter.string(from: date)
+        shortCache.setObject(value as NSString, forKey: key)
+        return value
     }
 
     public static func dayLabel(_ iso: String) -> String {
+        let key = iso as NSString
+        if let hit = dayCache.object(forKey: key) { return hit as String }
         guard let date = date(iso) else { return "" }
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "EEEE, MMMM d"
-        return formatter.string(from: date)
+        let value: String
+        if calendar.isDateInToday(date) {
+            value = "Today"
+        } else if calendar.isDateInYesterday(date) {
+            value = "Yesterday"
+        } else {
+            value = dayFormatter.string(from: date)
+        }
+        dayCache.setObject(value as NSString, forKey: key)
+        return value
     }
 
     public static func duration(milliseconds: Int) -> String {

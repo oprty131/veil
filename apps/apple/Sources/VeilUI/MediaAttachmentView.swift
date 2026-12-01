@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import ImageIO
 import VeilCore
 #if os(macOS)
 import AppKit
@@ -178,17 +179,37 @@ struct MediaAttachmentView: View {
     }
 
     /// Image decoding is expensive; keep it off the main actor so scrolling
-    /// does not hitch while photos are prepared for display.
+    /// does not hitch while photos are prepared for display. Images are also
+    /// downsampled to a sensible display size: loading a 4032 px camera photo
+    /// at full resolution used to blow up texture memory on long threads.
     private static func decodeFile(_ url: URL) async -> MediaImage? {
-        #if os(macOS)
-        return await Task.detached(priority: .userInitiated) { NSImage(contentsOf: url) }.value
-        #else
-        return await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: url.path) }.value
-        #endif
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return thumbnail(from: source)
+        }.value
     }
 
     private static func decodeData(_ data: Data) async -> MediaImage? {
-        await Task.detached(priority: .userInitiated) { MediaImage(data: data) }.value
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            return thumbnail(from: source)
+        }.value
+    }
+
+    private static func thumbnail(from source: CGImageSource) -> MediaImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        #if os(macOS)
+        return NSImage(cgImage: cgImage, size: .zero)
+        #else
+        return UIImage(cgImage: cgImage)
+        #endif
     }
 
     @ViewBuilder private var viewer: some View {

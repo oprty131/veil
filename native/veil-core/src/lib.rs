@@ -28,6 +28,12 @@ struct UploadItem {
     filename: String,
     mime: String,
     kind: String,
+    #[serde(default)]
+    width: Option<i64>,
+    #[serde(default)]
+    height: Option<i64>,
+    #[serde(default)]
+    duration_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -227,12 +233,16 @@ impl Core {
             if cancel.load(Ordering::SeqCst) {
                 return Err(CoreError::Cancelled);
             }
-            let no_meta = UploadMeta::default();
+            let meta = UploadMeta {
+                width: item.width,
+                height: item.height,
+                duration_ms: item.duration_ms,
+            };
             let mut upload = Box::pin(self.api.upload(
                 std::path::Path::new(&item.path),
                 &item.filename,
                 &item.mime,
-                &no_meta,
+                &meta,
             ));
             // Poll the cancel flag while the request is in flight. Dropping the
             // future aborts the HTTP body, which is what the X button promises.

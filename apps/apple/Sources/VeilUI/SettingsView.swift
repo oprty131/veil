@@ -14,8 +14,10 @@ struct SettingsView: View {
     @State private var editUsername = ""
     @State private var profileBusy = false
     @State private var profileError: String?
+    @State private var profileSaved = false
     @State private var oldPassword = ""
     @State private var newPassword = ""
+    @State private var confirmPassword = ""
     @State private var passwordBusy = false
     @State private var passwordError: String?
     @State private var passwordSaved = false
@@ -140,7 +142,12 @@ struct SettingsView: View {
     }
 
     private var profileEditor: some View {
-        settingsCard(title: "PROFILE", icon: "person.crop.circle") {
+        let savedDisplay = model.currentUser?.displayName ?? ""
+        let savedHandle = model.currentUser?.username ?? ""
+        let display = editDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let handle = editUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dirty = display != savedDisplay || handle != savedHandle
+        return settingsCard(title: "PROFILE", icon: "person.crop.circle") {
             VStack(alignment: .leading, spacing: 9) {
                 TextField("Display name", text: $editDisplayName)
                     .textFieldStyle(.roundedBorder)
@@ -148,6 +155,11 @@ struct SettingsView: View {
                 TextField("Username", text: $editUsername)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
+                    .onChange(of: editUsername) { value in
+                        let cleaned = value.lowercased()
+                            .filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }
+                        if cleaned != value { editUsername = String(cleaned.prefix(32)) }
+                    }
                 Text("Display names can change anytime. Usernames can change once every 7 days.")
                     .font(.system(size: 9, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
@@ -156,19 +168,36 @@ struct SettingsView: View {
                         .font(.system(size: 10, design: .rounded))
                         .foregroundStyle(VeilTheme.danger)
                 }
+                if profileSaved {
+                    Text("Profile saved.")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(VeilTheme.mint)
+                }
                 HStack {
                     Spacer()
                     Button {
                         Task {
-                            profileBusy = true
                             profileError = nil
+                            profileSaved = false
+                            if !display.isEmpty, display.count < 2 {
+                                profileError = "Display name needs at least 2 characters."
+                                return
+                            }
+                            if !handle.isEmpty, handle.count < 3 {
+                                profileError = "Username needs at least 3 characters."
+                                return
+                            }
+                            if !handle.isEmpty, !handle.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) {
+                                profileError = "Usernames can use letters, numbers, dots and underscores."
+                                return
+                            }
+                            profileBusy = true
                             do {
-                                let display = editDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let handle = editUsername.trimmingCharacters(in: .whitespacesAndNewlines)
                                 try await model.updateProfile(
                                     displayName: display.isEmpty ? nil : display,
                                     username: handle.isEmpty ? nil : handle
                                 )
+                                profileSaved = true
                             } catch {
                                 profileError = error.localizedDescription
                             }
@@ -179,7 +208,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(VeilTheme.violet)
-                    .disabled(profileBusy)
+                    .disabled(profileBusy || !dirty)
                 }
             }
         }
@@ -190,6 +219,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 9) {
                 VeilField("Current password", icon: "lock", text: $oldPassword, secure: true)
                 VeilField("New password", icon: "lock.rotation", text: $newPassword, secure: true)
+                VeilField("Confirm new password", icon: "lock.rotation", text: $confirmPassword, secure: true)
                 if let passwordError {
                     Text(passwordError)
                         .font(.system(size: 10, design: .rounded))
@@ -204,8 +234,20 @@ struct SettingsView: View {
                     Spacer()
                     Button {
                         Task {
+                            guard !oldPassword.isEmpty else {
+                                passwordError = "Enter your current password."
+                                return
+                            }
                             guard newPassword.count >= 8 else {
                                 passwordError = "New password needs at least 8 characters."
+                                return
+                            }
+                            guard newPassword == confirmPassword else {
+                                passwordError = "The new passwords do not match."
+                                return
+                            }
+                            guard newPassword != oldPassword else {
+                                passwordError = "Choose a different password."
                                 return
                             }
                             passwordBusy = true
@@ -215,6 +257,7 @@ struct SettingsView: View {
                                 try await model.changePassword(oldPassword: oldPassword, newPassword: newPassword)
                                 oldPassword = ""
                                 newPassword = ""
+                                confirmPassword = ""
                                 passwordSaved = true
                             } catch {
                                 passwordError = error.localizedDescription

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -78,7 +79,7 @@ fun CallOverlay(model: AppModel) {
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val target = pendingAccept
         pendingAccept = null
-        if (target != null && grants.values.all { it }) model.acceptCall()
+        if (target != null && grants.filterKeys { it != Manifest.permission.BLUETOOTH_CONNECT }.values.all { it }) model.acceptCall()
     }
     fun acceptWithPermissions(incoming: app.veil.mobile.core.Call) {
         val needed = buildList {
@@ -87,6 +88,9 @@ fun CallOverlay(model: AppModel) {
             }
             if (incoming.mode == "video" && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.CAMERA)
+            }
+            if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
             }
         }
         if (needed.isEmpty()) model.acceptCall() else {
@@ -237,11 +241,19 @@ private fun CallControl(icon: androidx.compose.ui.graphics.vector.ImageVector, l
 @Composable
 fun CallVideo(track: VideoTrack?, eglContext: EglBase.Context?, revision: Int, modifier: Modifier = Modifier, mirror: Boolean = false) {
     val context = LocalContext.current
-    val renderer = remember(eglContext) {
-        if (eglContext == null) null else SurfaceViewRenderer(context).apply {
-            init(eglContext, null)
-            setMirror(mirror)
-            setEnableHardwareScaler(true)
+    // One renderer per EGL context and track. The old effect re-attached the
+    // sink on every revision increment (each ICE/state change), and released
+    // the renderer in a separate effect, which could release it while a sink
+    // was still attached and crash WebRTC natively.
+    val renderer = remember(eglContext, track) {
+        eglContext?.let { ctx ->
+            runCatching {
+                SurfaceViewRenderer(context).apply {
+                    init(ctx, null)
+                    setMirror(mirror)
+                    setEnableHardwareScaler(true)
+                }
+            }.getOrNull()
         }
     }
     if (renderer == null) {
@@ -249,14 +261,12 @@ fun CallVideo(track: VideoTrack?, eglContext: EglBase.Context?, revision: Int, m
         return
     }
     AndroidView(factory = { renderer }, modifier = modifier)
-    DisposableEffect(track, renderer, revision) {
+    DisposableEffect(renderer, track) {
         if (track != null) runCatching { track.addSink(renderer) }
         onDispose {
             if (track != null) runCatching { track.removeSink(renderer) }
+            runCatching { renderer.release() }
         }
-    }
-    DisposableEffect(renderer) {
-        onDispose { runCatching { renderer.release() } }
     }
 }
 

@@ -28,6 +28,14 @@ struct ConversationView: View {
             // already on disk by the time the reader scrolls to it.
             MediaPrefetch.prefetch(messages.suffix(150).flatMap { $0.attachments }, limit: 90)
             MediaPrefetch.prefetchAvatars(conversation.members.compactMap { $0.avatarUrl })
+            // Warm the poster of the next clips so the first scroll shows a
+            // frame instead of an empty card that only loads on arrival.
+            VideoPosterCache.prefetch(
+                messages.suffix(120).reversed().flatMap { message in
+                    message.attachments.filter { $0.isVideo }.map(\.url)
+                },
+                limit: 12
+            )
         }
     }
 

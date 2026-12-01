@@ -2,6 +2,8 @@ package app.veil.mobile.data
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import livekit.org.webrtc.AudioSource
 import livekit.org.webrtc.AudioTrack
@@ -54,6 +56,7 @@ class CallManager(
     private var callId: String? = null
     private var factory: PeerConnectionFactory? = null
     private var audioModule: JavaAudioDeviceModule? = null
+    private var audioFocus: AudioFocusRequest? = null
     private var eglBase: EglBase? = null
     private var audioSource: AudioSource? = null
     private var audioTrack: AudioTrack? = null
@@ -243,11 +246,22 @@ class CallManager(
         (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.let {
             it.isSpeakerphoneOn = false
             it.mode = AudioManager.MODE_NORMAL
+            audioFocus?.let { focus -> runCatching { it.abandonAudioFocusRequest(focus) } }
         }
+        audioFocus = null
         onTracksChanged()
     }
 
     private fun initialize(video: Boolean) {
+        // A revoked microphone grant makes the native audio module abort the
+        // process instead of throwing. Fail with a readable status instead.
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.RECORD_AUDIO,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            throw IllegalStateException("Microphone access is needed for calls.")
+        }
         synchronized(initLock) {
             if (!initialized) {
                 PeerConnectionFactory.initialize(
@@ -261,6 +275,18 @@ class CallManager(
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager?.isSpeakerphoneOn = true
+        // Without audio focus another app (music, a system sound) can grab the
+        // output device mid-call, which sounded like the call had crashed.
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attributes)
+            .setAcceptsDelayedFocusGain(false)
+            .build()
+        runCatching { audioManager?.requestAudioFocus(focus) }
+        audioFocus = focus
         val egl = EglBase.create()
         eglBase = egl
         // Forcing the hardware AEC/NS path crashes natively on several Samsung
