@@ -103,14 +103,17 @@ struct MessageRow: View {
         }
         .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.8), value: replyDrag)
         .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
+            DragGesture(minimumDistance: 20)
                 .updating($replyDrag) { value, state, _ in
-                    if value.translation.width > 0, abs(value.translation.height) < 60 {
-                        state = min(value.translation.width, 80)
-                    }
+                    // Only claim clearly horizontal swipes; a slightly diagonal
+                    // vertical scroll must not animate every visible row.
+                    guard value.translation.width > 0,
+                          abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
+                    state = min(value.translation.width, 80)
                 }
                 .onEnded { value in
-                    if value.translation.width > 60, abs(value.translation.height) < 44 {
+                    if value.translation.width > 60,
+                       abs(value.translation.width) > abs(value.translation.height) * 1.4 {
                         model.reply(to: message)
                     }
                 }

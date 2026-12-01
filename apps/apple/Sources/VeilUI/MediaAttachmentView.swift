@@ -89,7 +89,7 @@ struct MediaAttachmentView: View {
                 localURL = local
                 displayURL = local
                 if attachment.isImage {
-                    image = await Self.decodeFile(local)
+                    image = await Self.decodeFile(local, for: attachment)
                     if attachment.width == nil, let image { probedSize = image.size }
                 }
                 if attachment.isVideo, attachment.width == nil {
@@ -103,7 +103,7 @@ struct MediaAttachmentView: View {
             // Photos already on disk render instantly, even before the network
             // is touched (reopening a chat used to refetch every image).
             if attachment.isImage, let cached = MediaPrefetch.cached(for: attachment),
-               let cachedImage = await Self.decodeFile(cached) {
+               let cachedImage = await Self.decodeFile(cached, for: attachment) {
                 image = cachedImage
                 localURL = cached
                 displayURL = cached
@@ -180,31 +180,43 @@ struct MediaAttachmentView: View {
 
     /// Image decoding is expensive; keep it off the main actor so scrolling
     /// does not hitch while photos are prepared for display. Images are also
-    /// downsampled to a sensible display size: loading a 4032 px camera photo
-    /// at full resolution used to blow up texture memory on long threads.
-    private static func decodeFile(_ url: URL) async -> MediaImage? {
-        await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            return Self.thumbnail(from: source)
+    /// downsampled to a display size and kept in an in-memory cache: loading a
+    /// 4032 px camera photo at full resolution used to blow up texture memory
+    /// on long media threads and every newly visible row decoded again.
+    private static func decodeFile(_ url: URL, for attachment: Attachment) async -> MediaImage? {
+        if let cached = MediaPrefetch.cachedImage(for: attachment) {
+            return Self.platformImage(cached)
+        }
+        return await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = Self.thumbnail(from: source) else { return nil }
+            MediaPrefetch.storeImage(image, for: attachment)
+            return Self.platformImage(image)
         }.value
     }
 
-    private static func decodeData(_ data: Data) async -> MediaImage? {
-        await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            return Self.thumbnail(from: source)
+    private static func decodeData(_ data: Data, for attachment: Attachment) async -> MediaImage? {
+        if let cached = MediaPrefetch.cachedImage(for: attachment) {
+            return Self.platformImage(cached)
+        }
+        return await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = Self.thumbnail(from: source) else { return nil }
+            MediaPrefetch.storeImage(image, for: attachment)
+            return Self.platformImage(image)
         }.value
     }
 
-    private static func thumbnail(from source: CGImageSource) -> MediaImage? {
+    private static func thumbnail(from source: CGImageSource) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1600,
+            kCGImageSourceThumbnailMaxPixelSize: 1000,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private static func platformImage(_ cgImage: CGImage) -> MediaImage {
         #if os(macOS)
         return NSImage(cgImage: cgImage, size: .zero)
         #else
@@ -316,7 +328,7 @@ struct MediaAttachmentView: View {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                      let decoded = await Self.decodeData(data) else { throw URLError(.cannotDecodeContentData) }
+                      let decoded = await Self.decodeData(data, for: attachment) else { throw URLError(.cannotDecodeContentData) }
                 image = decoded
                 displayURL = remote
                 if let cached = cacheImage(data) {
@@ -350,7 +362,7 @@ struct MediaAttachmentView: View {
         localURL = url
         displayURL = url
         if attachment.isImage {
-            image = await Self.decodeFile(url)
+            image = await Self.decodeFile(url, for: attachment)
             if image == nil { failed = true }
         }
     }

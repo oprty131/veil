@@ -22,19 +22,26 @@ struct ConversationView: View {
                 .environmentObject(model)
         }
         .task(id: messages.count) {
-            // Warm the next photos and every member avatar while the user reads,
-            // so rows never start their download at first composition.
-            // Warm the whole loaded page, not only the first screen, so media is
-            // already on disk by the time the reader scrolls to it.
-            MediaPrefetch.prefetch(messages.suffix(150).flatMap { $0.attachments }, limit: 90)
+            // Warm both ends of the loaded page: the newest photos for opening,
+            // and the oldest photos for scrolling up. Previously only the last
+            // 150 messages were prefetched, so newly loaded older pages had to
+            // decode each image at first paint while the user scrolled.
+            let recent = Array(messages.suffix(80))
+            let older = Array(messages.prefix(80))
+            MediaPrefetch.prefetch(
+                (recent + older).flatMap { $0.attachments },
+                limit: 120
+            )
             MediaPrefetch.prefetchAvatars(conversation.members.compactMap { $0.avatarUrl })
             // Warm the poster of the next clips so the first scroll shows a
             // frame instead of an empty card that only loads on arrival.
             VideoPosterCache.prefetch(
-                messages.suffix(120).reversed().flatMap { message in
+                recent.reversed().flatMap { message in
+                    message.attachments.filter { $0.isVideo }.map(\.url)
+                } + older.flatMap { message in
                     message.attachments.filter { $0.isVideo }.map(\.url)
                 },
-                limit: 12
+                limit: 8
             )
         }
     }
@@ -155,13 +162,6 @@ struct ConversationView: View {
                 .padding(.bottom, 12)
             }
             .coordinateSpace(name: "chatScroll")
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12).onChanged { value in
-                    // Finger moving down means the reader is scrolling up;
-                    // reveal the jump-to-latest button immediately.
-                    if value.translation.height > 24 { atBottom = false }
-                }
-            )
             .scrollIndicators(.hidden)
             .background(
                 GeometryReader { box in
@@ -171,7 +171,8 @@ struct ConversationView: View {
             )
             .onPreferenceChange(BottomMarkerKey.self) { maxY in
                 guard viewportHeight > 0 else { return }
-                atBottom = maxY <= viewportHeight + 48
+                let next = maxY <= viewportHeight + 48
+                if next != atBottom { atBottom = next }
             }
             .opacity(reveal ? 1 : 0)
             .task {

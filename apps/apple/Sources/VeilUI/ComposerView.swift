@@ -155,7 +155,17 @@ struct ComposerView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(.ultraThinMaterial.opacity(0.65))
+            // A live `.ultraThinMaterial` here sits on top of the scrolling
+            // chat and makes iOS re-blur the moving backdrop every frame. That
+            // was one of the biggest scroll-costs on media-heavy threads; use an
+            // opaque panel instead.
+            .background(
+                LinearGradient(
+                    colors: [VeilTheme.panel.opacity(0.97), VeilTheme.background.opacity(0.97)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
         }
         #if os(iOS)
         .sheet(isPresented: $showFileImporter) {
