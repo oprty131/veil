@@ -26,21 +26,9 @@ class AttachmentPrepInstrumentedTest {
     @Test(timeout = 120_000)
     fun largePickerPhotoBecomesUploadableJpeg() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val source = File(context.cacheDir, "picker-${UUID.randomUUID()}.jpg")
-        // 3000×2000 camera-sized JPEG.
-        val bitmap = Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888)
-        Canvas(bitmap).apply {
-            drawColor(Color.rgb(40, 30, 90))
-            for (i in 0 until 40) {
-                val paint = android.graphics.Paint().apply {
-                    color = Color.rgb(40 + i * 5, 80 + i * 3, 160)
-                }
-                drawCircle((i * 71 % 3000).toFloat(), (i * 53 % 2000).toFloat(), 220f, paint)
-            }
-        }
-        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-        bitmap.recycle()
-
+        // Camera-like noisy photo: flat test patterns can be smaller after a
+        // re-encode, which would make the view correctly keep the original.
+        val source = writeNoise(context, width = 3000, height = 2000, name = "picker-${UUID.randomUUID()}.jpg")
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", source)
         val target = File(context.cacheDir, "prepared-${UUID.randomUUID()}.jpg")
         val prepared = AttachmentPrep.prepare(context, uri, "image", "image/jpeg", target, "camera photo.jpg")
@@ -69,5 +57,19 @@ class AttachmentPrepInstrumentedTest {
         assertTrue(prepared.file.exists())
         assertEquals(source.length(), prepared.file.length())
         source.delete()
+    }
+
+    private fun writeNoise(context: android.content.Context, width: Int, height: Int, name: String): File {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(width * height)
+        val random = java.util.Random(7)
+        for (i in pixels.indices) {
+            pixels[i] = 0xFF000000.toInt() or (random.nextInt(0xFFFFFF))
+        }
+        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+        val file = File(context.cacheDir, name)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        bitmap.recycle()
+        return file
     }
 }
