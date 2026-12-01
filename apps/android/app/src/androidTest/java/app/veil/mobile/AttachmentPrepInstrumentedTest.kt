@@ -40,7 +40,10 @@ class AttachmentPrepInstrumentedTest {
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(prepared.file.absolutePath, bounds)
-        assertTrue("decoded width ${bounds.outWidth}", bounds.outWidth in 1..1600)
+        assertTrue(
+            "decoded width ${bounds.outWidth}; prepError=${AttachmentPrep.lastError}",
+            bounds.outWidth in 1..1600,
+        )
         assertTrue("decoded height ${bounds.outHeight}", bounds.outHeight in 1..1600)
         assertTrue("prepared width missing", (prepared.width ?: 0) in 1..1600)
         source.delete()

@@ -20,6 +20,8 @@ import kotlin.math.roundToInt
  * touched here.
  */
 object AttachmentPrep {
+    /** Last compression failure, for diagnostics/tests. */
+    @Volatile var lastError: String? = null
     private const val MAX_DIMEN = 1600
     private const val SMALL_ENOUGH = 400 * 1024
     private const val QUALITY = 82
@@ -47,7 +49,10 @@ object AttachmentPrep {
         // on low-RAM phones a 12 MP bitmap can throw OutOfMemoryError, and that
         // used to leave the whole message stuck as a local bubble.
         return runCatching { compress(context, uri, target, filename, mime) }
-            .getOrElse { copyOriginal(context, uri, target, filename, mime) }
+            .getOrElse { error ->
+                lastError = error.stackTraceToString()
+                copyOriginal(context, uri, target, filename, mime)
+            }
     }
 
     private fun compress(
