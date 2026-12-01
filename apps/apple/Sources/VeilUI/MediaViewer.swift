@@ -33,7 +33,10 @@ extension View {
 
 struct ImageLightbox: View {
     let filename: String
+    /// Local file (or final URL) used by the share sheet.
     let imageURL: URL
+    /// Signed remote URL used by "Open in browser"; nil for a local-only send.
+    let openURL: URL?
     #if os(iOS)
     let image: UIImage
     #else
@@ -54,25 +57,26 @@ struct ImageLightbox: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #endif
             HStack(spacing: 10) {
-                Button {
-                    PlatformLink.open(imageURL)
-                } label: {
-                    Image(systemName: "safari")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.black.opacity(0.48), in: Circle())
+                if let openURL {
+                    Button {
+                        PlatformLink.open(openURL)
+                    } label: {
+                        Image(systemName: "safari")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(.black.opacity(0.48), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open image in browser")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open image in browser")
-                ShareLink(item: imageURL) {
+                ShareSheetButton(items: [imageURL]) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 40, height: 40)
                         .background(.black.opacity(0.48), in: Circle())
                 }
-                .buttonStyle(.plain)
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .semibold))

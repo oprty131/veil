@@ -74,7 +74,7 @@ struct ComposerView: View {
             if let reply = model.replyingTo {
                 composerBanner(
                     title: "Replying to " + (reply.senderId == model.me ? "yourself" : (conversation.members.first { $0.id == reply.senderId }?.displayName ?? "message")),
-                    snippet: snippet(reply),
+                    snippet: replySnippet(reply),
                     attachment: replyAttachment(reply),
                     onOpen: { model.jumpRequest = reply.id }
                 ) { model.cancelReply() }
@@ -358,8 +358,21 @@ struct ComposerView: View {
     }
 
     private func replyAttachment(_ message: Message) -> Attachment? {
-        guard let id = model.replyingAttachmentId else { return nil }
-        return message.attachments.first { $0.id == id && ($0.isImage || $0.isVideo) }
+        if let id = model.replyingAttachmentId {
+            return message.attachments.first { $0.id == id && ($0.isImage || $0.isVideo) }
+        }
+        // Message-level reply to a media message: preview its first photo/clip.
+        return message.attachments.first { $0.isImage || $0.isVideo }
+    }
+
+    private func replySnippet(_ message: Message) -> String {
+        if let id = model.replyingAttachmentId,
+           let attachment = message.attachments.first(where: { $0.id == id }) {
+            if attachment.isImage { return "Photo" }
+            if attachment.isVideo { return "Video" }
+            return attachment.filename
+        }
+        return snippet(message)
     }
 
     private func composerBanner(title: String, snippet: String, attachment: Attachment? = nil,

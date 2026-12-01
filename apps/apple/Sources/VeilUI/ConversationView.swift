@@ -35,14 +35,13 @@ struct ConversationView: View {
             MediaPrefetch.prefetchAvatars(conversation.members.compactMap { $0.avatarUrl })
             // Warm the poster of the next clips so the first scroll shows a
             // frame instead of an empty card that only loads on arrival.
-            VideoPosterCache.prefetch(
-                recent.reversed().flatMap { message in
-                    message.attachments.filter { $0.isVideo }.map(\.url)
-                } + older.flatMap { message in
-                    message.attachments.filter { $0.isVideo }.map(\.url)
-                },
-                limit: 8
-            )
+            let videoURLs = (recent + older).flatMap { message in
+                message.attachments.filter { $0.isVideo }.map(\.url)
+            }
+            VideoPosterCache.prefetch(Array(videoURLs.reversed()), limit: 8)
+            // Resolve card aspect ratios ahead of the viewport so a clip never
+            // resizes when it first becomes visible.
+            VideoSizeCache.prefetch(videoURLs, limit: 60)
         }
     }
 

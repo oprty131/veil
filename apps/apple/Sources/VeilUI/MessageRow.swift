@@ -15,6 +15,7 @@ struct MessageRow: View {
     var onJump: ((String) -> Void)? = nil
     @GestureState private var replyDrag: CGFloat = 0
     @AppStorage("veil.reply.direction") private var replyDirection = "leading"
+    @State private var gallery: GalleryRequest?
 
     private var swipeRight: Bool { replyDirection == "leading" }
 
@@ -148,6 +149,22 @@ struct MessageRow: View {
                 }
             }
         }
+        #if os(iOS)
+        .fullScreenCover(item: $gallery) { request in
+            MediaGallery(attachments: request.attachments,
+                         startIndex: request.startIndex,
+                         clientId: request.clientId)
+                .environmentObject(model)
+        }
+        #else
+        .sheet(item: $gallery) { request in
+            MediaGallery(attachments: request.attachments,
+                         startIndex: request.startIndex,
+                         clientId: request.clientId)
+                .environmentObject(model)
+                .frame(minWidth: 640, minHeight: 520)
+        }
+        #endif
     }
 
     private var footerStamp: String {
@@ -159,9 +176,14 @@ struct MessageRow: View {
         let name = target?.senderId == model.me
             ? "You"
             : (conversation.members.first { $0.id == target?.senderId }?.displayName ?? "Message")
-        let quoted = message.body.replyAttachmentId.flatMap { attachmentId in
+        let specific = message.body.replyAttachmentId.flatMap { attachmentId in
             target?.attachments.first { $0.id == attachmentId }
         }
+        // A normal message reply to a photo/video should still show that photo
+        // in the quote; a file reply shows the filename instead of an icon.
+        let quoted = specific
+            ?? target?.attachments.first { $0.isImage || $0.isVideo }
+            ?? target?.attachments.first
         HStack(spacing: 7) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(VeilTheme.violet)
@@ -174,7 +196,9 @@ struct MessageRow: View {
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(VeilTheme.violet)
                     .lineLimit(1)
-                Text(target.map(Self.snippet) ?? "Original message")
+                Text(quoted?.isImage == false && quoted?.isVideo == false
+                     ? (quoted?.filename ?? "Attachment")
+                     : (target.map(Self.snippet) ?? "Original message"))
                     .font(.system(size: 10, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
                     .lineLimit(1)
@@ -266,14 +290,22 @@ struct MessageRow: View {
         let visual = message.attachments.filter { $0.isImage || $0.isVideo }
         let files = message.attachments.filter { !$0.isImage && !$0.isVideo }
         if visual.count > 1 {
-            MediaGrid(attachments: visual, clientId: message.clientId, onReply: replyToAttachment)
+            MediaGrid(
+                attachments: visual,
+                clientId: message.clientId,
+                onReply: replyToAttachment,
+                onOpen: { index in
+                    gallery = GalleryRequest(attachments: visual, startIndex: index,
+                                             clientId: message.clientId)
+                }
+            )
         } else {
             ForEach(visual) { attachment in
                 replyableAttachment(attachment)
             }
         }
         ForEach(files) { attachment in
-            MediaAttachmentView(attachment: attachment, clientId: message.clientId)
+            replyableAttachment(attachment)
         }
     }
 
@@ -287,7 +319,7 @@ struct MessageRow: View {
                 Button {
                     replyToAttachment(attachment)
                 } label: {
-                    Label("Reply to this \(attachment.isVideo ? "video" : "photo")",
+                    Label("Reply to this \(attachment.isVideo ? "video" : attachment.isImage ? "photo" : "attachment")",
                           systemImage: "arrowshape.turn.up.left")
                 }
                 if let url = URL(string: attachment.url),

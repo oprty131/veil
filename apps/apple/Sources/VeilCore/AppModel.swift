@@ -35,6 +35,9 @@ public final class AppModel: ObservableObject {
     @Published public var replyingAttachmentId: String?
     /// Scroll request from the composer reply banner or a notification.
     @Published public var jumpRequest: String?
+    /// Local previews for media the user just sent, keyed by the server
+    /// attachment id. The sender should never have to download their own file.
+    @Published public private(set) var localPreviews: [String: URL] = [:]
     @Published public var editing: Message?
     private var embedCache: [String: EmbedInfo?] = [:]
     private var pendingSends: [String: PendingSend] = [:]
@@ -650,7 +653,8 @@ public final class AppModel: ObservableObject {
                     "replyTo": replyId ?? NSNull(),
                 ])
                 insert(message)
-                for item in send.items { try? FileManager.default.removeItem(at: item.url) }
+                // Keep the staged local file so the sender's own bubble can
+                // render immediately from disk instead of re-downloading it.
                 pendingSends[send.clientId] = nil
             } catch {
                 send.sending = false
@@ -1207,6 +1211,7 @@ public final class AppModel: ObservableObject {
             if let send = pendingSends.values.first(where: { $0.items.contains(where: { $0.localId == uploadId }) }),
                let item = send.items.first(where: { $0.localId == uploadId }) {
                 item.uploadedId = attachment.id
+                if item.url.isFileURL { localPreviews[attachment.id] = item.url }
                 replaceAttachment(send.clientId, uploadId, attachment)
                 uploads[uploadId] = nil
                 maybeSend(send)

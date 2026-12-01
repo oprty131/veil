@@ -45,3 +45,50 @@ enum VideoPosterCache {
         }
     }
 }
+
+
+/// Cached natural size for video cards. Probing used to happen only when a row
+/// appeared, so scrolling into an uncached clip visibly resized the card. Sizes
+/// are now prefetched for the loaded page and read synchronously during layout.
+enum VideoSizeCache {
+    private final class Box {
+        let size: CGSize
+        init(_ size: CGSize) { self.size = size }
+    }
+
+    private static let cache = NSCache<NSString, Box>()
+
+    static func cached(_ url: URL) -> CGSize? {
+        cache.object(forKey: url.absoluteString as NSString)?.size
+    }
+
+    static func store(_ size: CGSize, for url: URL) {
+        cache.setObject(Box(size), forKey: url.absoluteString as NSString)
+    }
+
+    static func load(_ url: URL) async -> CGSize? {
+        if let hit = cached(url) { return hit }
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform) else { return nil }
+        let transformed = natural.applying(transform)
+        let width = abs(transformed.width)
+        let height = abs(transformed.height)
+        guard width > 0, height > 0 else { return nil }
+        let size = CGSize(width: width, height: height)
+        store(size, for: url)
+        return size
+    }
+
+    static func prefetch(_ urls: [String], limit: Int = 40) {
+        let unique = Array(Set(urls.filter { $0.hasPrefix("http") || $0.hasPrefix("file://") })).prefix(limit)
+        guard !unique.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for text in unique {
+                guard let url = URL(string: text), Self.cached(url) == nil else { continue }
+                _ = await Self.load(url)
+            }
+        }
+    }
+}

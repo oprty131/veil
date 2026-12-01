@@ -16,20 +16,39 @@ struct MediaAttachmentView: View {
     var sizeOverride: CGSize? = nil
     var fill: Bool = false
     var clientId: String? = nil
+    /// When set, tapping the media opens a shared gallery instead of this
+    /// attachment's own single-image viewer.
+    var onOpen: (() -> Void)? = nil
     @State private var localURL: URL?
     @State private var image: MediaImage?
     @State private var displayURL: URL?
     @State private var showViewer = false
     @State private var failed = false
+    @State private var probedSize: CGSize?
 
     /// Discord-like media card: fill most of the chat width, never a full
     /// portrait screen. iOS previously rendered videos at their natural size,
     /// so a phone clip filled the whole window.
+    private var sizeProbeURL: URL? {
+        if let preview = model.localPreviews[attachment.id] { return preview }
+        if let remote = remotePlaybackURL { return remote }
+        if let local = URL(string: attachment.url), local.isFileURL { return local }
+        return nil
+    }
+
+    private var cachedProbedSize: CGSize? {
+        guard attachment.isVideo, attachment.width == nil,
+              let url = sizeProbeURL, let size = VideoSizeCache.cached(url) else { return nil }
+        return fitted(size)
+    }
+
     private var cardSize: CGSize {
         // A grid cell already knows its exact square; never re-fit that.
         if let sizeOverride { return sizeOverride }
-        // Never recompute this from asynchronously probed metadata: a card that
-        // changes size after it appears made scrolling look like it was jumping.
+        // Prefetched sizes are available before the first frame, so a clip's
+        // card never changes size while scrolling.
+        if let cachedProbedSize { return cachedProbedSize }
+        if let probedSize { return fitted(probedSize) }
         return mediaSize
     }
 
@@ -81,6 +100,27 @@ struct MediaAttachmentView: View {
         }
         .task(id: attachment.id) {
             failed = false
+            // Probe the clip's real aspect ratio off the main actor. When the
+            // conversation prefetched this URL the size is already cached and
+            // the card is laid out correctly from its very first frame.
+            if attachment.isVideo, attachment.width == nil,
+               let probeURL = sizeProbeURL, VideoSizeCache.cached(probeURL) == nil,
+               let size = await VideoSizeCache.load(probeURL) {
+                probedSize = size
+            }
+            // The sender's own media: the server message carries the signed
+            // remote URL, but we kept the staged local file, so render that
+            // immediately instead of showing an empty card while it downloads.
+            if let preview = model.localPreviews[attachment.id],
+               preview.isFileURL,
+               FileManager.default.fileExists(atPath: preview.path) {
+                localURL = preview
+                displayURL = preview
+                if attachment.isImage {
+                    image = await Self.decodeFile(preview, for: attachment)
+                }
+                return
+            }
             // Attachments that are still uploading point at a local file. Never
             // send those through the server download path: that was the 404
             // ("Request failed (404)") users saw while an upload finished.
@@ -201,9 +241,23 @@ struct MediaAttachmentView: View {
     }
 
     @ViewBuilder private var viewer: some View {
-        if let image, let url = displayURL ?? localURL {
-            ImageLightbox(filename: attachment.filename, imageURL: url, image: image)
+        if let image, let display = displayURL ?? localURL {
+            // Share the cached local file when there is one; use the signed
+            // remote URL for "Open in browser". Passing the cache path to the
+            // browser button made it do nothing for received photos.
+            ImageLightbox(filename: attachment.filename,
+                          imageURL: localShareURL(fallback: display),
+                          openURL: remotePlaybackURL,
+                          image: image)
         }
+    }
+
+    private func localShareURL(fallback: URL) -> URL {
+        if let localURL, localURL.isFileURL,
+           FileManager.default.fileExists(atPath: localURL.path) {
+            return localURL
+        }
+        return fallback
     }
 
     @ViewBuilder private func media(at url: URL) -> some View {
@@ -214,7 +268,9 @@ struct MediaAttachmentView: View {
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .onTapGesture { showViewer = true }
+                    .onTapGesture {
+                        if let onOpen { onOpen() } else { showViewer = true }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 9, weight: .semibold))

@@ -14,53 +14,110 @@ struct MediaGrid: View {
     let attachments: [Attachment]
     var clientId: String? = nil
     var onReply: ((Attachment) -> Void)? = nil
+    var onOpen: ((Int) -> Void)? = nil
 
-    private var columns: Int { attachments.count == 3 ? 3 : 2 }
-    private var cell: CGFloat { columns == 3 ? 96 : 150 }
+    private var totalWidth: CGFloat {
+        #if os(macOS)
+        360
+        #else
+        min(316, UIScreen.main.bounds.width * 0.78)
+        #endif
+    }
+
+    private let gap: CGFloat = 3
 
     var body: some View {
-        VStack(spacing: 3) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 3) {
-                    ForEach(row) { attachment in
-                        MediaAttachmentView(
-                            attachment: attachment,
-                            sizeOverride: CGSize(width: cell, height: cell),
-                            fill: true,
-                            clientId: clientId
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .contextMenu {
-                            if let onReply, attachment.isImage || attachment.isVideo {
-                                Button {
-                                    onReply(attachment)
-                                } label: {
-                                    Label("Reply to this \(attachment.isVideo ? "video" : "photo")",
-                                          systemImage: "arrowshape.turn.up.left")
-                                }
-                            }
-                            if let url = URL(string: attachment.url),
-                               let scheme = url.scheme?.lowercased(),
-                               scheme == "http" || scheme == "https" {
-                                Button {
-                                    model.openBrowser(url)
-                                } label: {
-                                    Label("Open in browser", systemImage: "safari")
-                                }
-                            }
-                        }
+        Group {
+            switch attachments.count {
+            case 0:
+                EmptyView()
+            case 1:
+                cell(attachments[0], width: totalWidth, height: totalWidth * 0.75, index: 0)
+            case 2:
+                row(Array(attachments.prefix(2)), columns: 2)
+            case 3:
+                threeLayout
+            case 4:
+                VStack(spacing: gap) {
+                    row(Array(attachments.prefix(2)), columns: 2)
+                    row(Array(attachments.suffix(2)), columns: 2)
+                }
+            case 5:
+                VStack(spacing: gap) {
+                    row(Array(attachments.prefix(2)), columns: 2)
+                    row(Array(attachments.suffix(3)), columns: 3)
+                }
+            default:
+                VStack(spacing: gap) {
+                    ForEach(Array(stride(from: 0, to: attachments.count, by: 3)), id: \.self) { start in
+                        row(Array(attachments[start..<min(start + 3, attachments.count)]), columns: 3)
                     }
-                    if row.count < columns {
-                        Color.clear.frame(width: cell * CGFloat(columns - row.count) + 3 * CGFloat(columns - row.count - 1), height: cell)
-                    }
+                }
+            }
+        }
+        .frame(width: totalWidth, alignment: .leading)
+    }
+
+    private var threeLayout: some View {
+        let bigWidth = (totalWidth - gap) * 2 / 3
+        let smallWidth = totalWidth - gap - bigWidth
+        let smallHeight = (bigWidth - gap) / 2
+        return HStack(spacing: gap) {
+            cell(attachments[0], width: bigWidth, height: bigWidth, index: 0)
+            VStack(spacing: gap) {
+                cell(attachments[1], width: smallWidth, height: smallHeight, index: 1)
+                cell(attachments[2], width: smallWidth, height: smallHeight, index: 2)
+            }
+        }
+    }
+
+    private func row(_ items: [Attachment], columns: Int) -> some View {
+        let width = (totalWidth - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        return HStack(spacing: gap) {
+            ForEach(items) { attachment in
+                cell(attachment, width: width, height: width, index: index(of: attachment))
+            }
+            if items.count < columns {
+                ForEach(0..<(columns - items.count), id: \.self) { _ in
+                    Color.clear.frame(width: width, height: width)
                 }
             }
         }
     }
 
-    private var rows: [[Attachment]] {
-        stride(from: 0, to: attachments.count, by: columns).map {
-            Array(attachments[$0..<min($0 + columns, attachments.count)])
+    private func index(of attachment: Attachment) -> Int {
+        attachments.firstIndex(where: { $0.id == attachment.id }) ?? 0
+    }
+
+    @ViewBuilder
+    private func cell(_ attachment: Attachment, width: CGFloat, height: CGFloat, index: Int) -> some View {
+        MediaAttachmentView(
+            attachment: attachment,
+            sizeOverride: CGSize(width: width, height: height),
+            fill: true,
+            clientId: clientId,
+            onOpen: onOpen.map { callback in { callback(index) } }
+        )
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contextMenu {
+            if let onReply, attachment.isImage || attachment.isVideo {
+                Button {
+                    onReply(attachment)
+                } label: {
+                    Label("Reply to this \(attachment.isVideo ? "video" : "photo")",
+                          systemImage: "arrowshape.turn.up.left")
+                }
+            }
+            if let url = URL(string: attachment.url),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                Button {
+                    model.openBrowser(url)
+                } label: {
+                    Label("Open in browser", systemImage: "safari")
+                }
+            }
         }
     }
 }
