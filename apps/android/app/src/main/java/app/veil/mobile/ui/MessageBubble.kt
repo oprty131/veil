@@ -678,7 +678,7 @@ private fun androidx.compose.foundation.layout.BoxScope.UploadScrim(
 }
 
 @Composable
-private fun AttachmentView(attachment: Attachment, model: AppModel, clientId: String? = null) {
+internal fun AttachmentView(attachment: Attachment, model: AppModel, clientId: String? = null) {
     val context = LocalContext.current
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
