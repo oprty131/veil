@@ -203,8 +203,8 @@ public final class AppModel: ObservableObject {
         for index in 1...60 {
             let text: String
             switch index {
-            case 59: text = "Message 59"
-            case 60: text = "Newest message https://example.com"
+            case 59: text = "Newest message"
+            case 60: text = "https://example.com"
             default: text = "Message \(index)"
             }
             seeded.append(Message(

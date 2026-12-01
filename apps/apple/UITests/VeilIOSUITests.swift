@@ -46,10 +46,10 @@ final class VeilIOSUITests: XCTestCase {
         openConversation(app)
 
         let link = app.buttons["message-link"]
-        var attempts = 0
-        while !link.exists && attempts < 6 {
-            app.swipeDown()
-            attempts += 1
+        if !link.waitForExistence(timeout: 3) {
+            // The link is the newest row; a short upward swipe reveals it if it
+            // sits just under the composer.
+            app.swipeUp()
         }
         XCTAssertTrue(link.waitForExistence(timeout: 5), "URL link not found in message text")
         link.tap()
