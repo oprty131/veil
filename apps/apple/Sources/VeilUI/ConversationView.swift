@@ -83,19 +83,6 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .disabled(model.callStatus != "idle")
             .help("Video call")
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(peerOnline ? VeilTheme.mint : VeilTheme.muted.opacity(0.5))
-                    .frame(width: 6, height: 6)
-                    .shadow(color: peerOnline ? VeilTheme.mint.opacity(0.7) : .clear, radius: 4)
-                Text(peerOnline ? "ONLINE" : (model.realtimeConnected ? "OFFLINE" : "CONNECTING"))
-                    .font(.system(size: 8, weight: .semibold, design: .rounded))
-                    .tracking(0.8)
-                    .foregroundStyle(peerOnline ? VeilTheme.mint : VeilTheme.muted)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(VeilTheme.elevated.opacity(0.6), in: Capsule())
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -142,6 +129,8 @@ struct ConversationView: View {
                     Color.clear
                         .frame(height: 1)
                         .id("bottom")
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
                         .background(
                             GeometryReader { marker in
                                 Color.clear.preference(

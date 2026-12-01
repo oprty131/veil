@@ -821,6 +821,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
+    suspend fun updateProfile(displayName: String?, username: String?): Boolean = try {
+        val user = call<User>(
+            "profile.update",
+            mapOf("displayName" to displayName, "username" to username),
+        )
+        applyProfile(user)
+        true
+    } catch (failure: Throwable) {
+        error = messageOf(failure)
+        false
+    }
+
     fun changeNotifyMessages(enabled: Boolean) {
         settings.edit().putBoolean("notify.messages", enabled).apply()
         notifyMessages = enabled
@@ -853,7 +865,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun ensureChannel(channelId: String, name: String) {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = notificationManager() ?: return
-        val channel = android.app.NotificationChannel(channelId, name, android.app.NotificationManager.IMPORTANCE_DEFAULT)
+        val channel = android.app.NotificationChannel(channelId, name, android.app.NotificationManager.IMPORTANCE_HIGH)
         channel.enableVibration(true)
         manager.createNotificationChannel(channel)
     }
@@ -883,15 +895,37 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             launch,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
+        val replyIntent = Intent(app, app.veil.mobile.notifications.ReplyReceiver::class.java)
+            .putExtra("conversationId", message.conversationId)
+        val replyPending = android.app.PendingIntent.getBroadcast(
+            app,
+            message.conversationId.hashCode() + 7,
+            replyIntent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE,
+        )
+        val remoteInput = androidx.core.app.RemoteInput.Builder("text")
+            .setLabel("Reply to $title")
+            .build()
+        val replyAction = androidx.core.app.NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            "Reply",
+            replyPending,
+        ).addRemoteInput(remoteInput).setAllowGeneratedReplies(true).build()
+        val largeIcon = runCatching {
+            android.graphics.BitmapFactory.decodeResource(app.resources, app.veil.mobile.R.mipmap.ic_launcher)
+        }.getOrNull()
         val notification = androidx.core.app.NotificationCompat.Builder(app, "messages")
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(app.veil.mobile.R.drawable.ic_stat_veil)
+            .setLargeIcon(largeIcon)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
+            .addAction(replyAction)
             .setAutoCancel(true)
             .setSilent(!notifySound)
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
             .build()
         notificationManager()?.notify(message.conversationId.hashCode(), notification)
     }
@@ -1440,6 +1474,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun removeMessageById(id: String) {
+        for ((conversationId, list) in messages) {
+            if (list.none { it.id == id }) continue
+            messages = messages + (conversationId to list.filterNot { it.id == id })
+        }
+    }
+
     private fun removeMessageByClientId(clientId: String) {
         for ((conversationId, list) in messages) {
             val hit = list.firstOrNull { it.clientId == clientId } ?: continue
@@ -1454,6 +1495,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun replaceMessage(message: Message) {
+        if (message.deletedAt != null) {
+            removeMessageById(message.id)
+            return
+        }
         val list = messages[message.conversationId] ?: return
         val index = list.indexOfFirst { it.id == message.id }
         if (index < 0) return

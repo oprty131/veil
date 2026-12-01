@@ -313,9 +313,11 @@ export async function deleteMessage(userId: string, messageId: string): Promise<
   const row = await one<MessageRow>("select * from messages where id = $1", [messageId]);
   if (!row) throw notFound("Message not found");
   if (row.sender_id !== userId) throw forbidden("Only the sender can delete a message");
-  const updated = await one<MessageRow>(
-    "update messages set deleted_at = now(), body = '{}'::jsonb where id = $1 returning *",
-    [messageId],
-  );
-  return mapMessage(updated!);
+  const atts = await loadAttachments([messageId]);
+  // Hard delete: the row and its attachment metadata are removed, so a deleted
+  // message can never be recovered or shown as "This message was deleted".
+  await q("delete from attachments where message_id = $1", [messageId]);
+  await q("delete from messages where id = $1", [messageId]);
+  const tombstone: MessageRow = { ...row, deleted_at: new Date(), body: {} };
+  return mapMessage(tombstone, atts.get(messageId) ?? []);
 }

@@ -43,6 +43,19 @@ object AttachmentPrep {
         if (kind != "image" || mime == "image/gif") {
             return copyOriginal(context, uri, target, filename, mime)
         }
+        // Any decoding/OOM/encoder failure must still send the original photo:
+        // on low-RAM phones a 12 MP bitmap can throw OutOfMemoryError, and that
+        // used to leave the whole message stuck as a local bubble.
+        return runCatching { compress(context, uri, target, filename) }
+            .getOrElse { copyOriginal(context, uri, target, filename, mime) }
+    }
+
+    private fun compress(
+        context: Context,
+        uri: Uri,
+        target: File,
+        filename: String,
+    ): Prepared {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -105,7 +118,9 @@ object AttachmentPrep {
 
     private fun decodeSampled(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
         var sample = 1
-        while (max(width, height) / sample > MAX_DIMEN * 2) sample *= 2
+        // Decode close to the target size instead of 2x it; a 12 MP ARGB_8888
+        // bitmap is 48 MB and was enough to break low-RAM Android phones.
+        while (max(width, height) / sample > 2048) sample *= 2
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888

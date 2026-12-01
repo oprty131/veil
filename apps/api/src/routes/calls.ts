@@ -15,6 +15,8 @@ import {
   startCall,
 } from "../services/calls.js";
 import { memberIds } from "../services/conversations.js";
+import { sendMessage } from "../services/messages.js";
+import { randomUUID } from "node:crypto";
 
 export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; hub: Hub }): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });
@@ -50,6 +52,17 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const call = await rejectCall(id, req.auth!.sub);
     const ids = await memberIds(call.conversationId);
     await deps.hub.deliver(ids, { t: "call.state", call });
+    // Leave a permanent, visible trace instead of silently stopping the ring.
+    try {
+      const sent = await sendMessage({
+        userId: req.auth!.sub,
+        conversationId: call.conversationId,
+        clientId: randomUUID(),
+        type: "call",
+        body: { text: "Call declined" },
+      });
+      if (sent.created) await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+    } catch { /* the call state above is still authoritative */ }
     return call;
   });
 

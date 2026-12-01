@@ -1,37 +1,176 @@
 import SwiftUI
-
-#if os(iOS)
-import SafariServices
-
-/// In-app browser, the same pattern X and TikTok use: the page opens inside
-/// Veil with Safari's controls instead of switching apps.
-struct InAppBrowser: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        let configuration = SFSafariViewController.Configuration()
-        configuration.entersReaderIfAvailable = false
-        let controller = SFSafariViewController(url: url, configuration: configuration)
-        controller.preferredControlTintColor = UIColor(VeilTheme.violet)
-        controller.dismissButtonStyle = .close
-        return controller
-    }
-
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
-}
-#elseif os(macOS)
 import WebKit
 
-struct InAppBrowser: NSViewRepresentable {
+/// Veil's own in-app browser: a WKWebView with a compact title bar. No
+/// SFSafariViewController and no hand-off to the system browser, so links in
+/// messages always stay inside Veil.
+@MainActor
+final class BrowserModel: ObservableObject {
+    weak var webView: WKWebView?
+    @Published var title = ""
+    @Published var progress: Double = 0.1
+    @Published var canGoBack = false
+
+    func back() {
+        if webView?.canGoBack == true { webView?.goBack() }
+    }
+}
+
+struct InAppBrowser: View {
     let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model = BrowserModel()
+
+    private var host: String {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.host ?? url.absoluteString
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(VeilTheme.text)
+                        .frame(width: 30, height: 30)
+                        .background(VeilTheme.elevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("browser-close")
+                .accessibilityLabel("Close browser")
+
+                Button { model.back() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(model.canGoBack ? VeilTheme.text : VeilTheme.muted.opacity(0.4))
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canGoBack)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.title.isEmpty ? host : model.title)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(VeilTheme.text)
+                        .lineLimit(1)
+                    Text(host)
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(VeilTheme.panel)
+
+            if model.progress < 1 {
+                ProgressView(value: model.progress)
+                    .tint(VeilTheme.violet)
+            }
+
+            BrowserWebView(url: url, model: model)
+        }
+        .background(VeilTheme.background)
+        .accessibilityIdentifier("in-app-browser")
+    }
+}
+
+#if os(iOS)
+private struct BrowserWebView: UIViewRepresentable {
+    let url: URL
+    let model: BrowserModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let webView = WKWebView()
+        webView.navigationDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.observe(webView)
+        model.webView = webView
+        webView.load(URLRequest(url: url))
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let model: BrowserModel
+        private var observation: NSKeyValueObservation?
+
+        init(model: BrowserModel) { self.model = model }
+
+        func observe(_ webView: WKWebView) {
+            observation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+                Task { @MainActor in self?.model.progress = webView.estimatedProgress }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            Task { @MainActor in self.model.progress = 0.1 }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor in
+                self.model.progress = 1
+                self.model.canGoBack = webView.canGoBack
+                self.model.title = webView.title ?? ""
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            Task { @MainActor in self.model.canGoBack = webView.canGoBack }
+        }
+    }
+}
+#elseif os(macOS)
+private struct BrowserWebView: NSViewRepresentable {
+    let url: URL
+    let model: BrowserModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeNSView(context: Context) -> WKWebView {
         let webView = WKWebView()
+        webView.navigationDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.observe(webView)
+        model.webView = webView
         webView.load(URLRequest(url: url))
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let model: BrowserModel
+        private var observation: NSKeyValueObservation?
+
+        init(model: BrowserModel) { self.model = model }
+
+        func observe(_ webView: WKWebView) {
+            observation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+                Task { @MainActor in self?.model.progress = webView.estimatedProgress }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            Task { @MainActor in self.model.progress = 0.1 }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor in
+                self.model.progress = 1
+                self.model.canGoBack = webView.canGoBack
+                self.model.title = webView.title ?? ""
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            Task { @MainActor in self.model.canGoBack = webView.canGoBack }
+        }
+    }
 }
 #endif
 

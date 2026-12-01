@@ -200,6 +200,18 @@ impl Api {
         ).await
     }
 
+    pub async fn update_profile(
+        &self,
+        display_name: Option<&str>,
+        username: Option<&str>,
+    ) -> Result<User, CoreError> {
+        self.request(
+            Method::PATCH,
+            "/v1/users/me",
+            Some(json!({ "displayName": display_name, "username": username })),
+        ).await
+    }
+
     pub async fn archive_status(&self) -> Result<ArchiveStatus, CoreError> {
         self.request(Method::GET, "/v1/archive/status", None).await
     }

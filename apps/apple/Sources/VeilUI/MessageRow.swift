@@ -158,11 +158,23 @@ struct MessageRow: View {
         .onTapGesture { onJump?(id) }
     }
 
+    private final class AttributedBox {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let linkDetector = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue
+    )
+    private static let linkCache = NSCache<NSString, AttributedBox>()
+
     /// URLs in message text are blue and underlined, like every chat app.
+    /// Detection is cached: rebuilding NSDataDetector results on every SwiftUI
+    /// body pass was a major source of iOS scroll jank.
     static func linkified(_ text: String) -> AttributedString {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return AttributedString(text)
-        }
+        let key = text as NSString
+        if let hit = linkCache.object(forKey: key) { return hit.value }
+        guard let detector = linkDetector else { return AttributedString(text) }
         let source = text as NSString
         var out = AttributedString()
         var cursor = 0
@@ -182,13 +194,12 @@ struct MessageRow: View {
         if cursor < source.length {
             out += AttributedString(source.substring(from: cursor))
         }
+        linkCache.setObject(AttributedBox(out), forKey: key)
         return out
     }
 
     static func firstLink(_ text: String) -> String? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return nil
-        }
+        guard let detector = linkDetector else { return nil }
         let range = NSRange(text.startIndex..., in: text)
         return detector.firstMatch(in: text, options: [], range: range)?.url?.absoluteString
     }
@@ -218,8 +229,7 @@ struct MessageRow: View {
                     Text(caption)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text.opacity(0.94))
-                        .textSelection(.enabled)
-                }
+                    }
             }
         case "file", "audio":
             VStack(alignment: .leading, spacing: 6) {
@@ -234,11 +244,10 @@ struct MessageRow: View {
                     Text(caption)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text.opacity(0.94))
-                        .textSelection(.enabled)
-                }
+                    }
             }
         case "call":
-            Label("Call", systemImage: "phone.arrow.up.right")
+            Label(message.body.text ?? "Call", systemImage: "phone.arrow.up.right")
                 .font(.system(.caption, design: .rounded, weight: .medium))
                 .foregroundStyle(VeilTheme.mint)
                 .padding(.horizontal, 10)
@@ -251,7 +260,6 @@ struct MessageRow: View {
                     .foregroundStyle(VeilTheme.text.opacity(0.94))
                     .tint(Color(hex: 0x5AA9FF))
                     .lineSpacing(2)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { url in
                         // Open immediately in the in-app browser; no confirmation
@@ -263,9 +271,6 @@ struct MessageRow: View {
                         #endif
                         return .handled
                     })
-                if let link = Self.firstLink(text) {
-                    EmbedCard(url: link)
-                }
             } else {
                 Text("Empty message")
                     .font(.system(.caption, design: .rounded))

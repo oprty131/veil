@@ -301,7 +301,7 @@ fun MessageBubble(
                             fontStyle = FontStyle.Italic,
                         )
                         message.type == "call" -> Text(
-                            "Call started",
+                            text ?: "Call",
                             color = VeilText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
@@ -341,7 +341,6 @@ fun MessageBubble(
                                     lineHeight = 20.sp,
                                 ),
                             )
-                            firstLink(text)?.let { link -> LinkEmbed(link, model) }
                         }
                         else -> Unit
                     }
@@ -1225,19 +1224,7 @@ fun openLocalFile(context: Context, path: String, mime: String) {
 }
 
 
-/** Opens links in Chrome Custom Tabs, the same in-app browser pattern as X/TikTok. */
+/** Opens links in Veil's own in-app browser. */
 fun openInAppBrowser(context: Context, url: String) {
-    runCatching {
-        val intent = androidx.browser.customtabs.CustomTabsIntent.Builder()
-            .setShowTitle(true)
-            .setUrlBarHidingEnabled(true)
-            .build()
-        intent.launchUrl(context, Uri.parse(url))
-    }.onFailure {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
+    app.veil.mobile.ui.BrowserActivity.open(context, url)
 }

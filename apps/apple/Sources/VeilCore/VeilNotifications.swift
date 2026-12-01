@@ -26,7 +26,22 @@ public enum VeilNotifications {
     public static func requestPermission() {
         // XCUITests cannot dismiss the system permission alert.
         if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let reply = UNTextInputNotificationAction(
+            identifier: "reply",
+            title: "Reply",
+            options: [],
+            textInputButtonTitle: "Send",
+            textInputPlaceholder: "Message"
+        )
+        let category = UNNotificationCategory(
+            identifier: "message",
+            actions: [reply],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category])
     }
 
     public static func postMessage(title: String, body: String, conversationId: String) {
@@ -35,6 +50,7 @@ public enum VeilNotifications {
         content.title = title
         content.body = body
         content.userInfo = ["conversationId": conversationId]
+        content.categoryIdentifier = "message"
         if soundEnabled { content.sound = .default }
         let request = UNNotificationRequest(
             identifier: "msg-\(conversationId)",
@@ -60,3 +76,37 @@ public enum VeilNotifications {
     }
 }
 #endif
+
+
+/// Shows message notifications as banners while Veil is open and sends a text
+/// reply typed directly into the notification.
+public final class VeilNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    public static let shared = VeilNotificationDelegate()
+    public weak var model: AppModel?
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .list])
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        guard response.actionIdentifier == "reply",
+              let text = (response as? UNTextInputNotificationResponse)?.userText,
+              let conversationId = response.notification.request.content.userInfo["conversationId"] as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            completionHandler()
+            return
+        }
+        Task {
+            await model?.sendText(text, conversationId: conversationId)
+            completionHandler()
+        }
+    }
+}

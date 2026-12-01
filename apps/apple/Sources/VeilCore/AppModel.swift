@@ -3,6 +3,9 @@ import Combine
 import UniformTypeIdentifiers
 import ImageIO
 import AVFoundation
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 
 public enum AppPhase: Equatable {
     case loading
@@ -84,8 +87,13 @@ public final class AppModel: ObservableObject {
         URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024,
                                    diskCapacity: 512 * 1024 * 1024,
                                    diskPath: "VeilHTTP")
+        #if canImport(UserNotifications)
+        UNUserNotificationCenter.current().delegate = VeilNotificationDelegate.shared
+        VeilNotificationDelegate.shared.model = self
+        #endif
         Task { await bootstrap() }
     }
+
 
     public func bootstrap() async {
         #if DEBUG
@@ -127,6 +135,24 @@ public final class AppModel: ObservableObject {
             session = nil
             phase = .signedOut
         }
+    }
+
+    /// Display names are always editable; the server enforces the seven-day
+    /// cooldown on usernames and returns a clear message when it is too soon.
+    public func updateProfile(displayName: String?, username: String?) async throws {
+        guard let core else { throw NSError(domain: "Veil", code: 1, userInfo: [NSLocalizedDescriptionKey: "The core is not ready"]) }
+        var args: [String: Any] = [:]
+        if let displayName { args["displayName"] = displayName }
+        if let username { args["username"] = username }
+        let user = try await core.sendDecodable(User.self, command: "profile.update", args)
+        if user.id == me, let current = session {
+            let updated = ServerSession(baseURL: current.baseURL, accessToken: current.accessToken,
+                                        refreshToken: current.refreshToken, deviceId: current.deviceId,
+                                        user: user)
+            session = updated
+            SessionStore.shared.saveSession(updated)
+        }
+        conversations = conversations.map { $0.replacingMember(user) }
     }
 
     public func login(username: String, password: String) async {
@@ -1126,7 +1152,11 @@ public final class AppModel: ObservableObject {
                 VeilNotifications.postMessage(title: name, body: body, conversationId: message.conversationId)
             }
         case .messageUpdated(let message):
-            replaceMessage(message)
+            if message.deletedAt != nil {
+                removeMessage(message)
+            } else {
+                replaceMessage(message)
+            }
         case .attachmentUploaded(let uploadId, let attachment):
             if let send = pendingSends.values.first(where: { $0.items.contains(where: { $0.localId == uploadId }) }),
                let item = send.items.first(where: { $0.localId == uploadId }) {

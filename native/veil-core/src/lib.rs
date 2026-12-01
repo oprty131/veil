@@ -492,6 +492,17 @@ impl Core {
                     let path = self.api.download(&attachment).await?;
                     Ok(json!({ "path": path }))
                 }
+                "profile.update" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args {
+                        #[serde(default)] display_name: Option<String>,
+                        #[serde(default)] username: Option<String>,
+                    }
+                    let args: Args = parse(args)?;
+                    let user = self.api.update_profile(args.display_name.as_deref(), args.username.as_deref()).await?;
+                    Ok(serde_json::to_value(user)?)
+                }
                 "profile.avatar" => {
                     #[derive(Deserialize)]
                     struct Args { path: String, filename: String, mime: String }

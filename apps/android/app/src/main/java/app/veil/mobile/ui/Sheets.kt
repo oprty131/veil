@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.ui.theme.VeilBorder
 import app.veil.mobile.ui.theme.VeilDanger
@@ -212,6 +214,10 @@ fun SearchSheet(model: AppModel, onDismiss: () -> Unit) {
 fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var displayEdit by remember { mutableStateOf(model.currentUser?.displayName.orEmpty()) }
+    var usernameEdit by remember { mutableStateOf(model.currentUser?.username.orEmpty()) }
+    var profileSaving by remember { mutableStateOf(false) }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadAvatar(uri)
     }
@@ -286,6 +292,46 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                     Text("@${model.currentUser?.username.orEmpty()}", color = VeilMuted, fontSize = 10.sp)
                     Text("Tap the camera to change your photo", color = VeilMuted.copy(alpha = 0.7f), fontSize = 9.sp)
                 }
+            }
+
+            OutlinedTextField(
+                value = displayEdit,
+                onValueChange = { displayEdit = it.take(60) },
+                label = { Text("Display name", fontSize = 10.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = VeilViolet,
+                    unfocusedBorderColor = VeilBorder,
+                ),
+            )
+            OutlinedTextField(
+                value = usernameEdit,
+                onValueChange = { usernameEdit = it.take(32) },
+                label = { Text("Username (once every 7 days)", fontSize = 10.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = VeilViolet,
+                    unfocusedBorderColor = VeilBorder,
+                ),
+            )
+            TextButton(
+                enabled = !profileSaving,
+                onClick = {
+                    profileSaving = true
+                    scope.launch {
+                        model.updateProfile(
+                            displayName = displayEdit.trim().ifBlank { null },
+                            username = usernameEdit.trim().ifBlank { null },
+                        )
+                        profileSaving = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (profileSaving) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = VeilViolet)
+                else Text("Save profile", color = VeilViolet, fontSize = 11.sp)
             }
 
             SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")

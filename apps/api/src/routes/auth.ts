@@ -11,7 +11,7 @@ import {
   registerUser,
   revokeSession,
 } from "../auth/service.js";
-import { badRequest, notFound, parse } from "../errors.js";
+import { badRequest, conflict, notFound, parse } from "../errors.js";
 import { clearRevocationCache, clientIp, makeAuthenticate, rateLimit } from "../http/auth.js";
 import { one, q } from "../db/index.js";
 import { searchUsers } from "../services/conversations.js";
@@ -21,6 +21,7 @@ import { signedMediaUrl } from "../services/signedMedia.js";
 
 const ProfileInput = z.object({
   displayName: z.string().min(1).max(60).optional(),
+  username: z.string().min(3).max(32).regex(/^[A-Za-z0-9_]+$/).optional(),
   avatarUrl: z.string().url().max(500).nullable().optional(),
 });
 
@@ -77,15 +78,33 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
 
   app.patch("/v1/users/me", { preHandler: authenticate }, async (req) => {
     const input = parse(ProfileInput, req.body);
-    const rows = input.avatarUrl === undefined
-      ? await q<{ id: string }>(
-          "update users set display_name = coalesce($1, display_name), updated_at = now() where id = $2 returning id",
-          [input.displayName ?? null, req.auth!.sub],
-        )
-      : await q<{ id: string }>(
-          "update users set display_name = coalesce($1, display_name), avatar_url = $2, updated_at = now() where id = $3 returning id",
-          [input.displayName ?? null, input.avatarUrl, req.auth!.sub],
-        );
+    const current = await one<{ handle: string; username_changed_at: Date | null }>(
+      "select handle, username_changed_at from users where id = $1",
+      [req.auth!.sub],
+    );
+    if (!current) throw notFound("User not found");
+    let nextHandle: string | null = null;
+    if (input.username && input.username.toLowerCase() !== current.handle) {
+      const last = current.username_changed_at ? new Date(current.username_changed_at).getTime() : 0;
+      const week = 7 * 24 * 60 * 60 * 1000;
+      if (last && Date.now() - last < week) {
+        const days = Math.ceil((week - (Date.now() - last)) / (24 * 60 * 60 * 1000));
+        throw badRequest(`You can change your username again in ${days} day${days === 1 ? "" : "s"}`);
+      }
+      const taken = await one<{ id: string }>(
+        "select id from users where lower(handle) = lower($1) and id <> $2",
+        [input.username, req.auth!.sub],
+      );
+      if (taken) throw conflict("Username already taken");
+      nextHandle = input.username.toLowerCase();
+    }
+    const rows = await q<{ id: string }>(
+      "update users set display_name = coalesce($1, display_name), handle = coalesce($2, handle), " +
+        "avatar_url = case when $3 then $4 else avatar_url end, " +
+        "username_changed_at = case when $2 is null then username_changed_at else now() end, " +
+        "updated_at = now() where id = $5 returning id",
+      [input.displayName ?? null, nextHandle, input.avatarUrl !== undefined, input.avatarUrl ?? null, req.auth!.sub],
+    );
     if (!rows.length) throw notFound("User not found");
     const user = await publicUserById(req.auth!.sub);
     await notifyProfile(user);

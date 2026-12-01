@@ -10,6 +10,10 @@ struct SettingsView: View {
     @State private var avatarItem: PhotosPickerItem?
     @State private var avatarBusy = false
     @State private var avatarError: String?
+    @State private var editDisplayName = ""
+    @State private var editUsername = ""
+    @State private var profileBusy = false
+    @State private var profileError: String?
     @AppStorage(VeilNotifications.messagesKey) private var notifyMessages = true
     @AppStorage(VeilNotifications.callsKey) private var notifyCalls = true
     @AppStorage(VeilNotifications.soundKey) private var notifySound = true
@@ -37,6 +41,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     account
+                    profileEditor
                     connection
                     notifications
                     about
@@ -47,6 +52,8 @@ struct SettingsView: View {
         .frame(minWidth: 480, minHeight: 480)
         .background(VeilTheme.panel)
         .onAppear {
+            editDisplayName = model.currentUser?.displayName ?? ""
+            editUsername = model.currentUser?.username ?? ""
             if notifyMessages || notifyCalls { VeilNotifications.requestPermission() }
         }
         .confirmationDialog("Sign out of Veil?", isPresented: $confirmSignOut, titleVisibility: .visible) {
@@ -120,6 +127,52 @@ struct SettingsView: View {
         .onChange(of: avatarItem) { item in
             guard let item else { return }
             Task { await uploadAvatar(item) }
+        }
+    }
+
+    private var profileEditor: some View {
+        settingsCard(title: "PROFILE", icon: "person.crop.circle") {
+            VStack(alignment: .leading, spacing: 9) {
+                TextField("Display name", text: $editDisplayName)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                TextField("Username", text: $editUsername)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                Text("Display names can change anytime. Usernames can change once every 7 days.")
+                    .font(.system(size: 9, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
+                if let profileError {
+                    Text(profileError)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(VeilTheme.danger)
+                }
+                HStack {
+                    Spacer()
+                    Button {
+                        Task {
+                            profileBusy = true
+                            profileError = nil
+                            do {
+                                let display = editDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let handle = editUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+                                try await model.updateProfile(
+                                    displayName: display.isEmpty ? nil : display,
+                                    username: handle.isEmpty ? nil : handle
+                                )
+                            } catch {
+                                profileError = error.localizedDescription
+                            }
+                            profileBusy = false
+                        }
+                    } label: {
+                        if profileBusy { ProgressView().controlSize(.small) } else { Text("Save") }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(VeilTheme.violet)
+                    .disabled(profileBusy)
+                }
+            }
         }
     }
 

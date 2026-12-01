@@ -259,10 +259,16 @@ def range_for(value: str | None, size: int) -> tuple[int, int] | None:
 
 def response_headers(meta: Meta, start: int, end: int, ranged: bool) -> dict[str, str]:
     safe_name = re.sub(r'[\r\n"\\]', "_", meta.filename).strip() or "file"
+    # HTTP headers are latin-1. Arabic/emoji filenames used to raise a
+    # UnicodeEncodeError inside Starlette, producing a permanent 500 for that
+    # attachment (the "some images never load" bug). Keep an ASCII fallback and
+    # add the RFC 5987 UTF-8 form for clients that can use the real name.
+    ascii_name = safe_name.encode("ascii", "replace").decode("ascii") or "file"
+    utf8_name = urllib.parse.quote(safe_name, safe="")
     headers = {
         "content-type": meta.mime,
         "content-length": str(end - start + 1),
-        "content-disposition": f'inline; filename="{safe_name}"',
+        "content-disposition": f'inline; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}',
         "accept-ranges": "bytes",
         "cache-control": "public, max-age=604800, immutable",
         "etag": f'"tg-{meta.message_id}-{meta.size}"',
