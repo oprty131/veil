@@ -5,14 +5,27 @@ import android.content.pm.PackageManager
 import android.provider.OpenableColumns
 import android.media.MediaPlayer
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.core.content.FileProvider
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,8 +56,6 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,7 +103,11 @@ import java.io.File
 fun Composer(model: AppModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val inputFocus = remember { FocusRequester() }
+    var panelOpen by remember { mutableStateOf(false) }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
     val pending = remember { mutableStateListOf<OutgoingAttachment>() }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.startVoiceRecording()
@@ -136,6 +151,40 @@ fun Composer(model: AppModel) {
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach(::addPending)
     }
+
+    lateinit var capturePhoto: () -> Unit
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) cameraUri?.let(::addPending)
+        cameraUri = null
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            capturePhoto()
+        } else {
+            model.error = "Camera permission is needed to take a photo."
+        }
+    }
+    capturePhoto = {
+        runCatching {
+            val dir = File(context.cacheDir, "veil-camera").apply { mkdirs() }
+            val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            cameraUri = uri
+            takePicture.launch(uri)
+        }.onFailure {
+            model.error = it.message ?: "The camera could not be opened."
+        }
+    }
+
+    LaunchedEffect(panelOpen) {
+        if (panelOpen) {
+            // The panel takes the keyboard's place, exactly like Discord and
+            // TikTok, instead of stacking on top of an open IME.
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        }
+    }
+    BackHandler(enabled = panelOpen) { panelOpen = false }
 
     fun submit() {
         if (model.editing != null) {
@@ -258,34 +307,26 @@ fun Composer(model: AppModel) {
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box {
-                IconButton(
-                    onClick = { menu = true },
-                    enabled = !model.isUploading,
-                    modifier = Modifier.size(42.dp),
-                ) {
-                    if (model.isUploading) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilViolet)
+            IconButton(
+                onClick = {
+                    if (panelOpen) {
+                        panelOpen = false
+                        inputFocus.requestFocus()
                     } else {
-                        Icon(Icons.Outlined.Add, contentDescription = "Attach", tint = VeilMuted)
+                        panelOpen = true
                     }
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Photo or video", fontSize = 12.sp) },
-                        onClick = { menu = false; mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Photo", fontSize = 12.sp) },
-                        onClick = { menu = false; mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Video", fontSize = 12.sp) },
-                        onClick = { menu = false; mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Any file", fontSize = 12.sp) },
-                        onClick = { menu = false; filePicker.launch("*/*") },
+                },
+                enabled = !model.isUploading,
+                modifier = Modifier.size(42.dp),
+            ) {
+                if (model.isUploading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeilViolet)
+                } else {
+                    Icon(
+                        Icons.Outlined.Add,
+                        contentDescription = if (panelOpen) "Close attachments" else "Attach",
+                        tint = if (panelOpen) VeilViolet else VeilMuted,
+                        modifier = Modifier.size(22.dp).rotate(if (panelOpen) 45f else 0f),
                     )
                 }
             }
@@ -332,7 +373,14 @@ fun Composer(model: AppModel) {
                         model.notifyTyping()
                     }
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(inputFocus)
+                    .onFocusChanged { state ->
+                        // Tapping the input brings the keyboard back and
+                        // dismisses the gallery panel, like Discord.
+                        if (state.isFocused) panelOpen = false
+                    },
                 readOnly = model.isRecording,
                 placeholder = {
                     Text(
@@ -378,6 +426,33 @@ fun Composer(model: AppModel) {
                     modifier = Modifier.size(19.dp),
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = panelOpen,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+        ) {
+            AttachmentPanel(
+                pending = pending,
+                onAddMedia = ::addPending,
+                onRemoveMedia = { uri -> pending.removeAll { it.uri == uri } },
+                onOpenCamera = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        capturePhoto()
+                    } else {
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                onOpenPhotos = {
+                    mediaPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                    )
+                },
+                onOpenFiles = { filePicker.launch("*/*") },
+            )
         }
     }
 }

@@ -48,12 +48,15 @@ private struct PickedFile: Transferable {
     }
 }
 
-private struct PendingAttachment: Identifiable {
+struct PendingAttachment: Identifiable {
     let id = UUID()
     let url: URL
     let kind: String
     let name: String
     let size: Int64?
+    /// Photo-library asset this came from, so the inline gallery can show the
+    /// same selection badge as the pending strip.
+    var sourceId: String? = nil
 }
 
 struct ComposerView: View {
@@ -91,12 +94,6 @@ struct ComposerView: View {
                 pendingRow
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
-            }
-            if showAttachments {
-                attachmentTray
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             HStack(alignment: .bottom, spacing: 9) {
                 Button {
@@ -169,6 +166,25 @@ struct ComposerView: View {
                     endPoint: .bottom
                 )
             )
+
+            if showAttachments {
+                AttachmentPanel(
+                    pending: $pending,
+                    photoItems: $photoItems,
+                    onCamera: {
+                        withAnimation(.easeInOut(duration: 0.16)) { showAttachments = false }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { showCamera = true }
+                    },
+                    onFiles: {
+                        withAnimation(.easeInOut(duration: 0.16)) { showAttachments = false }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                            showFileImporter = true
+                        }
+                    }
+                )
+                .environmentObject(model)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
         }
         #if os(iOS)
         .fullScreenCover(isPresented: $showCamera) {
@@ -198,6 +214,13 @@ struct ComposerView: View {
             }
         }
         #endif
+        .onChange(of: focused) { isFocused in
+            // Tapping the text field brings the keyboard back and dismisses
+            // the gallery, matching Discord/TikTok behavior.
+            if isFocused && showAttachments {
+                withAnimation(.easeInOut(duration: 0.16)) { showAttachments = false }
+            }
+        }
         .onChange(of: photoItems) { items in
             guard !items.isEmpty else { return }
             showAttachments = false
@@ -283,72 +306,23 @@ struct ComposerView: View {
 
     private var attachmentButton: some View {
         Button {
-            focused = false
-            withAnimation(.easeInOut(duration: 0.16)) { showAttachments.toggle() }
+            if showAttachments {
+                withAnimation(.easeInOut(duration: 0.16)) { showAttachments = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { focused = true }
+            } else {
+                focused = false
+                withAnimation(.easeInOut(duration: 0.16)) { showAttachments = true }
+            }
         } label: {
             Image(systemName: showAttachments ? "xmark" : "plus")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(VeilTheme.muted)
+                .foregroundStyle(showAttachments ? VeilTheme.violet : VeilTheme.muted)
                 .frame(width: 36, height: 36)
                 .background(VeilTheme.elevated.opacity(0.8), in: Circle())
                 .overlay(Circle().stroke(VeilTheme.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .veilHelp("Attach a photo, video or file")
-    }
-
-    // A PhotosPicker placed directly in the hierarchy is reliable on iOS 16/17.
-    // The old version opened a Menu first, and presenting the system picker from
-    // a dismissing menu silently failed on some devices.
-    private var attachmentTray: some View {
-        HStack(spacing: 22) {
-            #if os(iOS)
-            trayButton("Camera", icon: "camera.fill") {
-                showAttachments = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { showCamera = true }
-            }
-            #endif
-            PhotosPicker(selection: $photoItems,
-                         maxSelectionCount: 10,
-                         matching: .any(of: [.images, .videos]),
-                         preferredItemEncoding: .current) {
-                trayButtonLabel("Photos", icon: "photo.on.rectangle")
-            }
-            .buttonStyle(.plain)
-            trayButton("Files", icon: "doc.fill") {
-                // Present after the tray settles; presenting while the tray is
-                // being dismissed is what swallowed the picker on iOS.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                    showFileImporter = true
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(VeilTheme.panel.opacity(0.98))
-    }
-
-    private func trayButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { trayButtonLabel(title, icon: icon) }
-            .buttonStyle(.plain)
-    }
-
-    private func trayButtonLabel(_ title: String, icon: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Color(hex: 0x0B0714))
-                .frame(width: 52, height: 52)
-                .background(
-                    LinearGradient(colors: [Color(hex: 0xC4B5FD), VeilTheme.violet],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: Circle()
-                )
-            Text(title)
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(VeilTheme.text)
-        }
+        .veilHelp(showAttachments ? "Close attachments" : "Attach a photo, video or file")
     }
 
     private func send() {

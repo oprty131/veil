@@ -187,35 +187,48 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             core = VeilCore.create(dir.absolutePath) { event ->
                 viewModelScope.launch { handleEvent(event) }
             }
-            callManager = CallManager(
-                application,
-                viewModelScope,
-                sendFrame = { frame ->
-                    viewModelScope.launch(Dispatchers.IO) {
-                        runCatching { requireCore().raw("realtime.send", mapOf("frame" to frame)) }
-                    }
-                },
-                onStatus = { status, message ->
-                    if (activeCall != null) {
-                        callStatus = status
-                        if (message != null) callError = message
-                        callRevision++
-                        if (status == "disconnected") {
-                            viewModelScope.launch {
-                                delay(1600)
-                                if (callStatus == "disconnected") clearCallState()
-                            }
-                        }
-                    }
-                },
-                // WebRTC calls this from its signaling thread; Compose state
-                // must be written on the main thread.
-                onTracksChanged = { viewModelScope.launch { callRevision++ } },
-            )
         } catch (failure: Throwable) {
             phase = Phase.Failed(failure.message ?: "The native core could not start")
         }
         if (core != null) viewModelScope.launch { bootstrap() }
+    }
+
+    /**
+     * Build WebRTC only when a call starts.
+     *
+     * Creating the call manager used to initialize the native WebRTC library
+     * during `Application.onCreate`. A bad JNI load then aborted every launch
+     * before the first screen. Deferring it keeps startup independent from
+     * WebRTC and still creates it on the main thread for the first call.
+     */
+    private fun ensureCallManager(): CallManager {
+        callManager?.let { return it }
+        val application = getApplication<Application>()
+        return CallManager(
+            application,
+            viewModelScope,
+            sendFrame = { frame ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { requireCore().raw("realtime.send", mapOf("frame" to frame)) }
+                }
+            },
+            onStatus = { status, message ->
+                if (activeCall != null) {
+                    callStatus = status
+                    if (message != null) callError = message
+                    callRevision++
+                    if (status == "disconnected") {
+                        viewModelScope.launch {
+                            delay(1600)
+                            if (callStatus == "disconnected") clearCallState()
+                        }
+                    }
+                }
+            },
+            // WebRTC calls this from its signaling thread; Compose state
+            // must be written on the main thread.
+            onTracksChanged = { viewModelScope.launch { callRevision++ } },
+        ).also { callManager = it }
     }
 
     private fun requireCore(): VeilCore = core ?: throw IllegalStateException("Veil core is not running")
@@ -1284,13 +1297,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 screenSharing = false
                 callStatus = "connecting"
                 val servers = iceServersFor(call.id)
-                // WebRTC needs a Looper thread for its camera sessions and
-                // factory callbacks. Dispatchers.Default has no Looper and
-                // crashed the call as soon as it opened the camera.
-                callManager?.let { manager ->
-                    withContext(manager.dispatcher) {
-                        manager.connect(call.id, call.mode == "video", servers)
-                    }
+                // Initialize WebRTC only now, on the main thread, so a broken
+                // native library cannot take down app startup. The peer
+                // connections and camera sessions then run on the dedicated
+                // Looper thread WebRTC expects.
+                val manager = ensureCallManager()
+                manager.prepare()
+                withContext(manager.dispatcher) {
+                    manager.connect(call.id, call.mode == "video", servers)
                 }
             }.onFailure { failure ->
                 callError = messageOf(failure)
@@ -1323,10 +1337,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 cameraEnabled = accepted.mode == "video"
                 screenSharing = false
                 val servers = iceServersFor(accepted.id)
-                callManager?.let { manager ->
-                    withContext(manager.dispatcher) {
-                        manager.connect(accepted.id, accepted.mode == "video", servers)
-                    }
+                val manager = ensureCallManager()
+                manager.prepare()
+                withContext(manager.dispatcher) {
+                    manager.connect(accepted.id, accepted.mode == "video", servers)
                 }
             }.onFailure { failure ->
                 callError = messageOf(failure)

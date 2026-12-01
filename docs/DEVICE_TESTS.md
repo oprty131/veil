@@ -38,12 +38,23 @@ screen capture, CallKit, FCM or peer-to-peer media.
   page counter matches the number of photos.
 - Search this DM: filter by Photos/Videos/Files/Voice and Today/7 days/30 days;
   tap a result and confirm the message is highlighted.
+- Attachments: tap **+**. The keyboard must disappear and an inline panel must
+  show Camera, Photos, Files and a grid of recent photos. Tap several photos;
+  numbered badges and the pending strip must appear, and the panel must stay
+  open. Tap the text field to bring the keyboard back.
 
 ## Android
 
+- Launch: install over the previous APK (same signing key) and confirm the app
+  reaches the conversation list. WebRTC is no longer loaded during startup, so
+  a broken native library cannot crash the launcher.
 - Calls: start and accept voice/video calls on a physical device. The app must
   not crash when opening the camera, toggling speaker/camera, or locking the
   screen (WebRTC now runs on its own Looper thread).
+- Attachments: tap **+**. The keyboard must disappear and an inline panel must
+  show Camera, Photos, Files and a grid of recent images. Allow the photo
+  permission prompt once; tap several photos and confirm numbered selection
+  badges and the pending strip. Tap the text field to restore the keyboard.
 - DM: choose **Settings > Gestures > Reply swipe** and test both left and right
   reply directions; the affordance must sit on the matching side.
 - Multi-photo message: tap a photo, swipe the gallery, and confirm all photos

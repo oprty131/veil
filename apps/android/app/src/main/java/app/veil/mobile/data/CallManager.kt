@@ -36,10 +36,12 @@ import livekit.org.webrtc.audio.JavaAudioDeviceModule
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * A deliberately small Pion-compatible WebRTC client.
@@ -68,10 +70,17 @@ class CallManager(
     private val webRTCHandler = Handler(webRTCThread.looper)
     val dispatcher: CoroutineDispatcher = webRTCHandler.asCoroutineDispatcher()
 
-    init {
-        // Native WebRTC initialization is safest on the main thread; only the
-        // peer connections and camera sessions need the dedicated Looper.
-        ensurePeerFactoryInitialized()
+    /**
+     * Load and initialize the native WebRTC library on the main thread.
+     *
+     * This used to happen in the constructor. Because the application owns the
+     * model and creates the call manager during `Application.onCreate`, every
+     * launch paid for WebRTC before the first frame and a broken JNI load could
+     * abort the process at startup. It now runs only when a call actually
+     * begins.
+     */
+    suspend fun prepare() {
+        withContext(Dispatchers.Main.immediate) { ensurePeerFactoryInitialized() }
     }
 
     private var callId: String? = null
