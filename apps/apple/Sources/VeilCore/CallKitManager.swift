@@ -100,7 +100,7 @@ public final class CallKitManager: NSObject, CXProviderDelegate {
     }
 
     public func endAll() {
-        for (callId, _) in callUUIDs { end(callId: callId) }
+        for callId in Array(callUUIDs.keys) { end(callId: callId) }
         reportedIncoming.removeAll()
         activeCallId = nil
     }
