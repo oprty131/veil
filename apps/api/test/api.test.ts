@@ -504,6 +504,31 @@ test("calls: start, accept, SFU signaling, end", async () => {
     assert.ok(Array.isArray(live.iceServers) && live.iceServers.length > 0);
   }
 
+  if (call.provider === "sfu") {
+    // Broadcast Upload Extension handoff: the app creates a short-lived
+    // session, the extension fetches it directly, and ending it invalidates
+    // the token. No App Group is involved.
+    const screen = await api("/v1/calls/" + call.id + "/screen-session", {
+      method: "POST",
+      token: bob.accessToken,
+    });
+    assert.ok(screen.token);
+    assert.equal(screen.callId, call.id);
+    assert.equal(screen.peerId, bob.user.id + ":screen");
+    assert.ok(screen.roomName);
+
+    const fetched = await api("/v1/screen-sessions/" + screen.token);
+    assert.equal(fetched.status, "pending");
+    assert.equal(fetched.userId, bob.user.id);
+
+    await api("/v1/screen-sessions/" + screen.token + "/end", { method: "POST" });
+    const expired = await fetch(base + "/v1/screen-sessions/" + screen.token);
+    assert.equal(expired.status, 404, "ended screen session is invalidated");
+
+    const unknown = await fetch(base + "/v1/screen-sessions/not-a-token");
+    assert.equal(unknown.status, 404);
+  }
+
   const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
   assert.equal(ended.status, "ended");
 
