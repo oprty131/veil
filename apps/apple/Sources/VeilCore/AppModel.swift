@@ -1502,11 +1502,15 @@ public final class AppModel: ObservableObject {
                 let conversation = conversations.first(where: { $0.id == call.conversationId })
                 let caller = conversation?.members.first(where: { $0.id == call.initiatorId })?.displayName
                     ?? "Incoming call"
+                #if !os(iOS)
+                // iOS uses CallKit's system call screen; a local notification
+                // would duplicate it.
                 VeilNotifications.postCall(
                     title: caller,
                     body: call.mode == "video" ? "Incoming video call" : "Incoming voice call",
                     callId: call.id
                 )
+                #endif
             }
             applyCallState(call)
         case .callState(let call):
