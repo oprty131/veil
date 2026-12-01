@@ -130,6 +130,18 @@ again.
 Smart Tiered Cache is not exposed by the API on this zone; enable it once in
 Cloudflare → Caching → Tiered Cache if the dashboard offers it.
 
+## SFU callback
+
+`/etc/veil-sfu.env` must point `SFU_API_CALLBACK_URL` at the local API worker:
+
+```
+SFU_API_CALLBACK_URL=http://127.0.0.1:8080/internal/sfu/event
+```
+
+The `/internal/sfu/event` route is intentionally not exposed through the edge
+router or `api.peeky.cc`. Pointing this at a public/retired tunnel host makes
+every SFU `joined`/SDP/ICE callback fail and calls never connect.
+
 ## TURN
 
 Three tiers, returned by `GET /v1/calls/ice`:
