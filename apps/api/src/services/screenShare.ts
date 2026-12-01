@@ -21,6 +21,9 @@ export async function createScreenSession(callId: string, userId: string) {
   if (call.status !== "ringing" && call.status !== "active") {
     throw new Error("This call has already ended");
   }
+  if (call.provider !== "sfu") {
+    throw new Error("This call does not use the SFU");
+  }
   const token = randomBytes(32).toString("base64url");
   const peerId = `${userId}:screen`;
   const expires = new Date(Date.now() + SESSION_TTL_MS);
