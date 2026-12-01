@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Videocam
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -118,6 +122,10 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
     val peer = model.selectedConversation?.peer(model.me)
     val title = peer?.displayName ?: "Veil call"
     val connected = model.callStatus == "connected"
+    var deafened by remember { mutableStateOf(false) }
+    var noiseSuppression by remember { mutableStateOf(true) }
+    var showNonVideo by remember { mutableStateOf(true) }
+    var showMyCamera by remember { mutableStateOf(true) }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
@@ -178,7 +186,7 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
                 }
             }
 
-            if (model.cameraEnabled) {
+            if (model.cameraEnabled && showMyCamera) {
                 val local = model.localCameraTrack()
                 if (local != null) {
                     Box(
@@ -194,32 +202,60 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            Modifier.fillMaxWidth().background(Color(0xFF2C2327)),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CallControl(if (model.micEnabled) Icons.Filled.Mic else Icons.Filled.MicOff, if (model.micEnabled) "Mute" else "Unmute", active = model.micEnabled) { model.toggleMicrophone() }
-            CallControl(if (model.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (model.cameraEnabled) "Camera" else "Camera off", active = model.cameraEnabled) { model.toggleCamera() }
-            if (model.cameraEnabled) CallControl(Icons.Filled.Cameraswitch, "Flip", active = true) { model.switchCamera() }
-            CallControl(
-                if (model.screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
-                "Share",
-                active = model.screenSharing,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier.size(54.dp).clip(CircleShape).background(Color(0xFFFF5E6C))
-                    .padding(0.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                TextButton(onClick = { model.endCall() }) {
-                    Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
+                CallControl(if (model.micEnabled) Icons.Filled.Mic else Icons.Filled.MicOff, if (model.micEnabled) "Mute" else "Unmute", active = model.micEnabled) { model.toggleMicrophone() }
+                CallControl(if (deafened) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, "Deafen", active = !deafened) { deafened = !deafened }
+                CallControl(if (model.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (model.cameraEnabled) "Camera" else "Camera off", active = model.cameraEnabled) { model.toggleCamera() }
+                CallControl(
+                    if (model.screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
+                    "Share",
+                    active = model.screenSharing,
+                ) {
+                    if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFFF5E6C)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(onClick = { model.endCall() }) {
+                        Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(23.dp))
+                    }
                 }
             }
+            Column(
+                Modifier.padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                CallMenuToggle("Deafen", deafened) { deafened = it }
+                CallMenuToggle("Noise Suppression", noiseSuppression) { noiseSuppression = it }
+                CallMenuToggle("Show Non-Video Participants", showNonVideo) { showNonVideo = it }
+                CallMenuToggle("Show My Camera", showMyCamera) { showMyCamera = it }
+            }
+            Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun CallMenuToggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = VeilText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = VeilViolet))
     }
 }
 
