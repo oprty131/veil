@@ -145,6 +145,13 @@ struct ConversationView: View {
                 .padding(.bottom, 12)
             }
             .coordinateSpace(name: "chatScroll")
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12).onChanged { value in
+                    // Finger moving down means the reader is scrolling up;
+                    // reveal the jump-to-latest button immediately.
+                    if value.translation.height > 24 { atBottom = false }
+                }
+            )
             .scrollIndicators(.hidden)
             .background(
                 GeometryReader { box in

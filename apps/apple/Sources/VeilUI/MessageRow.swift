@@ -255,22 +255,29 @@ struct MessageRow: View {
                 .background(VeilTheme.mint.opacity(0.08), in: Capsule())
         default:
             if let text = message.body.text, !text.isEmpty {
-                Text(Self.linkified(text))
+                Text(text)
                     .font(.system(.body, design: .rounded))
                     .foregroundStyle(VeilTheme.text.opacity(0.94))
-                    .tint(Color(hex: 0x5AA9FF))
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .environment(\.openURL, OpenURLAction { url in
-                        // Open immediately in the in-app browser; no confirmation
-                        // alert or "Open link" button in the way.
+                if let link = Self.firstLink(text), let destination = URL(string: link) {
+                    Button {
                         #if os(iOS)
-                        browser = BrowserTarget(url: url)
+                        browser = BrowserTarget(url: destination)
                         #else
-                        PlatformLink.open(url)
+                        PlatformLink.open(destination)
                         #endif
-                        return .handled
-                    })
+                    } label: {
+                        Text(link)
+                            .font(.system(.body, design: .rounded))
+                            .foregroundStyle(Color(hex: 0x5AA9FF))
+                            .underline()
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("message-link")
+                }
             } else {
                 Text("Empty message")
                     .font(.system(.caption, design: .rounded))

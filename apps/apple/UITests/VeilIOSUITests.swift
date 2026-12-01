@@ -39,7 +39,7 @@ final class VeilIOSUITests: XCTestCase {
         let app = launch()
         openConversation(app)
 
-        let link = app.links["https://example.com"]
+        let link = app.buttons["message-link"]
         var attempts = 0
         while !link.exists && attempts < 6 {
             app.swipeDown()
@@ -67,7 +67,9 @@ final class VeilIOSUITests: XCTestCase {
         let after = toggle.value as? String
         XCTAssertNotEqual(before, after, "notification switch did not change")
 
-        app.buttons["settings-close"].tap()
+        let close = app.buttons["settings-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.terminate()
 
         let again = launch()
