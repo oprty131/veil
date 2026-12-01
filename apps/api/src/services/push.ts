@@ -1,3 +1,5 @@
+import { createSign } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { config } from "../config.js";
 import { q } from "../db/index.js";
 
@@ -30,9 +32,14 @@ export async function sendPush(
     const relays = rows.filter((row) => /^https?:\/\//i.test(row.token));
     await Promise.all(relays.slice(0, 20).map((row) => sendRelay(row.token, payload)));
 
+    const native = rows
+      .filter((row) => !/^https?:\/\//i.test(row.token) && !row.token.startsWith("ExponentPushToken"))
+      .slice(0, 500);
+    await Promise.all(native.map((row) => sendFcm(row.token, payload)));
+
     if (!config.expoPushEnabled) return;
     const messages: ExpoMessage[] = rows
-      .filter((row) => !/^https?:\/\//i.test(row.token))
+      .filter((row) => row.token.startsWith("ExponentPushToken["))
       .slice(0, 100)
       .map((r) => ({
         to: r.token,
@@ -75,5 +82,113 @@ async function sendRelay(
     if (!res.ok) console.error("[push] relay returned", res.status);
   } catch (err) {
     console.error("[push] relay failed", (err as Error).message);
+  }
+}
+
+
+type ServiceAccount = {
+  project_id: string;
+  client_email: string;
+  private_key: string;
+  token_uri: string;
+};
+
+let fcmAccount: ServiceAccount | null | undefined;
+let fcmToken: { value: string; expires: number } | null = null;
+let fcmWarned = false;
+
+function loadFcmAccount(): ServiceAccount | null {
+  if (fcmAccount !== undefined) return fcmAccount;
+  fcmAccount = null;
+  const raw = process.env.FCM_SERVICE_ACCOUNT_JSON;
+  if (raw) {
+    try {
+      const value = raw.trim().startsWith("{") ? JSON.parse(raw) : JSON.parse(readFileSync(raw, "utf8"));
+      if (value.project_id && value.client_email && value.private_key && value.token_uri) {
+        fcmAccount = value as ServiceAccount;
+      }
+    } catch (err) {
+      console.error("[push] FCM service account is invalid", (err as Error).message);
+    }
+  }
+  return fcmAccount;
+}
+
+async function fcmAccessToken(): Promise<{ token: string; project: string } | null> {
+  const account = loadFcmAccount();
+  if (!account) {
+    if (!fcmWarned) {
+      fcmWarned = true;
+      console.error("[push] FCM_SERVICE_ACCOUNT_JSON is not configured; Android FCM disabled");
+    }
+    return null;
+  }
+  if (fcmToken && fcmToken.expires > Date.now() + 60_000) {
+    return { token: fcmToken.value, project: account.project_id };
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const claims = Buffer.from(JSON.stringify({
+    iss: account.client_email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: account.token_uri,
+    iat: now,
+    exp: now + 3600,
+  })).toString("base64url");
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${header}.${claims}`);
+  const signature = signer.sign(account.private_key).toString("base64url");
+  const assertion = `${header}.${claims}.${signature}`;
+  const response = await fetch(account.token_uri, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+  if (!response.ok) {
+    console.error("[push] FCM token exchange failed", response.status, await response.text());
+    return null;
+  }
+  const body = (await response.json()) as { access_token: string; expires_in: number };
+  fcmToken = { value: body.access_token, expires: Date.now() + body.expires_in * 1000 };
+  return { token: body.access_token, project: account.project_id };
+}
+
+async function sendFcm(
+  token: string,
+  payload: { title: string; body: string; data?: Record<string, unknown> },
+): Promise<void> {
+  const auth = await fcmAccessToken();
+  if (!auth) return;
+  try {
+    const data: Record<string, string> = {};
+    for (const [key, value] of Object.entries(payload.data ?? {})) {
+      if (value !== undefined && value !== null) data[key] = String(value);
+    }
+    data.title = payload.title.slice(0, 120);
+    data.body = payload.body.slice(0, 400);
+    const response = await fetch(
+      `https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${auth.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          message: {
+            token,
+            notification: { title: payload.title.slice(0, 120), body: payload.body.slice(0, 400) },
+            data,
+            android: { priority: "HIGH", notification: { channel_id: "messages" } },
+          },
+        }),
+      },
+    );
+    if (!response.ok) console.error("[push] FCM returned", response.status, await response.text());
+  } catch (err) {
+    console.error("[push] FCM failed", (err as Error).message);
   }
 }

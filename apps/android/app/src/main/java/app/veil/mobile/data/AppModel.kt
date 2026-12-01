@@ -53,7 +53,10 @@ import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.VideoTrack
 import org.json.JSONArray
 import org.json.JSONObject
+import com.google.firebase.messaging.FirebaseMessaging
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import java.util.UUID
 
@@ -294,6 +297,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         conversations = sort(result.conversations)
         phase = Phase.Ready
         syncRealtimeService()
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                registerPushToken(token)
+            }
+        }
+        settings.getString("push.token", null)?.let(::registerPushToken)
         if (selectedId == null) {
             conversations.firstOrNull()?.let {
                 selectedId = it.id
@@ -887,13 +896,37 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         phoneCalls = enabled
     }
 
+    /** Register the FCM token so notifications arrive when the process is dead. */
+    fun registerPushToken(token: String) {
+        if (token.isBlank()) return
+        settings.edit().putString("push.token", token).apply()
+        val current = session ?: return
+        Thread {
+            runCatching {
+                val connection = (URL(current.baseURL.trimEnd('/') + "/v1/push-tokens")
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    doOutput = true
+                    setRequestProperty("content-type", "application/json")
+                    setRequestProperty("authorization", "Bearer ${'$'}{current.accessToken}")
+                }
+                val body = JSONObject()
+                    .put("deviceId", current.deviceId)
+                    .put("token", token)
+                    .put("platform", "android")
+                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                connection.responseCode
+                connection.disconnect()
+            }
+        }.start()
+    }
+
     private fun syncRealtimeService() {
-        val app = getApplication<Application>()
-        if (phase == Phase.Ready && (notifyMessages || notifyCalls)) {
-            RealtimeService.start(app)
-        } else {
-            RealtimeService.stop(app)
-        }
+        // Notifications use FCM so they work even when the process is killed.
+        // Do not keep a data-sync foreground service alive as a fallback.
+        RealtimeService.stop(getApplication())
     }
 
     private fun notificationManager(): android.app.NotificationManager? =
@@ -1300,13 +1333,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             callError = "Screen capture permission was not granted."
             return
         }
+        val app = getApplication<Application>()
+        val title = selectedConversation?.displayTitle(me) ?: "Veil call"
+        val video = activeCall?.mode == "video"
+        if (next) {
+            // MediaProjection requires the foreground service to include that
+            // type before the capture starts; adding it only for a call start
+            // made Android 14 kill ordinary calls with a SecurityException.
+            CallService.start(app, title, video, screen = true)
+        }
         viewModelScope.launch {
             runCatching {
                 val changed = callManager?.setScreenShare(next, permissionData) ?: false
                 if (!changed) throw IllegalStateException("Screen sharing could not start on this device.")
                 screenSharing = next
                 callRevision++
-            }.onFailure { callError = messageOf(it) }
+                if (!next) CallService.start(app, title, video, screen = false)
+            }.onFailure {
+                callError = messageOf(it)
+                if (next) CallService.start(app, title, video, screen = false)
+            }
         }
     }
 

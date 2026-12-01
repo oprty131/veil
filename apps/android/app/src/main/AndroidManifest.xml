@@ -40,6 +40,14 @@
             android:exported="false" />
 
         <service
+            android:name=".notifications.VeilMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".services.CallService"
             android:exported="false"
             android:foregroundServiceType="microphone|camera|mediaProjection"

@@ -159,13 +159,17 @@ struct CallView: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
 
-            VStack(spacing: 0) {
-                menuToggle("Deafen", icon: "headphones", isOn: $deafened)
-                menuToggle("Noise Suppression", icon: "waveform", isOn: $noiseSuppression)
-                menuToggle("Show Non-Video Participants", icon: "person.2.fill", isOn: $showNonVideo)
-                menuToggle("Show My Camera", icon: "video.fill", isOn: $showMyCamera)
+            ScrollView {
+                VStack(spacing: 0) {
+                    menuToggle("Deafen", icon: "headphones", isOn: $deafened)
+                    menuToggle("Noise Suppression", icon: "waveform", isOn: $noiseSuppression)
+                    menuToggle("Show Non-Video Participants", icon: "person.2.fill", isOn: $showNonVideo)
+                    menuToggle("Show My Camera", icon: "video.fill", isOn: $showMyCamera)
+                }
+                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, 10)
+            .scrollIndicators(.visible)
+            .frame(maxHeight: 220)
             .padding(.vertical, 6)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .padding(.horizontal, 14)

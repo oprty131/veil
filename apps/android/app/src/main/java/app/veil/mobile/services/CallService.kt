@@ -38,14 +38,17 @@ class CallService : Service() {
         }
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Veil call"
         val video = intent?.getBooleanExtra(EXTRA_VIDEO, false) == true
+        val screen = intent?.getBooleanExtra(EXTRA_SCREEN, false) == true
         val notification = notification(title)
         if (Build.VERSION.SDK_INT >= 30) {
-            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            if (screen) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
             startForeground(NOTIFICATION_ID, notification, types)
         } else {
@@ -101,12 +104,14 @@ class CallService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_VIDEO = "video"
+        private const val EXTRA_SCREEN = "screen"
         private const val ACTION_STOP = "app.veil.mobile.call.STOP"
 
-        fun start(context: Context, title: String, video: Boolean) {
+        fun start(context: Context, title: String, video: Boolean, screen: Boolean = false) {
             val intent = Intent(context, CallService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_VIDEO, video)
+                .putExtra(EXTRA_SCREEN, screen)
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 

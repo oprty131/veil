@@ -7,6 +7,7 @@ import AVFoundation
 import UIKit
 import BackgroundTasks
 #endif
+import AVFoundation
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
@@ -1053,6 +1054,19 @@ public final class AppModel: ObservableObject {
 
     // MARK: - Native calls
 
+    private static func ensureCameraPermission() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return true
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .video) { granted in
+                    continuation.resume(returning: granted)
+                }
+            }
+        default: return false
+        }
+    }
+
     public func startCall(mode: String) async {
         guard let core, let conversation = selectedConversation else { return }
         if mode == "audio", UserDefaults.standard.bool(forKey: "veil.phone.calls") {
@@ -1064,6 +1078,10 @@ public final class AppModel: ObservableObject {
                 #endif
                 return
             }
+        }
+        if mode == "video", !(await Self.ensureCameraPermission()) {
+            failCall("Camera access is off. Enable Camera for Veil in Settings and try again.")
+            return
         }
         callError = nil
         callStatus = "starting"
@@ -1161,8 +1179,12 @@ public final class AppModel: ObservableObject {
     public func toggleCamera() {
         guard activeCall != nil else { return }
         let next = !cameraEnabled
-        cameraEnabled = next
         Task {
+            if next, !(await Self.ensureCameraPermission()) {
+                failCall("Camera access is off. Enable Camera for Veil in Settings and try again.")
+                return
+            }
+            cameraEnabled = next
             do { try await callController.setCamera(next) }
             catch {
                 cameraEnabled = !next

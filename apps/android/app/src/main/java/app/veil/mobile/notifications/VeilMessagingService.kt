@@ -1,0 +1,65 @@
+package app.veil.mobile.notifications
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import app.veil.mobile.MainActivity
+import app.veil.mobile.R
+import app.veil.mobile.VeilApplication
+
+/**
+ * Receives Firebase Cloud Messaging pushes. This is the path that works when
+ * the app is force-stopped; the foreground service is only a fallback while the
+ * process is alive.
+ */
+class VeilMessagingService : FirebaseMessagingService() {
+    override fun onNewToken(token: String) {
+        (application as? VeilApplication)?.model?.registerPushToken(token)
+    }
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        val settings = getSharedPreferences("veil-settings", Context.MODE_PRIVATE)
+        if (!settings.getBoolean("notify.messages", false)) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
+        val data = message.data
+        val title = data["title"] ?: message.notification?.title ?: "Veil"
+        val body = data["body"] ?: message.notification?.body ?: "New message"
+        val conversationId = data["conversationId"].orEmpty()
+        val launch = Intent(this, MainActivity::class.java)
+            .putExtra("conversationId", conversationId)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(
+            this,
+            conversationId.hashCode(),
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, "messages")
+            .setSmallIcon(R.drawable.ic_stat_veil)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .build()
+        manager.notify(conversationId.hashCode(), notification)
+    }
+}

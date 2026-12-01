@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "918252904973",
+    "project_id": "shalo-58921",
+    "storage_bucket": "shalo-58921.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:918252904973:android:6fce02aca1e5a60f012b44",
+        "android_client_info": {
+          "package_name": "app.veil.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAS2dHGAZCgIHCjeKCQYUrK0XKk_Fyhvg0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

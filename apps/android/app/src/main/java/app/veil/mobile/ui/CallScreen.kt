@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -272,7 +274,13 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             containerColor = Color(0xFF2C2327),
             contentColor = VeilText,
         ) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 22.dp)) {
+            Column(
+                Modifier
+                    .fillMaxHeight(0.6f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 22.dp),
+            ) {
                 CallMenuToggle("Deafen", deafened) { deafened = it }
                 CallMenuToggle("Noise Suppression", noiseSuppression) { noiseSuppression = it }
                 CallMenuToggle("Show Non-Video Participants", showNonVideo) { showNonVideo = it }
