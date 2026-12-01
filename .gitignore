@@ -42,3 +42,8 @@ __pycache__/
 .local/
 opencode.json
 .keys/
+
+# Firebase service-account keys never belong in git. The Android client config
+# is the separately tracked apps/android/app/google-services.json.
+/google-services.json
+shalo-*-firebase-adminsdk-*.json
