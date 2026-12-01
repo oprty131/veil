@@ -8,6 +8,7 @@ import VeilCore
 
 struct CallView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openURL) private var openURL
     @State private var deafened = false
     @State private var noiseSuppression = true
     @State private var showNonVideo = true
@@ -237,12 +238,12 @@ private struct BroadcastPickerSheet: View {
             Text("Share your whole screen")
                 .font(.system(.headline, design: .rounded, weight: .semibold))
                 .foregroundStyle(VeilTheme.text)
-            Text("Tap the button below, then choose **Veil Broadcast**. Veil keeps sharing while you switch apps or lock the screen.")
+            Text("Tap the button below, then choose **Veil Broadcast** from the system list. Veil keeps sharing while you switch apps or lock the screen.")
                 .font(.system(size: 12, design: .rounded))
                 .foregroundStyle(VeilTheme.muted)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-            SystemBroadcastPicker(preferredExtension: (Bundle.main.bundleIdentifier ?? "app.veil.ios") + ".broadcast")
+            SystemBroadcastPicker(preferredExtension: nil)
                 .frame(width: 230, height: 56)
             Button {
                 model.stopScreenShare()
@@ -260,7 +261,9 @@ private struct BroadcastPickerSheet: View {
 }
 
 private struct SystemBroadcastPicker: UIViewRepresentable {
-    let preferredExtension: String
+    /// nil shows every installed broadcast extension. Sideload tools sometimes
+    /// rewrite one bundle id but not the other, so let the user pick Veil.
+    let preferredExtension: String?
 
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let view = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 230, height: 56))

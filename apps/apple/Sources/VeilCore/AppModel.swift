@@ -65,6 +65,9 @@ public final class AppModel: ObservableObject {
     @Published public var cameraEnabled = false
     @Published public var screenSharing = false
     @Published public private(set) var screenSessionToken: String?
+    @Published public private(set) var pushStatus = ""
+    /// Set when the OS says camera access is denied; the call UI offers Settings.
+    @Published public var cameraPermissionDenied = false
     @Published public private(set) var callRevision = 0
     public private(set) lazy var callController = CallController()
 
@@ -305,19 +308,13 @@ public final class AppModel: ObservableObject {
     /// when iOS suspends or force-quits the app.
     public func registerPushRelay(_ value: String) async {
         let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty, let session,
-              let endpoint = URL(string: session.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/push-tokens")
-        else { return }
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "authorization")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "deviceId": session.deviceId,
-            "token": token,
-            "platform": "unknown",
-        ])
-        _ = try? await URLSession.shared.data(for: request)
+        guard !token.isEmpty, let core else { return }
+        do {
+            _ = try await core.send("push.register", ["token": token, "platform": "unknown"])
+            pushStatus = "Relay registered"
+        } catch {
+            pushStatus = "Relay failed: " + error.localizedDescription
+        }
     }
 
     public func refreshConversations() async {
@@ -1064,17 +1061,30 @@ public final class AppModel: ObservableObject {
 
     // MARK: - Native calls
 
-    private static func ensureCameraPermission() async -> Bool {
+    private func ensureCameraPermission() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: return true
+        case .authorized:
+            cameraPermissionDenied = false
+            return true
         case .notDetermined:
-            return await withCheckedContinuation { continuation in
+            let granted = await withCheckedContinuation { continuation in
                 AVCaptureDevice.requestAccess(for: .video) { granted in
                     continuation.resume(returning: granted)
                 }
             }
-        default: return false
+            cameraPermissionDenied = !granted
+            return granted
+        default:
+            cameraPermissionDenied = true
+            return false
         }
+    }
+
+    /// Settings can explicitly request access even if a previous call path
+    /// never managed to present the system prompt.
+    public func requestCameraPermission() async {
+        _ = await ensureCameraPermission()
+        bumpCallRevision()
     }
 
     /// Used by Phone > Recents and Siri `INStartCallIntent` redials.
@@ -1126,7 +1136,7 @@ public final class AppModel: ObservableObject {
             failCall("Microphone access is off. Enable Microphone for Veil in Settings and try again.")
             return
         }
-        if mode == "video", !(await Self.ensureCameraPermission()) {
+        if mode == "video", !(await ensureCameraPermission()) {
             failCall("Camera access is off. Enable Camera for Veil in Settings and try again.")
             return
         }
@@ -1248,7 +1258,7 @@ public final class AppModel: ObservableObject {
         guard activeCall != nil else { return }
         let next = !cameraEnabled
         Task {
-            if next, !(await Self.ensureCameraPermission()) {
+            if next, !(await ensureCameraPermission()) {
                 failCall("Camera access is off. Enable Camera for Veil in Settings and try again.")
                 return
             }
@@ -1296,6 +1306,7 @@ public final class AppModel: ObservableObject {
             // without App Groups or provisioning-profile entitlements.
             let board = UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)
             board?.string = [token, session.baseURL].joined(separator: "|")
+            ScreenSessionServer.shared.start(token: token, api: session.baseURL)
             #endif
             screenSharing = true
         } catch {
@@ -1307,6 +1318,7 @@ public final class AppModel: ObservableObject {
         screenSharing = false
         #if os(iOS)
         UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)?.string = nil
+        ScreenSessionServer.shared.stop()
         #endif
         guard let token = screenSessionToken, let session else {
             screenSessionToken = nil
@@ -1327,6 +1339,13 @@ public final class AppModel: ObservableObject {
     public func updateCallStatus(_ status: String) {
         guard callStatus != "idle" || status == "connected" else { return }
         callStatus = status
+    }
+
+    /// Show a recoverable problem (for example a camera format failure) without
+    /// tearing down an otherwise healthy call.
+    public func reportCallError(_ message: String) {
+        callError = message
+        bumpCallRevision()
     }
 
     public func failCall(_ message: String) {

@@ -212,6 +212,22 @@ impl Api {
         ).await
     }
 
+    /// Register a native push token or a user-supplied relay URL. This goes
+    /// through `request`, so an expired access token is refreshed before the
+    /// POST instead of failing with a 401.
+    pub async fn register_push_token(&self, token: &str, platform: &str) -> Result<Value, CoreError> {
+        let session = self.require_session()?;
+        self.request(
+            Method::POST,
+            "/v1/push-tokens",
+            Some(json!({
+                "deviceId": session.device_id,
+                "token": token,
+                "platform": platform,
+            })),
+        ).await
+    }
+
     pub async fn change_password(&self, old_password: &str, new_password: &str) -> Result<(), CoreError> {
         let _: serde_json::Value = self.request(
             Method::POST,

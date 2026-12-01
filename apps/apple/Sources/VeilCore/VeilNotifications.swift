@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 #if canImport(UserNotifications)
 import UserNotifications
@@ -21,6 +24,16 @@ public enum VeilNotifications {
 
     private static var soundEnabled: Bool {
         UserDefaults.standard.object(forKey: soundKey) as? Bool ?? false
+    }
+
+    /// System banners are only for a backgrounded/closed app. When Veil is
+    /// open the conversation UI is the notification.
+    private static var appIsActive: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .active
+        #else
+        false
+        #endif
     }
 
     public static func registerCategories() {
@@ -49,7 +62,7 @@ public enum VeilNotifications {
     }
 
     public static func postMessage(title: String, body: String, conversationId: String) {
-        guard messagesEnabled else { return }
+        guard messagesEnabled, !appIsActive else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -65,7 +78,7 @@ public enum VeilNotifications {
     }
 
     public static func postCall(title: String, body: String, callId: String) {
-        guard callsEnabled else { return }
+        guard callsEnabled, !appIsActive else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -93,7 +106,14 @@ public final class VeilNotificationDelegate: NSObject, UNUserNotificationCenterD
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound, .list])
+        let iOSAppActive: Bool = {
+            #if os(iOS)
+            UIApplication.shared.applicationState == .active
+            #else
+            false
+            #endif
+        }()
+        completionHandler(iOSAppActive ? [] : [.banner, .sound, .list])
     }
 
     public func userNotificationCenter(

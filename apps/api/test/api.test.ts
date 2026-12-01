@@ -531,6 +531,10 @@ test("calls: start, accept, SFU signaling, end", async () => {
 
   const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
   assert.equal(ended.status, "ended");
+  const history = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  const callLog = history.messages.find((m: any) => m.type === "call" && m.body.callId === call.id);
+  assert.ok(callLog, "ending a call leaves a call log message");
+  assert.match(callLog.body.text, /(Video|Voice) call/);
 
   const ice = await api("/v1/calls/ice", { token: alice.accessToken });
   assert.ok(Array.isArray(ice.iceServers));

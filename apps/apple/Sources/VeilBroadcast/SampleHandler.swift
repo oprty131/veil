@@ -39,6 +39,33 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: - ReplayKit lifecycle
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+        queue.async { [weak self] in self?.resolveHandoff() }
+    }
+
+    /// The main app exposes the session over loopback while a call is active.
+    /// A named pasteboard remains as a fallback for older builds / races.
+    private func resolveHandoff() {
+        guard let url = URL(string: "http://127.0.0.1:47653/session") else {
+            fallbackHandoff()
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 1.5
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            guard let self else { return }
+            guard let data,
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = object["token"] as? String,
+                  let api = object["api"] as? String else {
+                self.queue.async { self.fallbackHandoff() }
+                return
+            }
+            self.queue.async { self.applyHandoff(token: token, api: api) }
+        }.resume()
+    }
+
+    private func fallbackHandoff() {
         guard let handoff = UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: false)?.string,
               !handoff.isEmpty else {
             finish("Open Veil, start a call, and tap Share Screen again.")
@@ -49,12 +76,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
             finish("The screen-share handoff was invalid. Tap Share Screen again.")
             return
         }
-        sessionToken = String(parts[0])
-        apiBase = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        applyHandoff(token: String(parts[0]), api: String(parts[1]))
+    }
+
+    private func applyHandoff(token: String, api: String) {
+        sessionToken = token
+        apiBase = api.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // The token is single-use configuration, not something to leave in a
         // system-wide pasteboard after the broadcast starts.
         UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: false)?.string = nil
-        queue.async { [weak self] in self?.loadSessionAndConnect() }
+        loadSessionAndConnect()
     }
 
     override func broadcastFinished() {

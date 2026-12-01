@@ -82,6 +82,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val mediaCache = mutableMapOf<String, String>()
     private val embedCache = mutableMapOf<String, EmbedInfo?>()
     private var lastTypingSent: Long = 0L
+    private val ignoredCallIds = mutableSetOf<String>()
     private var searchJob: Job? = null
     private var callManager: CallManager? = null
     private var voiceRecorder: VoiceRecorder? = null
@@ -124,8 +125,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", true))
         private set
+    /** "trailing" = swipe left to reply, "leading" = swipe right. */
+    var replyDirection by mutableStateOf(settings.getString("reply.direction", "trailing") ?: "trailing")
+        private set
     /** Optional ntfy/Bark URL that works even when Android kills the process. */
     var pushRelay by mutableStateOf(settings.getString("push.relay", "").orEmpty())
+        private set
+    /** Human-readable FCM registration state for Settings diagnostics. */
+    var pushStatus by mutableStateOf(settings.getString("push.status", "").orEmpty())
         private set
     var replyingTo by mutableStateOf<Message?>(null)
         private set
@@ -304,9 +311,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         phase = Phase.Ready
         syncRealtimeService()
         runCatching {
-            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                registerPushToken(token)
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    registerPushToken(task.result)
+                } else {
+                    setPushStatus("FCM unavailable: " + (task.exception?.message ?: "unknown error"))
+                }
             }
+        }.onFailure {
+            setPushStatus("FCM unavailable: " + messageOf(it))
         }
         settings.getString("push.token", null)?.let(::registerPushToken)
         settings.getString("push.relay", null)?.let { registerPushToken(it, relay = true) }
@@ -903,6 +916,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         phoneCalls = enabled
     }
 
+    fun changeReplyDirection(value: String) {
+        val normalized = if (value == "leading") "leading" else "trailing"
+        settings.edit().putString("reply.direction", normalized).apply()
+        replyDirection = normalized
+    }
+
     fun changePushRelay(value: String) {
         val trimmed = value.trim()
         settings.edit().putString("push.relay", trimmed).apply()
@@ -917,28 +936,30 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     fun registerPushToken(token: String, relay: Boolean = false) {
         if (token.isBlank()) return
-        settings.edit().putString(if (relay) "push.relay" else "push.token", token).apply()
-        val current = session ?: return
-        Thread {
-            runCatching {
-                val connection = (URL(current.baseURL.trimEnd('/') + "/v1/push-tokens")
-                    .openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10_000
-                    readTimeout = 15_000
-                    doOutput = true
-                    setRequestProperty("content-type", "application/json")
-                    setRequestProperty("authorization", "Bearer ${'$'}{current.accessToken}")
+        // Older builds could accidentally store a relay URL in push.token.
+        val isRelay = relay || token.startsWith("http://") || token.startsWith("https://")
+        settings.edit().putString(if (isRelay) "push.relay" else "push.token", token).apply()
+        if (session == null) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    requireCore().raw(
+                        "push.register",
+                        mapOf("token" to token, "platform" to if (isRelay) "unknown" else "android"),
+                    )
                 }
-                val body = JSONObject()
-                    .put("deviceId", current.deviceId)
-                    .put("token", token)
-                    .put("platform", if (relay) "relay" else "android")
-                connection.outputStream.use { it.write(body.toString().toByteArray()) }
-                connection.responseCode
-                connection.disconnect()
             }
-        }.start()
+            result.onSuccess {
+                setPushStatus(if (isRelay) "Relay registered" else "FCM registered")
+            }.onFailure {
+                setPushStatus("Push registration failed: " + messageOf(it))
+            }
+        }
+    }
+
+    private fun setPushStatus(value: String) {
+        pushStatus = value
+        settings.edit().putString("push.status", value).apply()
     }
 
     private fun syncRealtimeService() {
@@ -971,6 +992,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun notifyIncoming(message: Message) {
         if (!notifyMessages || !canNotify()) return
+        // The app is open: use the in-app UI, not a system notification.
+        if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
         val app = getApplication<Application>()
         ensureChannel("messages", "Messages")
         val conversation = conversations.firstOrNull { it.id == message.conversationId }
@@ -1031,6 +1054,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun notifyIncomingCall(call: Call) {
         if (!notifyCalls || !canNotify()) return
+        if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
         val app = getApplication<Application>()
         ensureChannel("calls", "Calls")
         val conversation = conversations.firstOrNull { it.id == call.conversationId }
@@ -1314,9 +1338,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun declineCall() {
         val call = incomingCall ?: return
+        ignoredCallIds.add(call.id)
         incomingCall = null
         callStatus = "idle"
+        callError = null
         callRevision++
+        cancelCallNotification(call.id)
+        // Stop the local UI immediately. The server rejection is best-effort;
+        // a slow/expired token must never leave a ringing call on screen.
         viewModelScope.launch {
             runCatching { call<Call>("call.reject", mapOf("id" to call.id)) }
         }
@@ -1330,10 +1359,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             clearCallState()
             return
         }
-        callStatus = "ending"
+        ignoredCallIds.add(call.id)
+        cancelCallNotification(call.id)
+        // Hang up locally first so the call screen/audio stop immediately even
+        // if the server request hangs or the access token expired.
+        clearCallState()
         viewModelScope.launch {
             runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
-            clearCallState()
         }
     }
 
@@ -1415,7 +1447,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun localCameraTrack(): VideoTrack? = callManager?.localVideo
 
+    private fun cancelCallNotification(callId: String) {
+        notificationManager()?.cancel(("call-" + callId).hashCode())
+    }
+
     private fun clearCallState() {
+        activeCall?.let { cancelCallNotification(it.id) }
+        incomingCall?.let { cancelCallNotification(it.id) }
         CallService.stop(getApplication())
         callManager?.disconnect()
         activeCall = null
@@ -1429,6 +1467,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun clearLocalSession() {
+        ignoredCallIds.clear()
         cancelVoiceRecording()?.delete()
         session = null
         conversations = emptyList()
@@ -1506,6 +1545,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (user != null) applyProfile(user)
             }
             "call.ring" -> decode<CallFrame>(data)?.call?.let { call ->
+                if (call.id in ignoredCallIds) return@let
                 if (call.initiatorId != me && call.status == "ringing" && activeCall == null) {
                     incomingCall = call
                     callStatus = "ringing"

@@ -285,6 +285,31 @@ struct SettingsView: View {
                 Text("Choose which direction reveals the reply arrow. Swipe left is easier with one hand on large phones.")
                     .font(.system(size: 9, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
+                #if os(iOS)
+                Divider().overlay(VeilTheme.border).padding(.vertical, 4)
+                Button {
+                    Task { await model.requestCameraPermission() }
+                } label: {
+                    HStack {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeilTheme.violet)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Camera access")
+                                .font(.system(.subheadline, design: .rounded))
+                            Text(model.cameraPermissionDenied ? "Denied — tap to open the prompt or Settings" : "Request camera access")
+                                .font(.system(size: 9, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
+                        }
+                        Spacer()
+                        Text("Request")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(VeilTheme.violet)
+                    }
+                }
+                .buttonStyle(.plain)
+                #endif
             }
             .foregroundStyle(VeilTheme.text)
         }
@@ -372,12 +397,20 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     VeilField("ntfy / Bark relay URL", icon: "paperplane", text: $pushRelay)
-                        .onChange(of: pushRelay) { value in
-                            Task { await model.registerPushRelay(value) }
+                        .task(id: pushRelay) {
+                            // Debounce typing; only the finished URL is valid.
+                            try? await Task.sleep(nanoseconds: 700_000_000)
+                            guard !Task.isCancelled else { return }
+                            await model.registerPushRelay(pushRelay)
                         }
                     Text("Paste an ntfy topic URL (https://ntfy.sh/your-topic) or a Bark URL. This delivers alerts even when Veil is force-quit.")
                         .font(.system(size: 9, design: .rounded))
                         .foregroundStyle(VeilTheme.muted)
+                    if !model.pushStatus.isEmpty {
+                        Text(model.pushStatus)
+                            .font(.system(size: 9, design: .rounded))
+                            .foregroundStyle(VeilTheme.violet)
+                    }
                 }
                 .padding(.top, 4)
             }

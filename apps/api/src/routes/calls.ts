@@ -8,6 +8,7 @@ import { makeAuthenticate } from "../http/auth.js";
 import type { Hub } from "../realtime/hub.js";
 import {
   acceptCall,
+  callSummary,
   endCall,
   getCall,
   leaveCall,
@@ -68,9 +69,22 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
 
   app.post("/v1/calls/:id/end", { preHandler: authenticate }, async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
-    const call = await endCall(id, req.auth!.sub);
+    const result = await endCall(id, req.auth!.sub);
+    const call = result.call;
     const ids = await memberIds(call.conversationId);
     await deps.hub.deliver(ids, { t: "call.state", call });
+    if (result.transitioned) {
+      try {
+        const sent = await sendMessage({
+          userId: req.auth!.sub,
+          conversationId: call.conversationId,
+          clientId: randomUUID(),
+          type: "call",
+          body: { text: callSummary(call), callId: call.id },
+        });
+        if (sent.created) await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+      } catch { /* call state is authoritative even if the log message fails */ }
+    }
     return call;
   });
 

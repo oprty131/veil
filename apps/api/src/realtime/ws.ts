@@ -5,7 +5,7 @@ import type { Cache } from "../cache.js";
 import { one } from "../db/index.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import { badRequest, tooMany } from "../errors.js";
-import { acceptCall, callRouting, endCall, rejectCall, startCall } from "../services/calls.js";
+import { acceptCall, callRouting, callSummary, endCall, rejectCall, startCall } from "../services/calls.js";
 import { cachedMemberIds, memberIds } from "../services/conversations.js";
 import { markDelivered, markRead, sendMessage } from "../services/messages.js";
 import { sendSfuSignal } from "../services/sfu.js";
@@ -213,13 +213,39 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             const call = await rejectCall(frame.callId, userId);
             const ids = await memberIds(call.conversationId);
             await hub.deliver(ids, { t: "call.state", call });
+            const mine = call.participants.find((p) => p.userId === userId);
+            if (mine?.state === "declined" && call.status === "ringing") {
+              try {
+                const sent = await sendMessage({
+                  userId,
+                  conversationId: call.conversationId,
+                  clientId: randomUUID(),
+                  type: "call",
+                  body: { text: `Declined ${call.mode} call`, callId: call.id },
+                });
+                if (sent.created) await hub.deliver(sent.members, { t: "message.new", message: sent.message });
+              } catch { /* the call state still wins */ }
+            }
             return;
           }
 
           case "call.end": {
-            const call = await endCall(frame.callId, userId);
+            const result = await endCall(frame.callId, userId);
+            const call = result.call;
             const ids = await memberIds(call.conversationId);
             await hub.deliver(ids, { t: "call.state", call });
+            if (result.transitioned) {
+              try {
+                const sent = await sendMessage({
+                  userId,
+                  conversationId: call.conversationId,
+                  clientId: randomUUID(),
+                  type: "call",
+                  body: { text: callSummary(call), callId: call.id },
+                });
+                if (sent.created) await hub.deliver(sent.members, { t: "message.new", message: sent.message });
+              } catch { /* the call state still wins */ }
+            }
             return;
           }
 

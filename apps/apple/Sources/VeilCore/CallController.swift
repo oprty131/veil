@@ -406,12 +406,17 @@ public final class CallController {
                 let b = CMVideoFormatDescriptionGetDimensions(rhs.formatDescription)
                 return a.width * a.height < b.width * b.height
             } ?? formats.first
-        guard let format else { return }
+        guard let format else {
+            model?.reportCallError("This camera has no supported video format.")
+            return
+        }
         let fps = min(30, Int(format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30))
         await capturer.stopCapture()
         capturer.startCapture(with: device, format: format, fps: fps) { [weak self] error in
             if let error {
-                Task { @MainActor in self?.model?.failCall(error.localizedDescription) }
+                Task { @MainActor in
+                    self?.model?.reportCallError("Camera error: " + error.localizedDescription)
+                }
             }
         }
     }

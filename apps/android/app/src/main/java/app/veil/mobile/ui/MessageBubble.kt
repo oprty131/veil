@@ -186,7 +186,8 @@ fun MessageBubble(
     val text = message.body.text?.takeIf { it.isNotBlank() }
     val caption = message.body.caption?.takeIf { it.isNotBlank() }
     val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
-    var swipe by remember(message.id) { mutableStateOf(0f) }
+    val replyLeading = model.replyDirection == "leading"
+    var swipe by remember(message.id, model.replyDirection) { mutableStateOf(0f) }
     var galleryRequest by remember(message.id) { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
     val swipeLimit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
     val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
@@ -198,7 +199,7 @@ fun MessageBubble(
         if (swipe > 0f) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(if (replyLeading) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(horizontal = 16.dp)
                     .size(26.dp)
                     .clip(CircleShape)
@@ -216,8 +217,8 @@ fun MessageBubble(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset(-swipe.toInt(), 0) }
-                .pointerInput(message.id) {
+                .offset { androidx.compose.ui.unit.IntOffset((if (replyLeading) swipe else -swipe).toInt(), 0) }
+                .pointerInput(message.id, model.replyDirection) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             if (swipe >= swipeTrigger) model.reply(message)
@@ -225,8 +226,13 @@ fun MessageBubble(
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, amount ->
-                        // Default reply gesture is a left swipe.
-                        val next = (swipe - amount).coerceIn(0f, swipeLimit)
+                        // The Gestures setting picks which direction reveals
+                        // the reply arrow; only that direction consumes drags.
+                        val next = if (replyLeading) {
+                            (swipe + amount).coerceIn(0f, swipeLimit)
+                        } else {
+                            (swipe - amount).coerceIn(0f, swipeLimit)
+                        }
                         if (next > 0f) {
                             swipe = next
                             change.consume()

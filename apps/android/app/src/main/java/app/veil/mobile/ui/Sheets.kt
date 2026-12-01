@@ -341,6 +341,28 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
 
             SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")
 
+            Text("GESTURES", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(VeilElevated.copy(alpha = 0.5f))
+                    .padding(11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Reply swipe", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Choose which direction reveals the reply arrow.",
+                        color = VeilMuted,
+                        fontSize = 9.sp,
+                    )
+                }
+                DirectionOption("Right", model.replyDirection == "leading") { model.changeReplyDirection("leading") }
+                DirectionOption("Left", model.replyDirection == "trailing") { model.changeReplyDirection("trailing") }
+            }
+
             Text("NOTIFICATIONS", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
             SettingToggle(
                 icon = Icons.Outlined.Notifications,
@@ -387,6 +409,9 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (model.pushStatus.isNotBlank()) {
+                        Text(model.pushStatus, color = VeilViolet, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 Text("Edit", color = VeilViolet, fontSize = 10.sp)
             }
@@ -453,6 +478,24 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             dismissButton = {
                 TextButton(onClick = { showRelayEdit = false }) { Text("Cancel", color = VeilMuted) }
             },
+        )
+    }
+}
+
+@Composable
+private fun DirectionOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) VeilViolet else VeilBorder.copy(alpha = 0.45f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label,
+            color = if (selected) Color(0xFF100A1C) else VeilText,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }

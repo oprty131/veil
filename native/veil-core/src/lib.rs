@@ -528,6 +528,17 @@ impl Core {
                     self.api.change_password(&args.old_password, &args.new_password).await?;
                     Ok(serde_json::json!({ "ok": true }))
                 }
+                "push.register" => {
+                    #[derive(Deserialize)]
+                    struct Args {
+                        token: String,
+                        #[serde(default = "default_platform")]
+                        platform: String,
+                    }
+                    let args: Args = parse(args)?;
+                    self.api.register_push_token(&args.token, &args.platform).await?;
+                    Ok(serde_json::json!({ "ok": true }))
+                }
                 "profile.avatar" => {
                     #[derive(Deserialize)]
                     struct Args { path: String, filename: String, mime: String }
@@ -597,6 +608,10 @@ impl Core {
 }
 
 fn default_limit() -> i64 { 50 }
+fn default_platform() -> String {
+    "unknown".to_string()
+}
+
 fn default_call_mode() -> String { "audio".into() }
 
 fn parse<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {

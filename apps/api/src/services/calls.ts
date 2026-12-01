@@ -171,7 +171,17 @@ export async function rejectCall(callId: string, userId: string): Promise<CallDt
   return getCall(callId, userId);
 }
 
-export async function endCall(callId: string, userId: string): Promise<CallDto> {
+export function callSummary(call: CallDto): string {
+  const mode = call.mode === "video" ? "Video call" : "Voice call";
+  if (!call.startedAt || !call.endedAt) return `Missed ${call.mode} call`;
+  const seconds = Math.max(1, Math.round((Date.parse(call.endedAt) - Date.parse(call.startedAt)) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  const duration = minutes > 0 ? `${minutes}m ${String(rest).padStart(2, "0")}s` : `${rest}s`;
+  return `${mode} · ${duration}`;
+}
+
+export async function endCall(callId: string, userId: string): Promise<{ call: CallDto; transitioned: boolean }> {
   const row = await fetchCall(callId);
   if (!row) throw notFound("Call not found");
   if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
@@ -186,7 +196,10 @@ export async function endCall(callId: string, userId: string): Promise<CallDto> 
     [callId],
   );
   invalidateCallRouting(callId);
-  return ended ? callDto(ended) : getCall(callId, userId);
+  return {
+    call: ended ? callDto(ended) : await getCall(callId, userId),
+    transitioned: Boolean(ended),
+  };
 }
 
 async function maybeFinish(callId: string): Promise<void> {
