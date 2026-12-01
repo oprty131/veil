@@ -284,6 +284,7 @@ private fun ConversationRow(conversation: Conversation, model: AppModel, onClick
 private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val context = LocalContext.current
     var pendingMode by remember { mutableStateOf<String?>(null) }
+    var showDmSearch by remember(conversation.id) { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val mode = pendingMode
         pendingMode = null
@@ -383,6 +384,9 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     fontSize = 10.sp,
                 )
             }
+            IconButton(onClick = { showDmSearch = true }) {
+                Icon(Icons.Outlined.Search, contentDescription = "Search this DM", tint = VeilMuted)
+            }
             IconButton(onClick = { requestCall("audio") }) {
                 Icon(Icons.Outlined.Call, contentDescription = "Voice call", tint = VeilMint)
             }
@@ -467,6 +471,9 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
         Composer(model)
+    }
+    if (showDmSearch) {
+        ConversationSearchSheet(model, onJump = ::jumpTo, onDismiss = { showDmSearch = false })
     }
 }
 

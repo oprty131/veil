@@ -187,6 +187,7 @@ fun MessageBubble(
     val caption = message.body.caption?.takeIf { it.isNotBlank() }
     val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
     var swipe by remember(message.id) { mutableStateOf(0f) }
+    var galleryRequest by remember(message.id) { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
     val swipeLimit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
     val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
     val highlightColor = VeilViolet.copy(alpha = 0.22f)
@@ -301,9 +302,13 @@ fun MessageBubble(
                         val visual = message.attachments.filter { it.isImage || it.isVideo }
                         val files = message.attachments.filter { !it.isImage && !it.isVideo }
                         if (visual.size > 1) {
-                            MediaGrid(visual, model, message.clientId) { target ->
-                                model.reply(message, target)
-                            }
+                            MediaGrid(
+                                visual,
+                                model,
+                                message.clientId,
+                                onReply = { target -> model.reply(message, target) },
+                                onOpen = { index -> galleryRequest = visual to index },
+                            )
                         } else {
                             visual.forEach { attachment ->
                                 AttachmentView(attachment, model, message.clientId) {
@@ -416,6 +421,9 @@ fun MessageBubble(
             }
         }
     }
+    }
+    galleryRequest?.let { (items, start) ->
+        MediaGalleryDialog(items, start) { galleryRequest = null }
     }
 }
 
@@ -596,6 +604,7 @@ private fun MediaGrid(
     model: AppModel,
     clientId: String?,
     onReply: ((Attachment) -> Unit)? = null,
+    onOpen: ((Int) -> Unit)? = null,
 ) {
     val columns = if (attachments.size == 3) 3 else 2
     Column(
@@ -614,7 +623,14 @@ private fun MediaGrid(
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(10.dp)),
                     ) {
-                        MediaCell(attachment, model, clientId, onReply)
+                        MediaCell(
+                            attachment,
+                            model,
+                            clientId,
+                            attachments.indexOf(attachment),
+                            onReply,
+                            onOpen,
+                        )
                     }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -629,7 +645,9 @@ private fun MediaCell(
     attachment: Attachment,
     model: AppModel,
     clientId: String?,
+    index: Int,
     onReply: ((Attachment) -> Unit)? = null,
+    onOpen: ((Int) -> Unit)? = null,
 ) {
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var viewer by remember(attachment.id) { mutableStateOf(false) }
@@ -691,7 +709,7 @@ private fun MediaCell(
                 contentDescription = attachment.filename,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().combinedClickable(
-                    onClick = { viewer = true },
+                    onClick = { if (onOpen != null) onOpen(index) else viewer = true },
                     onLongClick = { onReply?.invoke(attachment) },
                 ),
             )
