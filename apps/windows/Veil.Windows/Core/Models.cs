@@ -293,7 +293,8 @@ public sealed class MessageView : ObservableObject
             ? "You"
             : conversation.Members.FirstOrDefault(member => member.Id == message.SenderId)?.DisplayName ?? "Member";
         TimeText = FormatClock(message.CreatedAt);
-        Attachments = new ObservableCollection<AttachmentView>(message.Attachments.Select(item => new AttachmentView(item)));
+        Attachments = new ObservableCollection<AttachmentView>(
+            message.Attachments.Select(item => new AttachmentView(item) { Parent = this }));
     }
 
     public Message Message { get; }
@@ -334,6 +335,7 @@ public sealed class AttachmentView : ObservableObject
     public AttachmentView(Attachment attachment) => Attachment = attachment;
 
     public Attachment Attachment { get; }
+    public MessageView? Parent { get; set; }
     public string Filename => Attachment.Filename;
     public string DisplayName => Attachment.Kind == "file" ? Attachment.Filename : "Attachment";
     public string SizeText => FormatBytes(Attachment.Bytes);

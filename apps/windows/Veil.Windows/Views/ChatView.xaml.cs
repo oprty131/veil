@@ -299,10 +299,27 @@ public partial class ChatView : UserControl
 
     private void Attach_Click(object sender, RoutedEventArgs e)
     {
+        var menu = new ContextMenu();
+        menu.Items.Add(Menu("Photos & videos…", () => PickFile("Images and videos|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.mp4;*.mov;*.webm")));
+        menu.Items.Add(Menu("Images…", () => PickFile("Images|*.png;*.jpg;*.jpeg;*.gif;*.webp")));
+        menu.Items.Add(Menu("Files…", () => PickFile("All files|*.*")));
+        menu.PlacementTarget = sender as UIElement;
+        menu.IsOpen = true;
+    }
+
+    private static MenuItem Menu(string header, Action action)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void PickFile(string filter)
+    {
         var dialog = new OpenFileDialog
         {
             Title = "Share something with your conversation",
-            Filter = "All files|*.*|Images|*.png;*.jpg;*.jpeg;*.gif;*.webp|Videos|*.mp4;*.mov;*.webm",
+            Filter = filter,
             Multiselect = false,
         };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
@@ -366,7 +383,17 @@ public partial class ChatView : UserControl
     private void OpenImage_Click(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement element || element.DataContext is not AttachmentView attachment) return;
-        OpenAttachment(attachment);
+        var images = attachment.Parent?.Attachments
+            .Where(item => item.IsImage && item.ImageSource is not null)
+            .ToList() ?? new List<AttachmentView>();
+        if (images.Count > 0)
+        {
+            new GalleryWindow(images, attachment) { Owner = Window.GetWindow(this) }.ShowDialog();
+        }
+        else
+        {
+            OpenAttachment(attachment);
+        }
     }
 
     private void OpenAttachment_Click(object sender, RoutedEventArgs e)
@@ -410,7 +437,26 @@ public partial class ChatView : UserControl
     }
 
     private void NewMessage_Click(object sender, RoutedEventArgs e) => OpenSearch();
-    private void Search_Click(object sender, RoutedEventArgs e) => OpenSearch();
+    private void Search_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.SelectedConversation is not null)
+        {
+            new DmSearchWindow(Model, JumpToMessage) { Owner = Window.GetWindow(this) }.ShowDialog();
+        }
+        else
+        {
+            OpenSearch();
+        }
+    }
+
+    private void JumpToMessage(MessageView view)
+    {
+        MessagesList.UpdateLayout();
+        if (MessagesList.ItemContainerGenerator.ContainerFromItem(view) is FrameworkElement container)
+        {
+            container.BringIntoView();
+        }
+    }
 
     private void OpenSearch()
     {
