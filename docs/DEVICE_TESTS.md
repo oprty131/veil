@@ -44,16 +44,20 @@ screen capture, CallKit, FCM or peer-to-peer media.
 - Calls: start and accept voice/video calls on a physical device. The app must
   not crash when opening the camera, toggling speaker/camera, or locking the
   screen (WebRTC now runs on its own Looper thread).
-- DM: swipe left on a message row to reply; the affordance sits on the left.
+- DM: choose **Settings > Gestures > Reply swipe** and test both left and right
+  reply directions; the affordance must sit on the matching side.
 - Multi-photo message: tap a photo, swipe the gallery, and confirm all photos
   are present.
 - Search this DM: apply kind and date filters; tapping a result scrolls to it.
 - Screen share: accept the MediaProjection prompt; the remote side sees the
   screen. Stopping removes the shared frames.
-- Notifications: enable message notifications, swipe Veil out of Recents, then
-  send a message from another account. FCM must post the notification and
-  tapping it must open that conversation. Set the optional ntfy/Bark relay URL
-  to test delivery after a force-stop.
+- Browser: open a link, verify photos/videos render, and use **Open in browser**
+  to hand the current URL to the system browser.
+- Notifications: enable message notifications, verify Settings shows **FCM
+  registered**, swipe Veil out of Recents, then send a message from another
+  account. FCM must post the notification and tapping it must open that
+  conversation. No notification should appear while Veil is in the foreground.
+  Set the optional ntfy/Bark relay URL to test delivery after a force-stop.
 - Phone dialer: with a numeric username, the call opens the system phone app;
   granting CALL_PHONE places it directly, denying it still opens the dialer.
 
