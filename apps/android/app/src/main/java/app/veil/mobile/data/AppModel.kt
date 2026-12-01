@@ -122,7 +122,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var notifySound by mutableStateOf(settings.getBoolean("notify.sound", false))
         private set
-    var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", false))
+    var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", true))
         private set
     /** Optional ntfy/Bark URL that works even when Android kills the process. */
     var pushRelay by mutableStateOf(settings.getString("push.relay", "").orEmpty())

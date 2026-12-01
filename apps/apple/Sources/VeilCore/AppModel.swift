@@ -1101,7 +1101,8 @@ public final class AppModel: ObservableObject {
 
     public func startCall(mode: String) async {
         guard let core, let conversation = selectedConversation else { return }
-        if mode == "audio", UserDefaults.standard.bool(forKey: "veil.phone.calls") {
+        let phoneCalls = UserDefaults.standard.object(forKey: "veil.phone.calls") as? Bool ?? true
+        if mode == "audio", phoneCalls {
             let number = conversation.peer(me: me)?.username.trimmingCharacters(in: .whitespaces) ?? ""
             if number.range(of: "^\\+?[0-9]{6,}$", options: .regularExpression) != nil,
                let url = URL(string: "tel:\(number)") {

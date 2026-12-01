@@ -24,7 +24,7 @@ struct SettingsView: View {
     @AppStorage(VeilNotifications.messagesKey) private var notifyMessages = false
     @AppStorage(VeilNotifications.callsKey) private var notifyCalls = false
     @AppStorage(VeilNotifications.soundKey) private var notifySound = false
-    @AppStorage("veil.phone.calls") private var phoneCalls = false
+    @AppStorage("veil.phone.calls") private var phoneCalls = true
     @AppStorage("veil.reply.direction") private var replyDirection = "trailing"
     @AppStorage("veil.push.relay") private var pushRelay = ""
 
@@ -343,7 +343,7 @@ struct SettingsView: View {
                             .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Use phone dialer for calls").font(.system(.subheadline, design: .rounded))
-                            Text("Audio calls to numeric usernames open the dialer")
+                            Text("Audio calls to numeric usernames use the system Phone app")
                                 .font(.system(size: 9, design: .rounded))
                                 .foregroundStyle(VeilTheme.muted)
                         }

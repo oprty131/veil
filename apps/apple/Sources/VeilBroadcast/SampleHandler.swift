@@ -391,8 +391,8 @@ extension SampleHandler: LKRTCPeerConnectionDelegate {
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didOpen dataChannel: LKRTCDataChannel) {}
 
-    func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd receiver: LKRRTCRtpReceiver, streams: [LKRTCMediaStream]) {}
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd receiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {}
 
-    func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove receiver: LKRRTCRtpReceiver) {}
+    func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove receiver: LKRTCRtpReceiver) {}
 }
 

@@ -394,7 +394,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             SettingToggle(
                 icon = Icons.Outlined.Call,
                 title = "Use phone dialer for calls",
-                subtitle = "Audio calls to numeric usernames open your dialer",
+                subtitle = "Audio calls to numeric usernames use the system phone app",
                 checked = model.phoneCalls,
             ) { model.changePhoneCalls(it) }
 
