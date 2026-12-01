@@ -39,8 +39,8 @@ enum VideoPosterCache {
         guard !unique.isEmpty else { return }
         Task.detached(priority: .utility) {
             for text in unique {
-                guard let url = URL(string: text), cached(url) == nil else { continue }
-                _ = await load(url)
+                guard let url = URL(string: text), Self.cached(url) == nil else { continue }
+                _ = await Self.load(url)
             }
         }
     }

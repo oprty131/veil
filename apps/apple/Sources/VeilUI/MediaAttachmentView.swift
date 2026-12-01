@@ -185,14 +185,14 @@ struct MediaAttachmentView: View {
     private static func decodeFile(_ url: URL) async -> MediaImage? {
         await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            return thumbnail(from: source)
+            return Self.thumbnail(from: source)
         }.value
     }
 
     private static func decodeData(_ data: Data) async -> MediaImage? {
         await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            return thumbnail(from: source)
+            return Self.thumbnail(from: source)
         }.value
     }
 

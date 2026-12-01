@@ -13,6 +13,7 @@ struct MessageRow: View {
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
+    @GestureState private var replyDrag: CGFloat = 0
 
     private var mine: Bool { message.senderId == model.me }
     private var sender: User? { conversation.members.first { $0.id == message.senderId } }
