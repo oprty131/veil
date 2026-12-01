@@ -423,7 +423,7 @@ public final class AppModel: ObservableObject {
                 "clientId": clientId,
                 "conversationId": conversationId,
                 "type": "text",
-                "body": ["text": text, "replyAttachmentId": replyAttachmentId ?? NSNull()],
+                "body": ["text": text, "replyAttachmentId": replyAttachmentId ?? NSNull()] as [String: Any],
                 "replyTo": replyTo ?? NSNull(),
             ])
             insert(message)
