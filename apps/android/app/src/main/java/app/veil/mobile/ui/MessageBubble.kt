@@ -589,6 +589,7 @@ private fun LinkEmbed(text: String, model: AppModel) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaGrid(
     attachments: List<Attachment>,
@@ -622,6 +623,7 @@ private fun MediaGrid(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaCell(
     attachment: Attachment,

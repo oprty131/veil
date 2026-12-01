@@ -58,6 +58,7 @@ public sealed class MessageBody
     [JsonPropertyName("caption")] public string? Caption { get; set; }
     [JsonPropertyName("attachmentIds")] public List<string>? AttachmentIds { get; set; }
     [JsonPropertyName("callId")] public string? CallId { get; set; }
+    [JsonPropertyName("replyAttachmentId")] public string? ReplyAttachmentId { get; set; }
 }
 
 public sealed class Attachment
