@@ -371,7 +371,7 @@ struct ReplySwipeModifier: ViewModifier {
     let enabled: Bool
     let onReply: () -> Void
 
-    @AppStorage("veil.reply.direction") private var direction = "leading"
+    @AppStorage("veil.reply.direction") private var direction = "trailing"
     @GestureState private var drag: CGFloat = 0
 
     private var swipeRight: Bool { direction == "leading" }

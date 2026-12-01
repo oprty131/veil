@@ -290,6 +290,25 @@ public final class AppModel: ObservableObject {
         #endif
     }
 
+    /// Register a user-supplied ntfy/Bark relay so notifications still arrive
+    /// when iOS suspends or force-quits the app.
+    public func registerPushRelay(_ value: String) async {
+        let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, let session,
+              let endpoint = URL(string: session.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/push-tokens")
+        else { return }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "authorization")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "deviceId": session.deviceId,
+            "token": token,
+            "platform": "unknown",
+        ])
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
     public func refreshConversations() async {
         guard let core, session != nil else { return }
         do {

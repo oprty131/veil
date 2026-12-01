@@ -9,6 +9,7 @@ struct ChatShellView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showSearch = false
     @State private var showSettings = false
+    @GestureState private var backDrag: CGFloat = 0
 
     var body: some View {
         Group {
@@ -27,12 +28,21 @@ struct ChatShellView: View {
                 if let conversation = model.selectedConversation {
                     ConversationView(conversation: conversation)
                         .id(conversation.id)
+                        .offset(x: backDrag)
+                        .animation(.interactiveSpring(response: 0.3, dampingFraction: 0.86), value: backDrag)
                         .transition(.move(edge: .trailing))
                 }
             }
             .animation(.easeInOut(duration: 0.18), value: model.selectedId)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
+                    .updating($backDrag) { value, state, _ in
+                        guard model.selectedConversation != nil,
+                              value.startLocation.x < 44,
+                              value.translation.width > 0,
+                              abs(value.translation.height) < 140 else { return }
+                        state = min(value.translation.width, 320)
+                    }
                     .onEnded { value in
                         guard model.selectedConversation != nil,
                               value.startLocation.x < 44,

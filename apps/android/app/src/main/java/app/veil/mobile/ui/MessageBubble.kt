@@ -198,7 +198,7 @@ fun MessageBubble(
         if (swipe > 0f) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.CenterEnd)
                     .padding(horizontal = 16.dp)
                     .size(26.dp)
                     .clip(CircleShape)
@@ -216,7 +216,7 @@ fun MessageBubble(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset(swipe.toInt(), 0) }
+                .offset { androidx.compose.ui.unit.IntOffset(-swipe.toInt(), 0) }
                 .pointerInput(message.id) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
@@ -225,9 +225,8 @@ fun MessageBubble(
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, amount ->
-                        // Swipe toward the end on every row, matching the iOS
-                        // gesture, and never fight the vertical scroll.
-                        val next = (swipe + amount).coerceIn(0f, swipeLimit)
+                        // Default reply gesture is a left swipe.
+                        val next = (swipe - amount).coerceIn(0f, swipeLimit)
                         if (next > 0f) {
                             swipe = next
                             change.consume()

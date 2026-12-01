@@ -25,7 +25,8 @@ struct SettingsView: View {
     @AppStorage(VeilNotifications.callsKey) private var notifyCalls = false
     @AppStorage(VeilNotifications.soundKey) private var notifySound = false
     @AppStorage("veil.phone.calls") private var phoneCalls = false
-    @AppStorage("veil.reply.direction") private var replyDirection = "leading"
+    @AppStorage("veil.reply.direction") private var replyDirection = "trailing"
+    @AppStorage("veil.push.relay") private var pushRelay = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -368,6 +369,17 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(VeilTheme.violet)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    VeilField("ntfy / Bark relay URL", icon: "paperplane", text: $pushRelay)
+                        .onChange(of: pushRelay) { value in
+                            Task { await model.registerPushRelay(value) }
+                        }
+                    Text("Paste an ntfy topic URL (https://ntfy.sh/your-topic) or a Bark URL. This delivers alerts even when Veil is force-quit.")
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                }
+                .padding(.top, 4)
             }
             .foregroundStyle(VeilTheme.text)
         }

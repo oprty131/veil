@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -114,8 +116,13 @@ fun CallOverlay(model: AppModel) {
     model.incomingCall?.let { incoming -> IncomingCallDialog(model, incoming) { acceptWithPermissions(incoming) } }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CallStage(model: AppModel, onProjection: () -> Unit) {
+    val context = LocalContext.current
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.toggleCamera() else model.clearCallError()
+    }
     val tracks = model.videoTracks()
     val revision = model.callRevision
     val call = model.activeCall
@@ -126,6 +133,7 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
     var noiseSuppression by remember { mutableStateOf(true) }
     var showNonVideo by remember { mutableStateOf(true) }
     var showMyCamera by remember { mutableStateOf(true) }
+    var showCallMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
@@ -213,7 +221,19 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             ) {
                 CallControl(if (model.micEnabled) Icons.Filled.Mic else Icons.Filled.MicOff, if (model.micEnabled) "Mute" else "Unmute", active = model.micEnabled) { model.toggleMicrophone() }
                 CallControl(if (deafened) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, "Deafen", active = !deafened) { deafened = !deafened }
-                CallControl(if (model.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (model.cameraEnabled) "Camera" else "Camera off", active = model.cameraEnabled) { model.toggleCamera() }
+                CallControl(
+                    if (model.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                    if (model.cameraEnabled) "Camera" else "Camera off",
+                    active = model.cameraEnabled,
+                ) {
+                    if (model.cameraEnabled ||
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        model.toggleCamera()
+                    } else {
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    }
+                }
                 CallControl(
                     if (model.screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
                     "Share",
@@ -231,22 +251,38 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
                     }
                 }
             }
-            Column(
+            Row(
                 Modifier.padding(horizontal = 12.dp)
+                    .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color.White.copy(alpha = 0.06f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .clickable { showCallMenu = true }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Text("Call menu", color = VeilText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text("‹", color = VeilMuted, fontSize = 18.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+    if (showCallMenu) {
+        ModalBottomSheet(
+            onDismissRequest = { showCallMenu = false },
+            containerColor = Color(0xFF2C2327),
+            contentColor = VeilText,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 22.dp)) {
                 CallMenuToggle("Deafen", deafened) { deafened = it }
                 CallMenuToggle("Noise Suppression", noiseSuppression) { noiseSuppression = it }
                 CallMenuToggle("Show Non-Video Participants", showNonVideo) { showNonVideo = it }
                 CallMenuToggle("Show My Camera", showMyCamera) { showMyCamera = it }
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CallMenuToggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
