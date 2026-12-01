@@ -31,6 +31,16 @@ struct ChatShellView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.18), value: model.selectedId)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .onEnded { value in
+                        guard model.selectedConversation != nil,
+                              value.startLocation.x < 44,
+                              value.translation.width > 70,
+                              abs(value.translation.height) < 140 else { return }
+                        model.closeConversation()
+                    }
+            )
             #else
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 SidebarView(
