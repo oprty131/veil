@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.projection.MediaProjection
 import livekit.org.webrtc.AudioSource
 import livekit.org.webrtc.AudioTrack
 import livekit.org.webrtc.Camera1Enumerator
@@ -22,6 +23,7 @@ import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.PeerConnectionFactory
 import livekit.org.webrtc.RtpReceiver
 import livekit.org.webrtc.RtpTransceiver
+import livekit.org.webrtc.ScreenCapturerAndroid
 import livekit.org.webrtc.SdpObserver
 import livekit.org.webrtc.SessionDescription
 import livekit.org.webrtc.SurfaceTextureHelper
@@ -64,6 +66,10 @@ class CallManager(
     private var videoTrack: VideoTrack? = null
     private var capturer: CameraVideoCapturer? = null
     private var textureHelper: SurfaceTextureHelper? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var screenHelper: SurfaceTextureHelper? = null
+    private var screenSource: VideoSource? = null
+    private var screenTrack: VideoTrack? = null
     private var pub: PeerConnection? = null
     private var sub: PeerConnection? = null
     private var joined = false
@@ -192,8 +198,41 @@ class CallManager(
     }
 
     fun setScreenShare(enabled: Boolean, permissionData: Intent? = null): Boolean {
-        if (enabled) throw IllegalStateException("Screen sharing is not available on this build yet.")
-        return false
+        if (!enabled) {
+            runCatching { screenCapturer?.stopCapture() }
+            runCatching { screenCapturer?.dispose() }
+            screenCapturer = null
+            screenTrack?.setEnabled(false)
+            return true
+        }
+        val egl = eglBase ?: return false
+        val created = factory ?: return false
+        val permission = permissionData ?: return false
+        if (screenTrack == null) {
+            val helper = SurfaceTextureHelper.create("VeilScreen", egl.eglBaseContext)
+            val source = created.createVideoSource(true)
+            val track = created.createVideoTrack("veil-screen", source)
+            pub?.addTrack(track)
+            screenHelper = helper
+            screenSource = source
+            screenTrack = track
+            if (joined) publish()
+        }
+        val helper = screenHelper ?: return false
+        val source = screenSource ?: return false
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                runCatching { screenCapturer?.dispose() }
+                screenCapturer = null
+                screenTrack?.setEnabled(false)
+            }
+        }
+        val capturer = ScreenCapturerAndroid(permission, callback)
+        capturer.initialize(helper, context, source.capturerObserver)
+        capturer.startCapture(1280, 720, 30)
+        screenCapturer = capturer
+        screenTrack?.setEnabled(true)
+        return true
     }
 
     fun disconnect() {
@@ -219,6 +258,13 @@ class CallManager(
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
         capturer = null
+        runCatching { screenCapturer?.stopCapture() }
+        runCatching { screenCapturer?.dispose() }
+        screenCapturer = null
+        runCatching { screenHelper?.dispose() }
+        screenHelper = null
+        screenSource = null
+        screenTrack = null
         runCatching { textureHelper?.dispose() }
         textureHelper = null
         runCatching { videoTrack?.dispose() }

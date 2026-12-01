@@ -40,7 +40,8 @@ class CallService : Service() {
         val video = intent?.getBooleanExtra(EXTRA_VIDEO, false) == true
         val notification = notification(title)
         if (Build.VERSION.SDK_INT >= 30) {
-            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             ) {

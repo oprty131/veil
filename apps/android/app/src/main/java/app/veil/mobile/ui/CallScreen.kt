@@ -202,14 +202,12 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             CallControl(if (model.micEnabled) Icons.Filled.Mic else Icons.Filled.MicOff, if (model.micEnabled) "Mute" else "Unmute", active = model.micEnabled) { model.toggleMicrophone() }
             CallControl(if (model.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (model.cameraEnabled) "Camera" else "Camera off", active = model.cameraEnabled) { model.toggleCamera() }
             if (model.cameraEnabled) CallControl(Icons.Filled.Cameraswitch, "Flip", active = true) { model.switchCamera() }
-            if (call?.mode == "video") {
-                CallControl(
-                    if (model.screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
-                    "Share",
-                    active = model.screenSharing,
-                ) {
-                    if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
-                }
+            CallControl(
+                if (model.screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
+                "Share",
+                active = model.screenSharing,
+            ) {
+                if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
             }
             Spacer(Modifier.weight(1f))
             Box(
