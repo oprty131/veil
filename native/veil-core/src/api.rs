@@ -212,6 +212,15 @@ impl Api {
         ).await
     }
 
+    pub async fn change_password(&self, old_password: &str, new_password: &str) -> Result<(), CoreError> {
+        let _: serde_json::Value = self.request(
+            Method::POST,
+            "/v1/users/me/password",
+            Some(json!({ "oldPassword": old_password, "newPassword": new_password })),
+        ).await?;
+        Ok(())
+    }
+
     pub async fn archive_status(&self) -> Result<ArchiveStatus, CoreError> {
         self.request(Method::GET, "/v1/archive/status", None).await
     }

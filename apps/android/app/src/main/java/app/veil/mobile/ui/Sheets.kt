@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -242,6 +244,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.90f)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(top = 18.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -368,7 +371,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 checked = model.phoneCalls,
             ) { model.changePhoneCalls(it) }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = VeilBorder)
             TextButton(
                 onClick = {

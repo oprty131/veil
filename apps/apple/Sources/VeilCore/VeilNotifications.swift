@@ -12,15 +12,15 @@ public enum VeilNotifications {
     public static let soundKey = "veil.notify.sound"
 
     public static var messagesEnabled: Bool {
-        UserDefaults.standard.object(forKey: messagesKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: messagesKey) as? Bool ?? false
     }
 
     public static var callsEnabled: Bool {
-        UserDefaults.standard.object(forKey: callsKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: callsKey) as? Bool ?? false
     }
 
     private static var soundEnabled: Bool {
-        UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: soundKey) as? Bool ?? false
     }
 
     public static func registerCategories() {

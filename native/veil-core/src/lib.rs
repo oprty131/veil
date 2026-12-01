@@ -503,6 +503,14 @@ impl Core {
                     let user = self.api.update_profile(args.display_name.as_deref(), args.username.as_deref()).await?;
                     Ok(serde_json::to_value(user)?)
                 }
+                "profile.password" => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args { old_password: String, new_password: String }
+                    let args: Args = parse(args)?;
+                    self.api.change_password(&args.old_password, &args.new_password).await?;
+                    Ok(serde_json::json!({ "ok": true }))
+                }
                 "profile.avatar" => {
                     #[derive(Deserialize)]
                     struct Args { path: String, filename: String, mime: String }

@@ -24,7 +24,9 @@ struct ConversationView: View {
         .task(id: messages.count) {
             // Warm the next photos and every member avatar while the user reads,
             // so rows never start their download at first composition.
-            MediaPrefetch.prefetch(messages.suffix(40).flatMap { $0.attachments })
+            // Warm the whole loaded page, not only the first screen, so media is
+            // already on disk by the time the reader scrolls to it.
+            MediaPrefetch.prefetch(messages.suffix(150).flatMap { $0.attachments }, limit: 90)
             MediaPrefetch.prefetchAvatars(conversation.members.compactMap { $0.avatarUrl })
         }
     }

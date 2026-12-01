@@ -12,6 +12,7 @@ import {
   revokeSession,
 } from "../auth/service.js";
 import { badRequest, conflict, notFound, parse } from "../errors.js";
+import { hashPassword, verifyPassword } from "../auth/password.js";
 import { clearRevocationCache, clientIp, makeAuthenticate, rateLimit } from "../http/auth.js";
 import { one, q } from "../db/index.js";
 import { searchUsers } from "../services/conversations.js";
@@ -109,6 +110,35 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const user = await publicUserById(req.auth!.sub);
     await notifyProfile(user);
     return user;
+  });
+
+  app.post("/v1/users/me/password", { preHandler: authenticate }, async (req) => {
+    const input = parse(
+      z.object({
+        oldPassword: z.string().min(8).max(200),
+        newPassword: z.string().min(8).max(200),
+      }),
+      req.body,
+    );
+    const row = await one<{ password_hash: string }>(
+      "select password_hash from users where id = $1",
+      [req.auth!.sub],
+    );
+    if (!row) throw notFound("User not found");
+    if (!(await verifyPassword(input.oldPassword, row.password_hash))) {
+      throw badRequest("Current password is incorrect");
+    }
+    await q("update users set password_hash = $1, updated_at = now() where id = $2", [
+      await hashPassword(input.newPassword),
+      req.auth!.sub,
+    ]);
+    // Sign out the other devices; keep the session that made the change.
+    await q(
+      "update sessions set revoked_at = now() where user_id = $1 and id <> $2 and revoked_at is null",
+      [req.auth!.sub, req.auth!.sid],
+    );
+    await clearRevocationCache();
+    return { ok: true };
   });
 
   app.post("/v1/users/me/avatar", { preHandler: authenticate }, async (req) => {

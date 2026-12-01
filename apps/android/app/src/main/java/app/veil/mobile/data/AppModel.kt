@@ -108,11 +108,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Live uploads keyed by the client id of the optimistic message. */
     var uploads by mutableStateOf<Map<String, UploadState>>(emptyMap())
         private set
-    var notifyMessages by mutableStateOf(settings.getBoolean("notify.messages", true))
+    var notifyMessages by mutableStateOf(settings.getBoolean("notify.messages", false))
         private set
-    var notifyCalls by mutableStateOf(settings.getBoolean("notify.calls", true))
+    var notifyCalls by mutableStateOf(settings.getBoolean("notify.calls", false))
         private set
-    var notifySound by mutableStateOf(settings.getBoolean("notify.sound", true))
+    var notifySound by mutableStateOf(settings.getBoolean("notify.sound", false))
         private set
     var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", false))
         private set

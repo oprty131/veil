@@ -160,6 +160,16 @@ public final class AppModel: ObservableObject {
         conversations = conversations.map { $0.replacingMember(user) }
     }
 
+    public func changePassword(oldPassword: String, newPassword: String) async throws {
+        guard let core else {
+            throw NSError(domain: "Veil", code: 1, userInfo: [NSLocalizedDescriptionKey: "The core is not ready"])
+        }
+        _ = try await core.sendDecodable([String: Bool].self, command: "profile.password", [
+            "oldPassword": oldPassword,
+            "newPassword": newPassword,
+        ])
+    }
+
     public func login(username: String, password: String) async {
         await authenticate(command: "auth.login", args: [
             "baseUrl": normalizedServerURL(),

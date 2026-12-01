@@ -201,6 +201,7 @@ public struct VeilField: View {
     public let icon: String
     @Binding public var text: String
     public var secure: Bool
+    @State private var revealed = false
 
     public init(_ title: String, icon: String, text: Binding<String>, secure: Bool = false) {
         self.title = title
@@ -216,7 +217,7 @@ public struct VeilField: View {
                 .foregroundStyle(VeilTheme.muted)
                 .frame(width: 18)
             Group {
-                if secure {
+                if secure && !revealed {
                     SecureField(title, text: $text)
                 } else {
                     TextField(title, text: $text)
@@ -229,6 +230,20 @@ public struct VeilField: View {
             #if os(iOS)
             .textInputAutocapitalization(.never)
             #endif
+
+            if secure {
+                Button {
+                    revealed.toggle()
+                } label: {
+                    Image(systemName: revealed ? "eye.slash.fill" : "eye.fill")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(VeilTheme.muted)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("password-eye")
+                .accessibilityLabel(revealed ? "Hide password" : "Show password")
+            }
         }
         .padding(.horizontal, 14)
         .frame(height: 48)

@@ -318,8 +318,11 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
         val first = lastSeenMessage == null
         val nearBottom = listState.firstVisibleItemIndex <= 2
+        val latestIsMine = messages.lastOrNull()?.senderId == model.me
         lastSeenMessage = latest
-        if (first || nearBottom) {
+        // A message just sent by this user must be brought into view even if the
+        // list had drifted slightly; it used to look like the send did nothing.
+        if (first || nearBottom || latestIsMine) {
             // Index 0 is the newest row in a reverse layout.
             listState.scrollToItem(0)
         }
@@ -418,6 +421,18 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
 
+        if (model.isUploading) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = VeilViolet)
+                Spacer(Modifier.width(7.dp))
+                Text("Sending…", color = VeilMuted, fontSize = 10.sp)
+            }
+        }
         Composer(model)
     }
 }

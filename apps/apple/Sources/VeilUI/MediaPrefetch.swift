@@ -41,7 +41,7 @@ enum MediaPrefetch {
 
     /// Downloads recent photos while the chat sits idle, so scrolling into them
     /// shows the picture instead of a spinner.
-    static func prefetch(_ attachments: [Attachment], limit: Int = 20) {
+    static func prefetch(_ attachments: [Attachment], limit: Int = 90) {
         let queue = attachments
             .filter { $0.isImage && $0.url.hasPrefix("http") && cached(for: $0) == nil }
             .prefix(limit)

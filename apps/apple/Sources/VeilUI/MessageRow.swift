@@ -90,12 +90,29 @@ struct MessageRow: View {
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
         )
         .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24).onEnded { value in
-                if value.translation.width > 60, abs(value.translation.height) < 44 {
-                    model.reply(to: message)
-                }
+        .offset(x: replyDrag)
+        .overlay(alignment: .leading) {
+            if replyDrag > 8 {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .opacity(Double(min(1, replyDrag / 60)))
+                    .padding(.leading, 6)
             }
+        }
+        .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.8), value: replyDrag)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .updating($replyDrag) { value, state, _ in
+                    if value.translation.width > 0, abs(value.translation.height) < 60 {
+                        state = min(value.translation.width, 80)
+                    }
+                }
+                .onEnded { value in
+                    if value.translation.width > 60, abs(value.translation.height) < 44 {
+                        model.reply(to: message)
+                    }
+                }
         )
         .contextMenu {
             if !deleted {
@@ -254,12 +271,19 @@ struct MessageRow: View {
                 .background(VeilTheme.mint.opacity(0.08), in: Capsule())
         default:
             if let text = message.body.text, !text.isEmpty {
-                Text(text)
-                    .font(.system(.body, design: .rounded))
-                    .foregroundStyle(VeilTheme.text.opacity(0.94))
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let link = Self.firstLink(text), let destination = URL(string: link) {
+                let link = Self.firstLink(text)
+                let display = link.map {
+                    text.replacingOccurrences(of: $0, with: "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                } ?? text
+                if !display.isEmpty {
+                    Text(display)
+                        .font(.system(.body, design: .rounded))
+                        .foregroundStyle(VeilTheme.text.opacity(0.94))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let link, let destination = URL(string: link) {
                     Button {
                         #if os(iOS)
                         model.openBrowser(destination)

@@ -307,40 +307,30 @@ fun MessageBubble(
                             fontWeight = FontWeight.Medium,
                         )
                         text != null -> {
-                            val annotated = remember(text) {
-                                androidx.compose.ui.text.buildAnnotatedString {
-                                    append(text)
-                                    for (match in anyLink.findAll(text)) {
-                                        val value = match.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':', '\'')
-                                        addLink(
-                                            androidx.compose.ui.text.LinkAnnotation.Clickable(
-                                                tag = value,
-                                                styles = androidx.compose.ui.text.TextLinkStyles(
-                                                    style = androidx.compose.ui.text.SpanStyle(
-                                                        color = Color(0xFF5AA9FF),
-                                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                                    ),
-                                                ),
-                                                linkInteractionListener = {
-                                                    // Open straight in Chrome Custom Tabs (the in-app browser
-                                                    // X/TikTok use); no "Open link?" dialog.
-                                                    openInAppBrowser(context, value)
-                                                },
-                                            ),
-                                            match.range.first,
-                                            match.range.first + value.length,
-                                        )
-                                    }
-                                }
+                            val link = firstLink(text)
+                            val display = link?.let { text.replace(it, "").trim() } ?: text
+                            if (display.isNotEmpty()) {
+                                androidx.compose.foundation.text.BasicText(
+                                    text = display,
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        color = VeilText,
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp,
+                                    ),
+                                )
                             }
-                            androidx.compose.foundation.text.BasicText(
-                                text = annotated,
-                                style = androidx.compose.ui.text.TextStyle(
-                                    color = VeilText,
+                            if (link != null) {
+                                Text(
+                                    link,
+                                    color = Color(0xFF5AA9FF),
                                     fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                ),
-                            )
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clickable { openInAppBrowser(context, link) }
+                                        .padding(vertical = 2.dp),
+                                )
+                            }
                         }
                         else -> Unit
                     }

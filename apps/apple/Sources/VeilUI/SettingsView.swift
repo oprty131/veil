@@ -14,9 +14,14 @@ struct SettingsView: View {
     @State private var editUsername = ""
     @State private var profileBusy = false
     @State private var profileError: String?
-    @AppStorage(VeilNotifications.messagesKey) private var notifyMessages = true
-    @AppStorage(VeilNotifications.callsKey) private var notifyCalls = true
-    @AppStorage(VeilNotifications.soundKey) private var notifySound = true
+    @State private var oldPassword = ""
+    @State private var newPassword = ""
+    @State private var passwordBusy = false
+    @State private var passwordError: String?
+    @State private var passwordSaved = false
+    @AppStorage(VeilNotifications.messagesKey) private var notifyMessages = false
+    @AppStorage(VeilNotifications.callsKey) private var notifyCalls = false
+    @AppStorage(VeilNotifications.soundKey) private var notifySound = false
     @AppStorage("veil.phone.calls") private var phoneCalls = false
 
     var body: some View {
@@ -43,6 +48,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     account
                     profileEditor
+                    security
                     connection
                     notifications
                     about
@@ -50,7 +56,9 @@ struct SettingsView: View {
                 .padding(20)
             }
         }
+        #if os(macOS)
         .frame(minWidth: 480, minHeight: 480)
+        #endif
         .background(VeilTheme.panel)
         .onAppear {
             editDisplayName = model.currentUser?.displayName ?? ""
@@ -172,6 +180,53 @@ struct SettingsView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(VeilTheme.violet)
                     .disabled(profileBusy)
+                }
+            }
+        }
+    }
+
+    private var security: some View {
+        settingsCard(title: "SECURITY", icon: "key.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                VeilField("Current password", icon: "lock", text: $oldPassword, secure: true)
+                VeilField("New password", icon: "lock.rotation", text: $newPassword, secure: true)
+                if let passwordError {
+                    Text(passwordError)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(VeilTheme.danger)
+                }
+                if passwordSaved {
+                    Text("Password changed. Other devices were signed out.")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(VeilTheme.mint)
+                }
+                HStack {
+                    Spacer()
+                    Button {
+                        Task {
+                            guard newPassword.count >= 8 else {
+                                passwordError = "New password needs at least 8 characters."
+                                return
+                            }
+                            passwordBusy = true
+                            passwordError = nil
+                            passwordSaved = false
+                            do {
+                                try await model.changePassword(oldPassword: oldPassword, newPassword: newPassword)
+                                oldPassword = ""
+                                newPassword = ""
+                                passwordSaved = true
+                            } catch {
+                                passwordError = error.localizedDescription
+                            }
+                            passwordBusy = false
+                        }
+                    } label: {
+                        if passwordBusy { ProgressView().controlSize(.small) } else { Text("Change password") }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(VeilTheme.violet)
+                    .disabled(passwordBusy)
                 }
             }
         }
