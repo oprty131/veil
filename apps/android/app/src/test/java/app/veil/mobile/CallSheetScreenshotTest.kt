@@ -28,15 +28,15 @@ class CallSheetScreenshotTest {
         compose.onRoot().captureRoboImage("build/call-screenshots/$name")
     }
 
-    @Test
+    @Test(timeout = 120_000)
     fun collapsedCall() = capture("01-call-collapsed.png") { CallDemoScreen(expanded = false) }
 
-    @Test
+    @Test(timeout = 120_000)
     fun expandedMenu() = capture("02-call-menu.png") { CallDemoScreen(expanded = true) }
 
-    @Test
+    @Test(timeout = 120_000)
     fun voiceSettings() = capture("03-voice-settings.png") { CallSettingsDemoScreen(page = 1) }
 
-    @Test
+    @Test(timeout = 120_000)
     fun voiceProcessing() = capture("04-voice-processing.png") { CallSettingsDemoScreen(page = 2) }
 }
