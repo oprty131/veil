@@ -24,6 +24,13 @@ export default {
       headers.set("x-content-type-options", "nosniff");
       return new Response(asset.body, { status: asset.status, headers });
     }
+    if (url.pathname.startsWith("/screenshots/")) {
+      const asset = await env.ASSETS.fetch(new Request(url.pathname, request));
+      const headers = new Headers(asset.headers);
+      headers.set("cache-control", "public, max-age=86400");
+      headers.set("x-content-type-options", "nosniff");
+      return new Response(asset.body, { status: asset.status, headers });
+    }
     if (url.pathname.startsWith("/downloads/")) {
       // Release files are served by the API (range support + checksums). They
       // are versioned, so the edge may keep them for a year.
