@@ -216,7 +216,9 @@ private fun CallLogMessage(message: Message) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            // Match iOS: nudge the card toward the sender's side rather than
+            // making it a perfectly centered system divider.
+            .padding(start = 42.dp, top = 5.dp, bottom = 5.dp),
         horizontalArrangement = Arrangement.Center,
     ) {
         Row(

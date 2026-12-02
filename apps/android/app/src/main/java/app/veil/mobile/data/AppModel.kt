@@ -182,6 +182,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val selectedMessages: List<Message> get() = selectedId?.let { messages[it] } ?: emptyList()
 
     init {
+        // Create the high-importance channels before Android/FCM needs them,
+        // otherwise FCM falls back to a low-importance channel and the first
+        // message never produces a heads-up banner.
+        runCatching {
+            ensureChannel("messages-v2", "Messages", true)
+            ensureChannel("messages-v2-silent", "Messages", false)
+            ensureChannel("calls-v2", "Calls", true)
+            ensureChannel("calls-v2-silent", "Calls", false)
+        }
         try {
             val dir = File(application.filesDir, "veil").apply { mkdirs() }
             core = VeilCore.create(dir.absolutePath) { event ->
@@ -1074,8 +1083,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             .setOnlyAlertOnce(false)
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
             .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
-            .setGroup("veil-conversation-" + message.conversationId)
-            .setGroupAlertBehavior(androidx.core.app.NotificationCompat.GROUP_ALERT_CHILDREN)
             .setDefaults(if (notifySound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
         // One notification per message, not one per conversation. Reusing the

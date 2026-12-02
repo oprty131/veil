@@ -91,9 +91,11 @@ screen capture, CallKit, FCM or peer-to-peer media.
 - Notifications: enable message notifications, verify Settings shows **FCM
   registered**, swipe Veil out of Recents, then send several messages from
   another account. Each message must arrive as its own high-priority heads-up
-  banner, even after the previous notification is dismissed. Tapping it opens
-  that conversation. No notification should appear while Veil is foregrounded.
-  Set the optional ntfy/Bark relay URL to test delivery after a force-stop.
+  banner, even after the previous notification is dismissed and even after the
+  Veil process is killed. Tapping it opens that conversation. No system
+  notification should appear while Veil is foregrounded. The server sends a
+  notification payload so Android draws it without starting the app process;
+  the data payload is retained for the conversation tap target.
 - Phone dialer: with a numeric username, the call opens the system phone app;
   granting CALL_PHONE places it directly, denying it still opens the dialer.
 

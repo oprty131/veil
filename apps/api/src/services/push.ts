@@ -179,17 +179,37 @@ async function sendFcm(
         },
         body: JSON.stringify({
           message: {
-            // Data-only so VeilMessagingService always builds the notification
-            // itself (custom channel, tap target and conversation id), even
-            // when Android would otherwise auto-display a notification block.
+            // Keep the data payload for the tap target and conversation id,
+            // and include a notification payload so Android can display a
+            // heads-up banner even when the Veil process was killed and FCM
+            // cannot start the messaging service in time.
             token,
             data,
-            android: { priority: "HIGH", ttl: "3600s" },
+            notification: {
+              title: payload.title.slice(0, 120),
+              body: payload.body.slice(0, 400),
+            },
+            android: {
+              priority: "HIGH",
+              ttl: "3600s",
+              notification: {
+                channel_id: "messages-v2",
+                click_action: "app.veil.OPEN_CONVERSATION",
+                icon: "ic_stat_veil",
+                sound: "default",
+              },
+            },
           },
         }),
       },
     );
-    if (!response.ok) console.error("[push] FCM returned", response.status, await response.text());
+    if (!response.ok) {
+      const detail = await response.text();
+      if (response.status === 404 && detail.includes("NotRegistered")) {
+        await q("delete from push_tokens where token = $1", [token]).catch(() => undefined);
+      }
+      console.error("[push] FCM returned", response.status, detail);
+    }
   } catch (err) {
     console.error("[push] FCM failed", (err as Error).message);
   }

@@ -26,6 +26,11 @@ class VeilMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val app = application as? VeilApplication
         if (app?.isForeground == true) return
+        // Notification payloads are drawn by Android itself, including when
+        // the process was killed and cannot start this service. Posting again
+        // here produced duplicate updates and the "one notification keeps
+        // replacing itself" behavior.
+        if (message.notification != null) return
         val settings = getSharedPreferences("veil-settings", Context.MODE_PRIVATE)
         if (!settings.getBoolean("notify.messages", false)) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
@@ -76,8 +81,6 @@ class VeilMessagingService : FirebaseMessagingService() {
             .setOnlyAlertOnce(false)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setGroup("veil-conversation-" + conversationId)
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setDefaults(if (sound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
         manager.notify(id, notification)

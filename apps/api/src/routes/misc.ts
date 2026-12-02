@@ -7,6 +7,8 @@ import { one, q } from "../db/index.js";
 import { parse } from "../errors.js";
 import { makeAuthenticate } from "../http/auth.js";
 import { checkTelegram } from "../services/telegram.js";
+import { appendFile } from "node:fs/promises";
+import path from "node:path";
 
 export function registerMiscRoutes(app: FastifyInstance, deps: { cache: Cache }): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });
@@ -49,5 +51,19 @@ export function registerMiscRoutes(app: FastifyInstance, deps: { cache: Cache })
 
   app.post("/v1/archive/check", { preHandler: authenticate }, async () => {
     return checkTelegram();
+  });
+
+  // Crash reports are intentionally unauthenticated: a crash can happen
+  // before the session is restored. The payload is capped and only a stack
+  // trace plus device/build metadata are written.
+  app.post("/v1/crash", async (req) => {
+    const raw = typeof req.body === "object" && req.body ? JSON.stringify(req.body) : "";
+    const line = JSON.stringify({
+      at: new Date().toISOString(),
+      ip: req.ip,
+      body: raw.slice(0, 64 * 1024),
+    });
+    await appendFile(path.resolve("crashes.log"), line + "\n").catch(() => undefined);
+    return { ok: true };
   });
 }

@@ -14,8 +14,8 @@ android {
         applicationId = "app.veil.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3218
-        versionName = "3.2.18"
+        versionCode = 3219
+        versionName = "3.2.19"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -90,7 +90,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.browser:browser:1.8.0")
     implementation("com.google.firebase:firebase-messaging:24.1.0")
-    implementation("io.github.webrtc-sdk:android-prefixed:150.7871.09")
+    implementation("io.github.webrtc-sdk:android-prefixed:125.6422.07")
     debugImplementation("androidx.compose.ui:ui-tooling")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

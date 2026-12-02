@@ -203,6 +203,9 @@ struct MessageRow: View {
                 .stroke(accent.opacity(0.24), lineWidth: 1)
         )
         .frame(maxWidth: .infinity)
+        // Call logs sit slightly toward the sender's side instead of looking
+        // like a perfectly centered system divider.
+        .padding(.leading, 42)
         .padding(.vertical, 4)
     }
 
