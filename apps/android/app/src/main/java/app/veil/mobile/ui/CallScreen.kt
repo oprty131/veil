@@ -69,6 +69,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.rememberStandardBottomSheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -263,7 +265,11 @@ private fun CallStageLayout(
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
     val audio = remember { CallAudioState(context.getSharedPreferences("veil-call", Context.MODE_PRIVATE)) }
-    val scaffoldState = rememberBottomSheetScaffoldState()
+    val scaffoldState = rememberBottomSheetScaffoldState(
+        bottomSheetState = rememberStandardBottomSheetState(
+            initialValue = if (initialExpanded) SheetValue.Expanded else SheetValue.PartiallyExpanded,
+        ),
+    )
     val scope = rememberCoroutineScope()
     val connected = callStatus == "connected"
     var deafened by remember { mutableStateOf(false) }
@@ -276,9 +282,6 @@ private fun CallStageLayout(
     var showVoiceSettings by remember { mutableStateOf(initialVoicePage > 0) }
     var showDebugPanel by remember { mutableStateOf(false) }
 
-    LaunchedEffect(initialExpanded) {
-        if (initialExpanded) scaffoldState.bottomSheetState.expand()
-    }
     DisposableEffect(Unit) {
         onDispose {
             savedVolume?.let { audioManager?.setStreamVolume(AudioManager.STREAM_VOICE_CALL, it, 0) }
