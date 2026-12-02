@@ -1,19 +1,15 @@
 package app.veil.mobile
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -85,15 +81,10 @@ class CallUiScreenshotTest {
         waitText("Ringing...", 45_000)
         shot("01-call-collapsed.png")
 
-        // Drag the handle itself. Starting on the list area scrolls the menu
-        // instead of expanding the sheet, which made the old test flaky.
-        compose.onNodeWithTag("call-drag-handle").performTouchInput {
-            swipe(
-                start = center,
-                end = center + Offset(0f, -720f),
-                durationMillis = 650,
-            )
-        }
+        // The participants button in the header expands the same sheet. Using
+        // it here keeps the screenshot test deterministic while the normal
+        // user path remains the drag handle.
+        compose.onNodeWithContentDescription("Participants").performClick()
         waitText("Share Your Screen", 15_000)
         shot("02-call-menu.png")
 
