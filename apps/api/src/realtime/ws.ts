@@ -7,7 +7,7 @@ import { verifyAccessToken } from "../auth/tokens.js";
 import { badRequest, tooMany } from "../errors.js";
 import { acceptCall, callRouting, callSummary, endCall, rejectCall, startCall } from "../services/calls.js";
 import { cachedMemberIds, memberIds } from "../services/conversations.js";
-import { markDelivered, markRead, sendMessage } from "../services/messages.js";
+import { invalidateMessagePageCache, markDelivered, markRead, sendMessage } from "../services/messages.js";
 import { sendSfuSignal } from "../services/sfu.js";
 import { sendPush } from "../services/push.js";
 import { markOnline } from "../services/presence.js";
@@ -210,20 +210,26 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
           }
 
           case "call.reject": {
-            const call = await rejectCall(frame.callId, userId);
+            const result = await rejectCall(frame.callId, userId);
+            const call = result.call;
             const ids = await memberIds(call.conversationId);
             await hub.deliver(ids, { t: "call.state", call });
-            const mine = call.participants.find((p) => p.userId === userId);
-            if (mine?.state === "declined" && call.status === "ringing") {
+            // The end transition writes a single durable summary. Previously
+            // this emitted "Declined" immediately and the caller's hang-up
+            // emitted "Missed", so one declined call left two messages.
+            if (result.transitioned) {
               try {
                 const sent = await sendMessage({
                   userId,
                   conversationId: call.conversationId,
                   clientId: randomUUID(),
                   type: "call",
-                  body: { text: `Declined ${call.mode} call`, callId: call.id },
+                  body: { text: callSummary(call), callId: call.id },
                 });
-                if (sent.created) await hub.deliver(sent.members, { t: "message.new", message: sent.message });
+                if (sent.created) {
+                  await invalidateMessagePageCache(cache, call.conversationId);
+                  await hub.deliver(sent.members, { t: "message.new", message: sent.message });
+                }
               } catch { /* the call state still wins */ }
             }
             return;
@@ -243,7 +249,10 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
                   type: "call",
                   body: { text: callSummary(call), callId: call.id },
                 });
-                if (sent.created) await hub.deliver(sent.members, { t: "message.new", message: sent.message });
+                if (sent.created) {
+                  await invalidateMessagePageCache(cache, call.conversationId);
+                  await hub.deliver(sent.members, { t: "message.new", message: sent.message });
+                }
               } catch { /* the call state still wins */ }
             }
             return;

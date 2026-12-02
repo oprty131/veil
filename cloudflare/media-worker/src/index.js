@@ -212,8 +212,8 @@ async function fetchOrigin(request, url, env, id, range) {
   return fetch(target, init);
 }
 
-async function warmFullCache(cacheKey, url, env, id) {
-  const fresh = await fetchOrigin({ method: "GET" }, url, env, id, null);
+async function warmFullCache(cacheKey, fetchUpstream) {
+  const fresh = await fetchUpstream({ method: "GET" });
   if (!fresh.ok || fresh.status !== 200) return;
   const headers = responseHeaders(fresh, "MISS");
   const len = fresh.headers.get("content-length");
@@ -236,11 +236,15 @@ async function handleM(request, env, ctx) {
   const isTelegram = verified.storage === "telegram";
   const limit = maxCacheBytes(env);
   const range = request.headers.get("range");
-  const cacheKey = isTelegram ? cacheRequest(id, verified) : null;
+  // Cache both Telegram-backed objects and legacy B2 objects. The cache key
+  // uses the immutable storage key, not the rotating signature, so refreshed
+  // signed URLs still hit the same Cloudflare entry.
+  const cacheKey = cacheRequest(id, verified);
   // Telegram-backed objects come from the gateway; legacy rows still live in
   // B2 and are signed with their original storage key.
   const fetchUpstream = (req, rng) =>
     isTelegram ? fetchOrigin(req, url, env, id, rng) : fetchB2(req, env, verified.key, rng);
+  const warm = () => warmFullCache(cacheKey, (req) => fetchUpstream(req, null));
 
   // Edge cache hit: serve full object or slice range from cached 200.
   if (cacheKey && request.method === "GET") {
@@ -287,7 +291,7 @@ async function handleM(request, env, ctx) {
     if (contentRange) headers.set("content-range", contentRange);
     const total = totalFromContentRange(contentRange);
     if (total > 0 && total <= limit) {
-      ctx.waitUntil(warmFullCache(cacheKey, url, env, id).catch(() => {}));
+      ctx.waitUntil(warm().catch(() => {}));
     }
     return new Response(upstream.body, { status: upstream.status, headers });
   }
@@ -311,13 +315,6 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json(200, { ok: true });
-    // Media URLs are signed and carry no Authorization header, so a redirect is
-    // safe there. API calls must NOT be redirected: HTTP clients strip the
-    // Authorization header when a redirect crosses origins, which made every
-    // authenticated request fail with "Not authenticated".
-    if (url.pathname.startsWith("/m/")) {
-      return Response.redirect("https://api.peeky.cc" + url.pathname + url.search, 308);
-    }
     if (url.pathname.startsWith("/api/")) {
       // The API lives on the stable Cloudflare Tunnel. Old app builds still call
       // this Worker; proxy (never redirect) so the Authorization header and

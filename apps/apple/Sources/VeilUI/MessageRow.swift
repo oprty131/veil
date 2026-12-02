@@ -91,28 +91,29 @@ struct MessageRow: View {
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
         )
         .contentShape(Rectangle())
-        .modifier(ReplySwipeModifier(enabled: true) {
+        .modifier(ReplySwipeModifier(enabled: message.type != "call") {
             model.reply(to: message)
         })
         .contextMenu {
-            if !deleted {
+            if !deleted, message.type != "call" {
                 Button {
                     model.reply(to: message)
                 } label: {
                     Label("Reply", systemImage: "arrowshape.turn.up.left")
                 }
             }
-            if !deleted, mine, message.attachments.isEmpty, let text = message.body.text, !text.isEmpty {
+            if !deleted, message.type != "call", mine, message.attachments.isEmpty,
+               let text = message.body.text, !text.isEmpty {
                 Button {
                     model.startEdit(message)
                 } label: {
                     Label("Edit message", systemImage: "pencil")
                 }
             }
-            if !deleted, let text = message.body.text, !text.isEmpty {
+            if !deleted, message.type != "call", let text = message.body.text, !text.isEmpty {
                 Button("Copy text") { PlatformPasteboard.copy(text) }
             }
-            if !deleted, mine {
+            if !deleted, message.type != "call", mine {
                 Button(role: .destructive) {
                     Task { await model.deleteMessage(message) }
                 } label: {

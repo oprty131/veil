@@ -24,6 +24,11 @@ screen capture, CallKit, FCM or peer-to-peer media.
 10. Phone dialer: use an account whose username is a phone number. An audio call
     opens the system Phone app (iOS) or places/opens the call in the system
     dialer (Android), not a Veil media call.
+11. Call log: the entry is a centered card, not a normal bubble. It has no reply
+    swipe, edit, copy or delete menu. A declined 1:1 call shows one
+    **Declined call** card and never a second **Missed call** card.
+12. Video playback (iOS): tap the video to hide the seek bar, play/pause and top
+    buttons; tap again to bring them back. Pausing keeps the controls visible.
 
 ## iOS
 
@@ -64,6 +69,12 @@ screen capture, CallKit, FCM or peer-to-peer media.
   screen. Stopping removes the shared frames.
 - Browser: open a link, verify photos/videos render, and use **Open in browser**
   to hand the current URL to the system browser.
+- Media: open a photo or video and use **Open in browser** and **Download**.
+  Long-press an image, video, file or voice note and confirm the reply targets
+  that attachment. The quote must say Photo/Video/Voice message, not a filename.
+- Cloudflare: fetch an attachment twice and confirm the second response has
+  `x-veil-cache: HIT` and no VPS request. A video range request warms the full
+  object, and the next range is served from the edge.
 - Notifications: enable message notifications, verify Settings shows **FCM
   registered**, swipe Veil out of Recents, then send a message from another
   account. FCM must post the notification and tapping it must open that

@@ -1,17 +1,22 @@
 package app.veil.mobile.ui
 
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,12 +39,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.CallEnd
+import androidx.compose.material.icons.outlined.CallMissed
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Reply
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -88,6 +99,7 @@ import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.Message
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.ui.theme.VeilBorder
+import app.veil.mobile.ui.theme.VeilDanger
 import app.veil.mobile.ui.theme.VeilElevated
 import app.veil.mobile.ui.theme.VeilMint
 import app.veil.mobile.ui.theme.VeilMuted
@@ -168,6 +180,83 @@ private fun mediaCardSize(attachment: Attachment): Pair<androidx.compose.ui.unit
     return w to h
 }
 
+/**
+ * Discord-style system call card. Kept deliberately outside the normal bubble
+ * layout so it has no reply swipe, edit, copy or delete affordances.
+ */
+@Composable
+private fun CallLogMessage(message: Message) {
+    val raw = message.body.text?.takeIf { it.isNotBlank() } ?: "Call"
+    val lower = raw.lowercase()
+    val declined = lower.contains("declined")
+    val missed = lower.contains("missed")
+    val video = lower.contains("video")
+    val duration = raw.substringAfter(" · ", "").takeIf { it.isNotBlank() }
+    val title = when {
+        declined -> "Declined call"
+        missed -> "Missed call"
+        raw.contains(" · ") -> raw.substringBefore(" · ")
+        video -> "Video call"
+        else -> "Voice call"
+    }
+    val subtitle = when {
+        declined || missed -> if (video) "Video call" else "Audio call"
+        duration != null -> duration
+        else -> ""
+    }
+    val accent = if (declined || missed) VeilDanger else VeilMint
+    val icon = when {
+        declined -> Icons.Outlined.CallEnd
+        missed -> Icons.Outlined.CallMissed
+        video -> Icons.Outlined.Videocam
+        else -> Icons.Outlined.Call
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(VeilElevated.copy(alpha = 0.78f))
+                .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(50))
+                .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+            }
+            Spacer(Modifier.width(9.dp))
+            Column {
+                Text(
+                    title,
+                    color = VeilText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, color = accent.copy(alpha = 0.9f), fontSize = 9.sp)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                VeilFormat.clock(message.createdAt),
+                color = VeilMuted.copy(alpha = 0.6f),
+                fontSize = 8.sp,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
@@ -192,6 +281,24 @@ fun MessageBubble(
     val swipeLimit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
     val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
     val highlightColor = VeilViolet.copy(alpha = 0.22f)
+
+    // Call logs are system events, not editable chat messages. They get their
+    // own centered card and skip the swipe/context-menu path entirely.
+    if (message.type == "call" && !deleted) {
+        CallLogMessage(message)
+        return
+    }
+
+    val bubbleColor by animateColorAsState(
+        targetValue = when {
+            highlighted -> highlightColor
+            mediaOnly -> Color.Transparent
+            mine -> VeilViolet.copy(alpha = 0.16f)
+            else -> VeilElevated.copy(alpha = 0.92f)
+        },
+        animationSpec = tween(durationMillis = 320),
+        label = "message-bubble",
+    )
 
     Box(modifier = Modifier.fillMaxWidth()) {
         // Reply affordance behind the row while dragging. It always sits on the
@@ -265,12 +372,7 @@ fun MessageBubble(
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(if (mediaOnly) 10.dp else 13.dp))
-                        .background(
-                            if (highlighted) highlightColor
-                            else if (mediaOnly) Color.Transparent
-                            else if (mine) VeilViolet.copy(alpha = 0.16f)
-                            else VeilElevated.copy(alpha = 0.92f),
-                        )
+                        .background(bubbleColor)
                         .combinedClickable(
                             onClick = {},
                             onLongClick = { menu = true },
@@ -294,7 +396,7 @@ fun MessageBubble(
                             name = target?.senderId?.let { id ->
                                 conversation.members.firstOrNull { it.id == id }?.displayName
                             } ?: "Message",
-                            snippet = specific?.filename
+                            snippet = specific?.let { attachmentLabel(it) }
                                 ?: target?.let { replySnippet(it) } ?: "Original message",
                             attachment = visual,
                             onOpen = message.replyTo?.let { id -> { onJumpTo?.invoke(id) } },
@@ -316,13 +418,21 @@ fun MessageBubble(
                             )
                         } else {
                             visual.forEach { attachment ->
-                                AttachmentView(attachment, model, message.clientId) {
-                                    model.reply(message, attachment)
-                                }
+                                AttachmentView(
+                                    attachment,
+                                    model,
+                                    message.clientId,
+                                    onReply = { model.reply(message, attachment) },
+                                )
                             }
                         }
                         files.forEach { attachment ->
-                            AttachmentView(attachment, model, message.clientId)
+                            AttachmentView(
+                                attachment,
+                                model,
+                                message.clientId,
+                                onReply = { model.reply(message, attachment) },
+                            )
                         }
                     }
                     when {
@@ -432,14 +542,16 @@ fun MessageBubble(
     }
 }
 
+private fun attachmentLabel(attachment: Attachment): String = when {
+    attachment.isAudio -> "Voice message"
+    attachment.isVideo -> "Video"
+    attachment.isImage -> "Photo"
+    else -> attachment.filename
+}
+
 private fun replySnippet(message: Message): String =
-    message.body.text ?: message.body.caption ?: when {
-        message.attachments.any { it.isAudio } -> "Voice message"
-        message.attachments.any { it.isVideo } -> "Video"
-        message.attachments.any { it.isImage } -> "Photo"
-        message.attachments.isNotEmpty() -> message.attachments.first().filename
-        else -> "Message"
-    }
+    message.body.text ?: message.body.caption ?: message.attachments.firstOrNull()?.let { attachmentLabel(it) }
+        ?: "Message"
 
 private fun replyThumbModel(attachment: Attachment): Any {
     val url = attachment.url
@@ -705,7 +817,9 @@ private fun MediaCell(
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
             UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
-            if (playing) VideoPlayerDialog(source) { playing = false }
+            if (playing) {
+                VideoPlayerDialog(source, attachment.url.takeIf { it.startsWith("http") }) { playing = false }
+            }
         }
     } else {
         Box(Modifier.fillMaxSize()) {
@@ -720,7 +834,13 @@ private fun MediaCell(
             )
             UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
         }
-        if (viewer) ImageViewerDialog(model = modelAny, filename = attachment.filename) { viewer = false }
+        if (viewer) {
+            ImageViewerDialog(
+                model = modelAny,
+                filename = attachment.filename,
+                sourceUrl = attachment.url.takeIf { it.startsWith("http") },
+            ) { viewer = false }
+        }
     }
 }
 
@@ -841,6 +961,11 @@ internal fun AttachmentView(
                 else -> File(localPath)
             }
             var reload by remember(attachment.id) { mutableStateOf(0) }
+            val replyBorder by animateColorAsState(
+                targetValue = if (model.replyingAttachmentId == attachment.id) VeilViolet else Color.Transparent,
+                animationSpec = tween(220),
+                label = "reply-attachment",
+            )
             val painter = key(reload) { coil.compose.rememberAsyncImagePainter(model = imageModel) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val intrinsic = painter.intrinsicSize
@@ -880,7 +1005,8 @@ internal fun AttachmentView(
                 Box(
                     modifier = Modifier
                         .size(card.first, card.second)
-                        .clip(RoundedCornerShape(14.dp)),
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(2.dp, replyBorder, RoundedCornerShape(14.dp)),
                 ) {
                     Image(
                         painter = painter,
@@ -905,17 +1031,27 @@ internal fun AttachmentView(
                 }
             }
             if (viewer) {
-                ImageViewerDialog(model = imageModel, filename = attachment.filename) { viewer = false }
+                ImageViewerDialog(
+                    model = imageModel,
+                    filename = attachment.filename,
+                    sourceUrl = attachment.url.takeIf { it.startsWith("http") },
+                ) { viewer = false }
             }
         }
-        attachment.isVideo -> key(localPath) { VideoAttachment(localPath, attachment) }
-        attachment.isAudio -> key(localPath) { AudioAttachment(localPath) }
-        else -> FileCard(attachment, localPath, context, model)
+        attachment.isVideo -> key(localPath) { VideoAttachment(localPath, attachment, onReply) }
+        attachment.isAudio -> key(localPath) { AudioAttachment(localPath, onReply) }
+        else -> FileCard(attachment, localPath, context, model, onReply)
     }
 }
 
 @Composable
-private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Unit) {
+private fun ImageViewerDialog(
+    model: Any,
+    filename: String,
+    sourceUrl: String? = null,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -927,27 +1063,51 @@ private fun ImageViewerDialog(model: Any, filename: String, onDismiss: () -> Uni
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().padding(12.dp),
             )
-            IconButton(
-                onClick = onDismiss,
+            Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    Icons.Outlined.Close,
-                    contentDescription = "Close image",
-                    tint = Color.White,
+                if (sourceUrl != null) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sourceUrl)))
+                            }
+                        },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                    ) {
+                        Icon(Icons.Outlined.OpenInNew, contentDescription = "Open image in browser", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { downloadMedia(context, sourceUrl, filename) },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Download image", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(6.dp),
-                )
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close image", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun VideoAttachment(path: String, attachment: Attachment) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun VideoAttachment(path: String, attachment: Attachment, onReply: (() -> Unit)? = null) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
     var thumbnail by remember(path) { mutableStateOf(VideoThumbnails.cached(path)) }
@@ -968,7 +1128,10 @@ private fun VideoAttachment(path: String, attachment: Attachment) {
             .size(videoCard.first, videoCard.second)
             .clip(RoundedCornerShape(14.dp))
             .background(Color.Black.copy(alpha = 0.18f))
-            .clickable { playing = true },
+            .combinedClickable(
+                onClick = { playing = true },
+                onLongClick = { onReply?.invoke() },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (frame != null) {
@@ -1014,7 +1177,9 @@ private fun VideoAttachment(path: String, attachment: Attachment) {
             )
         }
     }
-    if (playing) VideoPlayerDialog(path) { playing = false }
+    if (playing) {
+        VideoPlayerDialog(path, attachment.url.takeIf { it.startsWith("http") }) { playing = false }
+    }
 }
 
 object VideoThumbnails {
@@ -1094,7 +1259,7 @@ private object ActiveMedia {
 }
 
 @Composable
-private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
+private fun VideoPlayerDialog(path: String, sourceUrl: String? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Dialog(
         onDismissRequest = onDismiss,
@@ -1133,18 +1298,55 @@ private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            IconButton(
-                onClick = onDismiss,
+            Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Outlined.Close, contentDescription = "Close video", tint = Color.White)
+                val url = sourceUrl ?: path.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                if (url != null) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.5f)),
+                    ) {
+                        Icon(Icons.Outlined.OpenInNew, contentDescription = "Open video in browser", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            val name = Uri.parse(url).lastPathSegment?.substringAfterLast('/') ?: "veil-video.mp4"
+                            downloadMedia(context, url, name)
+                        },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.5f)),
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Download video", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f)),
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close video", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AudioAttachment(path: String) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun AudioAttachment(path: String, onReply: (() -> Unit)? = null) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
     val player = remember(path) {
@@ -1212,6 +1414,10 @@ private fun AudioAttachment(path: String) {
             .width(238.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Color.Black.copy(alpha = 0.14f))
+            .combinedClickable(
+                onClick = { toggle() },
+                onLongClick = { onReply?.invoke() },
+            )
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1258,7 +1464,14 @@ private fun AudioAttachment(path: String) {
 }
 
 @Composable
-private fun FileCard(attachment: Attachment, path: String, context: Context, model: AppModel) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun FileCard(
+    attachment: Attachment,
+    path: String,
+    context: Context,
+    model: AppModel,
+    onReply: (() -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
     var opening by remember(attachment.id) { mutableStateOf(false) }
     fun open() {
@@ -1270,10 +1483,16 @@ private fun FileCard(attachment: Attachment, path: String, context: Context, mod
         }
         scope.launch {
             opening = true
-            val local = model.mediaPath(attachment)
+            // Prefer the signed URL directly. The Rust download path is a
+            // shared cache but can fail when its token refresh races startup;
+            // the direct fetch mirrors what iOS does and keeps documents
+            // usable even if the core cache is unavailable.
+            val remote = attachment.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val local = remote?.let { downloadToCache(context, it, attachment.filename) }
+                ?: model.mediaPath(attachment)?.let { File(it) }
             opening = false
-            if (local != null) {
-                openLocalFile(context, local, attachment.mime)
+            if (local != null && local.exists()) {
+                openLocalFile(context, local.absolutePath, attachment.mime)
             } else {
                 Toast.makeText(context, "Could not download attachment", Toast.LENGTH_SHORT).show()
             }
@@ -1284,7 +1503,10 @@ private fun FileCard(attachment: Attachment, path: String, context: Context, mod
             .widthIn(max = 300.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.Black.copy(alpha = 0.18f))
-            .clickable { open() }
+            .combinedClickable(
+                onClick = { open() },
+                onLongClick = { onReply?.invoke() },
+            )
             .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1316,6 +1538,63 @@ private fun FileCard(attachment: Attachment, path: String, context: Context, mod
             )
             Text(VeilFormat.bytes(context, attachment.bytes), color = VeilMuted, fontSize = 9.sp)
         }
+        if (attachment.url.startsWith("http://") || attachment.url.startsWith("https://")) {
+            IconButton(
+                onClick = { downloadMedia(context, attachment.url, attachment.filename) },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Download,
+                    contentDescription = "Download attachment",
+                    tint = VeilMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+private suspend fun downloadToCache(context: Context, url: String, filename: String): File? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "attachments").apply { mkdirs() }
+            val safe = filename.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "attachment" }
+            val target = File(dir, "${System.currentTimeMillis()}-$safe")
+            val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 90_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Veil/Android")
+            }
+            try {
+                if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
+                connection.inputStream.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            } finally {
+                connection.disconnect()
+            }
+            target.takeIf { it.length() > 0 }
+        }.getOrNull()
+    }
+
+fun downloadMedia(context: Context, url: String, filename: String) {
+    runCatching {
+        val manager = context.getSystemService(DownloadManager::class.java)
+        val safe = filename.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "veil-download" }
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(safe)
+            .setDescription("Veil attachment")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safe)
+        } else {
+            request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, safe)
+        }
+        manager.enqueue(request)
+        Toast.makeText(context, "Downloading $safe", Toast.LENGTH_SHORT).show()
+    }.onFailure {
+        Toast.makeText(context, "Could not start download", Toast.LENGTH_SHORT).show()
     }
 }
 

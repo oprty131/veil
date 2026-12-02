@@ -300,6 +300,7 @@ export async function editMessage(userId: string, messageId: string, text: strin
   if (!row) throw notFound("Message not found");
   if (row.sender_id !== userId) throw forbidden("Only the sender can edit a message");
   if (row.deleted_at) throw badRequest("Message was deleted");
+  if (row.type === "call") throw badRequest("Call logs cannot be edited");
   const body = { ...(row.body as Record<string, unknown>), text };
   const updated = await one<MessageRow>("update messages set body = $1::jsonb, edited_at = now() where id = $2 returning *", [
     JSON.stringify(body),
@@ -313,6 +314,7 @@ export async function deleteMessage(userId: string, messageId: string): Promise<
   const row = await one<MessageRow>("select * from messages where id = $1", [messageId]);
   if (!row) throw notFound("Message not found");
   if (row.sender_id !== userId) throw forbidden("Only the sender can delete a message");
+  if (row.type === "call") throw badRequest("Call logs cannot be deleted");
   const atts = await loadAttachments([messageId]);
   // Hard delete: the row and its attachment metadata are removed, so a deleted
   // message can never be recovered or shown as "This message was deleted".

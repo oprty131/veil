@@ -164,16 +164,25 @@ export async function acceptCall(callId: string, userId: string): Promise<CallDt
   return active ? callDto(active) : getCall(callId, userId);
 }
 
-export async function rejectCall(callId: string, userId: string): Promise<CallDto> {
+export async function rejectCall(
+  callId: string,
+  userId: string,
+): Promise<{ call: CallDto; transitioned: boolean }> {
   await q("update call_participants set state = 'declined' where call_id = $1 and user_id = $2", [callId, userId]);
-  await maybeFinish(callId);
+  const transitioned = await maybeFinish(callId);
   invalidateCallRouting(callId);
-  return getCall(callId, userId);
+  return { call: await getCall(callId, userId), transitioned };
 }
 
 export function callSummary(call: CallDto): string {
   const mode = call.mode === "video" ? "Video call" : "Voice call";
-  if (!call.startedAt || !call.endedAt) return `Missed ${call.mode} call`;
+  if (!call.startedAt || !call.endedAt) {
+    // A declined call must not be reported twice (once as "Declined", then
+    // again as "Missed" when the caller hangs up). One final summary is
+    // written when the call actually transitions to ended.
+    const declined = call.participants.some((participant) => participant.state === "declined");
+    return `${declined ? "Declined" : "Missed"} ${call.mode} call`;
+  }
   const seconds = Math.max(1, Math.round((Date.parse(call.endedAt) - Date.parse(call.startedAt)) / 1000));
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
@@ -202,16 +211,27 @@ export async function endCall(callId: string, userId: string): Promise<{ call: C
   };
 }
 
-async function maybeFinish(callId: string): Promise<void> {
+async function maybeFinish(callId: string): Promise<boolean> {
+  const call = await one<{ status: string }>("select status from calls where id = $1", [callId]);
+  if (!call || call.status === "ended") return false;
   const rows = await q<{ state: string; count: string }>(
     "select state, count(*) from call_participants where call_id = $1 group by state",
     [callId],
   );
   const joined = Number(rows.find((r) => r.state === "joined")?.count ?? 0);
   const invited = Number(rows.find((r) => r.state === "invited")?.count ?? 0);
-  if (joined === 0 && invited === 0) {
-    await q("update calls set status = 'ended', ended_at = now() where id = $1 and status <> 'ended'", [callId]);
+  // The initiator is stored as `joined` while the call is still ringing, so a
+  // 1:1 decline leaves joined=1 and the old check never finalized the call.
+  // Once no invitee is still ringing, a rejected call is over.
+  const doneRinging = call.status === "ringing" && invited === 0;
+  if (doneRinging || (joined === 0 && invited === 0)) {
+    const ended = await q<{ id: string }>(
+      "update calls set status = 'ended', ended_at = now() where id = $1 and status <> 'ended' returning id",
+      [callId],
+    );
+    return ended.length > 0;
   }
+  return false;
 }
 
 export async function leaveCall(callId: string, userId: string): Promise<CallDto> {

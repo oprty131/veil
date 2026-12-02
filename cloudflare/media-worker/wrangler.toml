@@ -12,12 +12,12 @@ routes = [
 UPLOAD_TUNNEL = ""
 UPLOAD_FALLBACK = "https://media-origin.peeky.cc"
 API_FALLBACK = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech"
-ORIGIN_BASE = "https://8080-agqv2zoicohhkuiewqaxqlarxq.instabox.tech"
+ORIGIN_BASE = "https://api.peeky.cc"
 B2_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
 B2_REGION = "us-west-004"
 B2_BUCKET = "Shalopo"
 B2_PREFIX = "media"
-# Only small objects (photos) are cached through the Worker. Warming or
-# slicing multi-MB videos inside a Worker burns CPU time, which the free plan
-# caps at 10ms per request.
-MEDIA_CACHE_MAX_BYTES = "8388608"
+# Cache full images, voice notes, documents and videos at the edge. The first
+# view of an object warms Cloudflare's cache; repeat views, seeks and other
+# users in the same colo are served without touching the VPS or B2.
+MEDIA_CACHE_MAX_BYTES = "536870912"

@@ -216,10 +216,10 @@ fun Composer(model: AppModel) {
                 title = "Replying to",
                 name = target.senderId?.let { id -> model.selectedConversation?.members?.firstOrNull { it.id == id }?.displayName } ?: "message",
                 snippet = if (model.replyingAttachmentId != null) {
-                    targetAttachment?.filename ?: "Attachment"
+                    targetAttachment?.let { composerAttachmentLabel(it) } ?: "Attachment"
                 } else {
                     target.body.text ?: target.body.caption
-                        ?: target.attachments.firstOrNull()?.filename ?: "Attachment"
+                        ?: target.attachments.firstOrNull()?.let { composerAttachmentLabel(it) } ?: "Attachment"
                 },
                 attachment = targetAttachment,
                 onCancel = { model.cancelReply() },
@@ -457,6 +457,13 @@ fun Composer(model: AppModel) {
     }
 }
 
+
+private fun composerAttachmentLabel(attachment: app.veil.mobile.core.Attachment): String = when {
+    attachment.isAudio -> "Voice message"
+    attachment.isVideo -> "Video"
+    attachment.isImage -> "Photo"
+    else -> attachment.filename
+}
 
 private fun attachmentThumbModel(attachment: app.veil.mobile.core.Attachment): Any {
     val url = attachment.url

@@ -5,7 +5,6 @@ import VeilCore
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var confirmSignOut = false
     @State private var avatarItem: PhotosPickerItem?
@@ -286,37 +285,6 @@ struct SettingsView: View {
                 Text("Choose which direction reveals the reply arrow. Swipe left is easier with one hand on large phones.")
                     .font(.system(size: 9, design: .rounded))
                     .foregroundStyle(VeilTheme.muted)
-                #if os(iOS)
-                Divider().overlay(VeilTheme.border).padding(.vertical, 4)
-                Button {
-                    if model.cameraPermissionDenied {
-                        #if os(iOS)
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        #endif
-                    } else {
-                        Task { await model.requestCameraPermission() }
-                    }
-                } label: {
-                    HStack {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(VeilTheme.violet)
-                            .frame(width: 18)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Camera access")
-                                .font(.system(.subheadline, design: .rounded))
-                            Text(model.cameraPermissionDenied ? "Denied — tap to open the prompt or Settings" : "Request camera access")
-                                .font(.system(size: 9, design: .rounded))
-                                .foregroundStyle(VeilTheme.muted)
-                        }
-                        Spacer()
-                        Text("Request")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(VeilTheme.violet)
-                    }
-                }
-                .buttonStyle(.plain)
-                #endif
             }
             .foregroundStyle(VeilTheme.text)
         }

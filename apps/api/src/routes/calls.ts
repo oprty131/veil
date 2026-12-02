@@ -16,7 +16,7 @@ import {
   startCall,
 } from "../services/calls.js";
 import { memberIds } from "../services/conversations.js";
-import { sendMessage } from "../services/messages.js";
+import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
 import { randomUUID } from "node:crypto";
 
 export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; hub: Hub }): void {
@@ -50,20 +50,29 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
 
   app.post("/v1/calls/:id/reject", { preHandler: authenticate }, async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
-    const call = await rejectCall(id, req.auth!.sub);
+    const result = await rejectCall(id, req.auth!.sub);
+    const call = result.call;
     const ids = await memberIds(call.conversationId);
     await deps.hub.deliver(ids, { t: "call.state", call });
-    // Leave a permanent, visible trace instead of silently stopping the ring.
-    try {
-      const sent = await sendMessage({
-        userId: req.auth!.sub,
-        conversationId: call.conversationId,
-        clientId: randomUUID(),
-        type: "call",
-        body: { text: "Call declined" },
-      });
-      if (sent.created) await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
-    } catch { /* the call state above is still authoritative */ }
+    // Only the transition to `ended` writes a log. Writing "Declined" here and
+    // "Missed" when the caller hung up produced two bubbles for one call.
+    if (result.transitioned) {
+      try {
+        const sent = await sendMessage({
+          userId: req.auth!.sub,
+          conversationId: call.conversationId,
+          clientId: randomUUID(),
+          type: "call",
+          body: { text: callSummary(call), callId: call.id },
+        });
+        if (sent.created) {
+          // listMessages caches the latest page; without this the new call log
+          // stays invisible to both callers until the cache expires.
+          await invalidateMessagePageCache(deps.cache, call.conversationId);
+          await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+        }
+      } catch { /* the call state above is still authoritative */ }
+    }
     return call;
   });
 
@@ -82,7 +91,12 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
           type: "call",
           body: { text: callSummary(call), callId: call.id },
         });
-        if (sent.created) await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+        if (sent.created) {
+          // listMessages caches the latest page; without this the new call log
+          // stays invisible to both callers until the cache expires.
+          await invalidateMessagePageCache(deps.cache, call.conversationId);
+          await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+        }
       } catch { /* call state is authoritative even if the log message fails */ }
     }
     return call;

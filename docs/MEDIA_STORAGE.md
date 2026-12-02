@@ -6,8 +6,8 @@ Veil stores live attachments as Telegram documents in the private `Vault` channe
 
 - Uploads up to 49 MiB use Telegram's Bot API `sendDocument` fast path. Larger files use Telethon MTProto `send_file`, which supports up to 2 GB. The Bot API's 50 MB request limit is why 49 MiB is the threshold.
 - The API normally sends uploads to a gateway on `127.0.0.1:8789`. That keeps the bytes on the API host instead of crossing the slow API-host-to-Oracle link, and measured 10 MB API uploads dropped to a few seconds. If the local gateway is unavailable, the API retries the Oracle gateway.
-- Uploads never pass through a Cloudflare Worker. Cloudflare's free cache holds objects up to 512 MB, but the Worker deliberately caps cached objects at 50 MB and bypasses larger responses.
-- Images, audio and videos up to 512 MB can be cached at the edge. Larger videos are proxied with HTTP Range and become cacheable when the Worker's configured limit allows it.
+- Uploads never pass through a Cloudflare Worker. Cloudflare's cache holds objects up to 512 MB; the Worker caches every media type up to that limit, including videos, voice notes and documents.
+- The first view warms the full object into Cloudflare's edge cache; later plays, seeks and viewers in the same colo are served without touching the VPS.
 
 ## Components
 
@@ -20,9 +20,9 @@ flowchart LR
   OGW -->|Bot API / send_file| TG
   API -->|signed URL| C
   C -->|GET/HEAD/Range| CF[Cloudflare Worker]
-  CF -->|cache <=50 MB| EDGE[(Cloudflare edge)]
+  CF -->|cache <=512 MB| EDGE[(Cloudflare edge)]
   CF -->|GET/HEAD/Range| OGW
-  C -->|large video| OGW
+  C -->|range miss| CF
 ```
 
 ### API
@@ -47,7 +47,7 @@ Bot selection is independent per upload. A message can only be read by the bot t
 
 ### Cloudflare Worker
 
-`cloudflare/media-worker` validates the HMAC and forwards to the API host's `/m/:id` read proxy, which uses the local gateway and falls back to Oracle. Range requests are proxied immediately and the full object is warmed into the edge cache in the background. The cache key is based on the attachment id and storage key, not the changing signature, so a reload hits the same object. All signed media URLs use `media.peeky.cc`.
+`cloudflare/media-worker` validates the HMAC and serves both Telegram-gateway and legacy B2 objects. Range requests are proxied immediately and the full object is warmed into the edge cache in the background. The cache key is based on the attachment id and storage key, not the changing signature, so a reload hits the same object. All signed media URLs use `media.peeky.cc`; `MEDIA_CACHE_MAX_BYTES` defaults to 512 MB.
 
 ## Environment
 
@@ -92,8 +92,8 @@ Certificate renewal is handled by `certbot renew` from `/etc/cron.d/veil-certbot
 - MTProto bot upload limit is 2 GB; the gateway, nginx (`client_max_body_size 2g`), and API all enforce the same ceiling.
 - A bot cannot read another bot's channel message. If a bot is removed or its token is revoked, all media whose key names that bot becomes unreadable; replicate or re-upload those files.
 - Telegram may return `FloodWait` when a new bot session is first authorized. Sessions are persisted, so a normal restart reuses them; do not restart repeatedly while waiting.
-- Cloudflare Free cache objects are capped at 512 MB, but the Worker only caches complete objects up to 50 MB. Larger videos stream with Range and are not edge-cached.
-- A signed URL is the authorization for reads. Treat it as a bearer secret; expiry is checked before a cache hit. All media URLs use `media.peeky.cc`; the Worker proxies ranges from the API host and caches complete objects.
+- Cloudflare cache objects are capped at 512 MB. The Worker caches complete images, voice notes, documents and videos up to `MEDIA_CACHE_MAX_BYTES`; the first range view warms the full object in the background.
+- A signed URL is the authorization for reads. Treat it as a bearer secret; expiry is checked before a cache hit. All media URLs use `media.peeky.cc`; the Worker proxies a cold range once, then serves later ranges from Cloudflare's cache.
 - Upload speed above 49 MiB is MTProto-bound; the local gateway avoids the API-host-to-Oracle transfer but cannot make Telegram upload a large file faster than its connection allows.
 - The gateway is not end-to-end encrypted. Telegram and anyone with the bot tokens/channel access can read the plaintext media.
 

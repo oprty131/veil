@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -341,26 +343,59 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
 
             SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")
 
-            Text("GESTURES", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
             Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.TouchApp, contentDescription = null, tint = VeilViolet, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("GESTURES", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(VeilElevated.copy(alpha = 0.5f))
-                    .padding(11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(VeilElevated.copy(alpha = 0.55f))
+                    .border(1.dp, VeilBorder, RoundedCornerShape(15.dp))
+                    .padding(13.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Reply swipe", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Choose which direction reveals the reply arrow.",
-                        color = VeilMuted,
-                        fontSize = 9.sp,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(VeilViolet.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.TouchApp, contentDescription = null, tint = VeilViolet, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Reply swipe", color = VeilText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Choose which direction reveals the reply arrow.",
+                            color = VeilMuted,
+                            fontSize = 9.sp,
+                            lineHeight = 12.sp,
+                        )
+                    }
                 }
-                DirectionOption("Right", model.replyDirection == "leading") { model.changeReplyDirection("leading") }
-                DirectionOption("Left", model.replyDirection == "trailing") { model.changeReplyDirection("trailing") }
+                Spacer(Modifier.height(11.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.18f))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    DirectionOption("Swipe right", model.replyDirection == "leading", Modifier.weight(1f)) {
+                        model.changeReplyDirection("leading")
+                    }
+                    DirectionOption("Swipe left", model.replyDirection == "trailing", Modifier.weight(1f)) {
+                        model.changeReplyDirection("trailing")
+                    }
+                }
             }
 
             Text("NOTIFICATIONS", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
@@ -505,19 +540,25 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun DirectionOption(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DirectionOption(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) VeilViolet else VeilBorder.copy(alpha = 0.45f))
+            .background(if (selected) VeilViolet else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) Color(0xFF100A1C) else VeilText,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Color(0xFF100A1C) else VeilMuted,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
 }

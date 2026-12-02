@@ -32,6 +32,8 @@ struct VeilVideoPlayer: View {
     @StateObject private var engine = VeilPlayerEngine()
     @State private var expanded = false
     @State private var poster: VideoPoster?
+    @State private var controlsVisible = true
+    @State private var hideControlsTask: Task<Void, Never>?
 
     private var isWebM: Bool {
         mime.lowercased().contains("webm") || url.pathExtension.lowercased() == "webm"
@@ -73,48 +75,86 @@ struct VeilVideoPlayer: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 VideoPlayerBody(engine: engine, url: url, isWebM: isWebM,
-                                expanded: true, onExpand: { expanded = false })
+                                expanded: true, controlsVisible: $controlsVisible,
+                                onExpand: { expanded = false },
+                                onInteraction: scheduleControlsHide)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onAppear { if !isWebM { engine.load(url) }; engine.toggle() }
-                VStack {
-                    HStack(spacing: 10) {
-                        Button { expanded = false } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 38, height: 38)
-                                .background(.black.opacity(0.5), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close video")
-                        Spacer()
-                        ShareSheetButton(items: [url]) {
-                            Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 38, height: 38)
-                                .background(.black.opacity(0.5), in: Circle())
-                        }
-                        Button {
-                            PlatformLink.open(url)
-                        } label: {
-                            Image(systemName: "safari")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 38, height: 38)
-                                .background(.black.opacity(0.5), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open video in browser")
+                    .onAppear {
+                        if !isWebM { engine.load(url) }
+                        engine.toggle()
+                        controlsVisible = true
+                        scheduleControlsHide()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    Spacer()
+                if controlsVisible {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Button { expanded = false } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 38, height: 38)
+                                    .background(.black.opacity(0.5), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close video")
+                            Spacer()
+                            ShareSheetButton(items: [url]) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 38, height: 38)
+                                    .background(.black.opacity(0.5), in: Circle())
+                            }
+                            Button {
+                                PlatformLink.open(url)
+                            } label: {
+                                Image(systemName: "safari")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 38, height: 38)
+                                    .background(.black.opacity(0.5), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Open video in browser")
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
+                        Spacer()
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(.easeInOut(duration: 0.18), value: controlsVisible)
             .preferredColorScheme(.dark)
         }
-        .onDisappear { engine.pause() }
+        .onChange(of: engine.playing) { playing in
+            // Pausing keeps the controls up. While playing, a tap or three
+            // idle seconds hides the top bar, seek slider and buttons.
+            withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
+            if playing { scheduleControlsHide() }
+        }
+        .onChange(of: expanded) { isExpanded in
+            if !isExpanded {
+                hideControlsTask?.cancel()
+                engine.pause()
+            }
+        }
+        .onDisappear {
+            hideControlsTask?.cancel()
+            engine.pause()
+        }
+    }
+
+    private func scheduleControlsHide() {
+        hideControlsTask?.cancel()
+        guard engine.playing else { return }
+        hideControlsTask = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = false }
+            }
+        }
     }
 
     private static func platformImage(_ image: CGImage) -> VideoPoster {
@@ -131,7 +171,9 @@ private struct VideoPlayerBody: View {
     let url: URL
     let isWebM: Bool
     let expanded: Bool
+    @Binding var controlsVisible: Bool
     let onExpand: () -> Void
+    let onInteraction: () -> Void
 
     @State private var scrub = 0.0
     @State private var scrubbing = false
@@ -145,7 +187,11 @@ private struct VideoPlayerBody: View {
                 WebVideoSurface(url: url)
             } else {
                 PlayerLayerView(player: engine.player)
-                    .onTapGesture { engine.toggle() }
+                // The whole video surface toggles the custom controls. It sits
+                // below the controls so buttons and the scrubber still win taps.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggleControls() }
             }
 
             if !isWebM {
@@ -153,78 +199,97 @@ private struct VideoPlayerBody: View {
                     ProgressView().tint(.white)
                 }
 
-                VStack(spacing: 0) {
-                    HStack {
-                        if engine.failed {
-                            Button { engine.retry() } label: {
-                                Label("Retry video", systemImage: "arrow.clockwise")
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                if controlsVisible {
+                    VStack(spacing: 0) {
+                        HStack {
+                            if engine.failed {
+                                Button {
+                                    engine.retry()
+                                    onInteraction()
+                                } label: {
+                                    Label("Retry video", systemImage: "arrow.clockwise")
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(.black.opacity(0.4), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Spacer()
+                            Button {
+                                onExpand()
+                                onInteraction()
+                            } label: {
+                                Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(.black.opacity(0.4), in: Capsule())
+                                    .frame(width: 30, height: 30)
+                                    .background(.black.opacity(0.35), in: Circle())
                             }
                             .buttonStyle(.plain)
                         }
+                        .padding(10)
+
                         Spacer()
-                        Button(action: onExpand) {
-                            Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 12, weight: .semibold))
+                        Button {
+                            engine.toggle()
+                            onInteraction()
+                        } label: {
+                            Image(systemName: engine.playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 21, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
-                                .background(.black.opacity(0.35), in: Circle())
+                                .frame(width: 54, height: 54)
+                                .background(.black.opacity(0.38), in: Circle())
+                                .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                    }
-                    .padding(10)
+                        .opacity(engine.ready ? 1 : 0)
 
-                    Spacer()
-                    Button { engine.toggle() } label: {
-                        Image(systemName: engine.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 54, height: 54)
-                            .background(.black.opacity(0.38), in: Circle())
-                            .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(engine.ready ? 1 : 0)
+                        Spacer()
 
-                    Spacer()
-
-                    VStack(spacing: 4) {
-                        Slider(value: $scrub,
-                               in: 0...max(engine.duration, 0.01),
-                               onEditingChanged: { editing in
-                                   scrubbing = editing
-                                   if !editing { engine.seek(scrub) }
-                               })
-                            .tint(VeilTheme.violet)
-                        HStack(spacing: 8) {
-                            Text(time(scrubbing ? scrub : engine.current))
-                            Text("/")
-                            Text(time(engine.duration))
-                            Spacer()
-                            Button { engine.setMuted(!engine.muted) } label: {
-                                Image(systemName: engine.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.9))
+                        VStack(spacing: 4) {
+                            Slider(value: $scrub,
+                                   in: 0...max(engine.duration, 0.01),
+                                   onEditingChanged: { editing in
+                                       scrubbing = editing
+                                       onInteraction()
+                                       if !editing { engine.seek(scrub) }
+                                   })
+                                .tint(VeilTheme.violet)
+                            HStack(spacing: 8) {
+                                Text(time(scrubbing ? scrub : engine.current))
+                                Text("/")
+                                Text(time(engine.duration))
+                                Spacer()
+                                Button {
+                                    engine.setMuted(!engine.muted)
+                                    onInteraction()
+                                } label: {
+                                    Image(systemName: engine.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.9))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                            .font(.system(size: 9, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.82))
                         }
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 9)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 9)
+                    .transition(.opacity)
                 }
             }
 
-            if isWebM {
+            if isWebM && controlsVisible {
                 VStack {
                     HStack {
                         Spacer()
-                        Button(action: onExpand) {
+                        Button {
+                            onExpand()
+                            onInteraction()
+                        } label: {
                             Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -236,9 +301,11 @@ private struct VideoPlayerBody: View {
                     Spacer()
                 }
                 .padding(10)
+                .transition(.opacity)
             }
         }
         .aspectRatio(isWebM ? 16.0 / 9.0 : engine.aspectRatio, contentMode: .fit)
+        .animation(.easeInOut(duration: 0.18), value: controlsVisible)
         .onReceive(timer) { _ in
             if !isWebM { engine.tick() }
             if !scrubbing { scrub = engine.current }
@@ -246,6 +313,11 @@ private struct VideoPlayerBody: View {
         .onChange(of: engine.current) { value in
             if !scrubbing { scrub = value }
         }
+    }
+
+    private func toggleControls() {
+        withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
+        if controlsVisible { onInteraction() }
     }
 
     private func time(_ seconds: Double) -> String {

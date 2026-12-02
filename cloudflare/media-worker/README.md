@@ -1,7 +1,13 @@
 # Veil media Worker
 
 Cloudflare Worker for `media.peeky.cc`. It validates a short-lived HMAC signature,
-signs a private Backblaze B2 S3 `GET`, and caches complete objects at the edge.
+serves Telegram-gateway and Backblaze B2 objects, and caches complete images,
+voice notes, documents and videos at the edge.
+
+`MEDIA_CACHE_MAX_BYTES` controls the largest object stored in Cloudflare's cache
+(default `536870912`, i.e. 512 MB). Full responses are stored after the first
+view; a range request warms the full object in the background so later seeks,
+replays and other viewers in the same colo never touch the VPS.
 
 ## Bindings
 

@@ -12,9 +12,10 @@ export type SignableAttachment = {
 
 /**
  * Build a signed, expiring URL for the Cloudflare media Worker. The Worker
- * fetches the API host's local read proxy (with Oracle as its fallback), so
- * video ranges start quickly. URLs are rounded to the hour so clients
- * reloading a message get the same URL and hit the same cache entry.
+ * serves Telegram-gateway and B2 objects and caches the full file at the edge,
+ * so repeat views, seeks and other users in the same colo never touch the VPS.
+ * URLs are rounded to a stable bucket so clients reloading a message get the
+ * same URL and hit the same cache entry.
  */
 export function signedMediaUrl(attachment: SignableAttachment, ttlSeconds = config.mediaPublic.urlTtlSec): string {
   const publicBase = config.mediaPublic.base.replace(/\/$/, "");

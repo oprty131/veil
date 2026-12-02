@@ -544,6 +544,24 @@ test("calls: start, accept, SFU signaling, end", async () => {
     headers: { authorization: "Bearer " + alice.accessToken },
   });
   assert.equal(token.status, 400, "the call has already ended");
+
+  // A declined 1:1 call is finalized during reject. It must produce exactly
+  // one call log and must say Declined, never Missed.
+  const declined = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  await api("/v1/calls/" + declined.id + "/reject", {
+    method: "POST",
+    token: bob.accessToken,
+  });
+  const declinedHistory = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  const declinedLogs = declinedHistory.messages.filter(
+    (m: any) => m.type === "call" && m.body.callId === declined.id,
+  );
+  assert.equal(declinedLogs.length, 1, "a declined call writes one log, not Declined + Missed");
+  assert.match(declinedLogs[0].body.text, /^Declined audio call$/);
+  assert.doesNotMatch(declinedLogs[0].body.text, /Missed/);
 });
 
 test("archive: messages move to Telegram and hydrate transparently", async () => {
