@@ -72,7 +72,7 @@ class CallUiScreenshotTest {
         compose.onNodeWithText("Log in").performClick()
 
         waitText(peerName, 90_000)
-        compose.onAllNodesWithText(peerName, useUnmergedTree = true)[0].performClick()
+        compose.onAllNodesWithText(peerName)[0].performClick()
 
         compose.waitUntil(30_000) {
             compose.onAllNodesWithContentDescription("Voice call").fetchSemanticsNodes().isNotEmpty()
