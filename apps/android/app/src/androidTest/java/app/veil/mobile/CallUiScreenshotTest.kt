@@ -56,6 +56,13 @@ class CallUiScreenshotTest {
 
     @Test
     fun callSheetScreenshots() {
+        // connectedAndroidTest may reinstall the APK after the workflow's
+        // pm-grant step. Granting here makes the call and push paths immune to
+        // install order.
+        device.executeShellCommand("pm grant app.veil.mobile android.permission.RECORD_AUDIO")
+        device.executeShellCommand("pm grant app.veil.mobile android.permission.CAMERA")
+        device.executeShellCommand("pm grant app.veil.mobile android.permission.POST_NOTIFICATIONS")
+
         val username = args.getString("username") ?: error("username argument is required")
         val password = args.getString("password") ?: error("password argument is required")
         val peerName = args.getString("peerName") ?: error("peerName argument is required")
