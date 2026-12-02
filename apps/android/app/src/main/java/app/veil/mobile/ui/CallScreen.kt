@@ -179,8 +179,6 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
     val title = peer?.displayName ?: "Veil call"
     val connected = model.callStatus == "connected"
     var elapsed by remember(call?.id) { mutableStateOf(0L) }
-    val scaffoldState = rememberBottomSheetScaffoldState()
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(call?.id, call?.startedAt, call?.createdAt, connected) {
         val stamp = when {
@@ -229,9 +227,6 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
         },
         onEndCall = { model.endCall() },
-        onSheetExpandedChange = { expanded ->
-            if (expanded) scope.launch { scaffoldState.bottomSheetState.expand() }
-        },
     )
 }
 
@@ -261,13 +256,13 @@ private fun CallStageLayout(
     onSwitchCamera: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onEndCall: () -> Unit,
-    onSheetExpandedChange: (Boolean) -> Unit,
     initialExpanded: Boolean = false,
 ) {
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
     val audio = remember { CallAudioState(context.getSharedPreferences("veil-call", Context.MODE_PRIVATE)) }
     val scaffoldState = rememberBottomSheetScaffoldState()
+    val scope = rememberCoroutineScope()
     val connected = callStatus == "connected"
     var deafened by remember { mutableStateOf(false) }
     var speakerOn by remember { mutableStateOf(audioManager?.isSpeakerphoneOn ?: true) }
@@ -479,7 +474,7 @@ private fun CallStageLayout(
                 peer = peer,
                 status = callStatus,
                 connected = connected,
-                onParticipants = { onSheetExpandedChange(true) },
+                onParticipants = { scope.launch { scaffoldState.bottomSheetState.expand() } },
             )
             if (screenSharing) {
                 Box(
@@ -1341,7 +1336,6 @@ fun CallDemoScreen(expanded: Boolean = false, voiceSettings: Boolean = false) {
         onSwitchCamera = {},
         onToggleScreenShare = {},
         onEndCall = {},
-        onSheetExpandedChange = {},
         initialExpanded = expanded,
     )
 }
