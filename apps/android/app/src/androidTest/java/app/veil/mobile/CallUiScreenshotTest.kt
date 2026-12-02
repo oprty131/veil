@@ -79,6 +79,10 @@ class CallUiScreenshotTest {
         }
         compose.onNodeWithContentDescription("Voice call").performClick()
         waitText("Ringing...", 45_000)
+        // The reference screenshots show the muted state; the red badge and
+        // white mic button are part of the layout being compared.
+        compose.onNodeWithContentDescription("Mute microphone").performClick()
+        Thread.sleep(400)
         shot("01-call-collapsed.png")
 
         // The participants button in the header expands the same sheet. Using
