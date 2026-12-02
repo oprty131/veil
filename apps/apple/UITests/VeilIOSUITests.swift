@@ -83,6 +83,29 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(appeared, "in-app browser did not appear")
     }
 
+    func testScreenshotGallery() {
+        let app = launch()
+        attach(app.screenshot(), name: "01-conversations")
+
+        app.buttons["settings-button"].tap()
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8))
+        attach(app.screenshot(), name: "02-settings")
+        app.buttons["settings-close"].tap()
+
+        openConversation(app)
+        XCTAssertTrue(app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest message")
+        ).firstMatch.waitForExistence(timeout: 10))
+        attach(app.screenshot(), name: "03-chat")
+    }
+
+    private func attach(_ screenshot: XCUIScreenshot, name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testNotificationToggleChangesAndPersists() {
         let app = launch()
         let settings = app.buttons["settings-button"]
