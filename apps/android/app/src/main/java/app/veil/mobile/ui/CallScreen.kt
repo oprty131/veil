@@ -257,6 +257,7 @@ private fun CallStageLayout(
     onToggleScreenShare: () -> Unit,
     onEndCall: () -> Unit,
     initialExpanded: Boolean = false,
+    initialVoicePage: Int = 0,
 ) {
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
@@ -271,7 +272,7 @@ private fun CallStageLayout(
     var showMyCamera by remember { mutableStateOf(true) }
     var debugOverlay by remember { mutableStateOf(false) }
     var debugShelf by remember { mutableStateOf(false) }
-    var showVoiceSettings by remember { mutableStateOf(false) }
+    var showVoiceSettings by remember { mutableStateOf(initialVoicePage > 0) }
     var showDebugPanel by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialExpanded) {
@@ -562,6 +563,7 @@ private fun CallStageLayout(
         VoiceSettingsSheet(
             audio = audio,
             onDismiss = { showVoiceSettings = false },
+            initialPage = (initialVoicePage - 1).coerceAtLeast(0),
         )
     }
     if (showDebugPanel) {
@@ -975,9 +977,9 @@ private class CallAudioState(private val prefs: SharedPreferences) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VoiceSettingsSheet(audio: CallAudioState, onDismiss: () -> Unit) {
+private fun VoiceSettingsSheet(audio: CallAudioState, onDismiss: () -> Unit, initialPage: Int = 0) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var page by remember { mutableStateOf(0) }
+    var page by remember { mutableStateOf(initialPage.coerceIn(0, 1)) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1304,7 +1306,7 @@ private fun DiscordSlider(
 }
 
 @Composable
-fun CallDemoScreen(expanded: Boolean = false, voiceSettings: Boolean = false) {
+fun CallDemoScreen(expanded: Boolean = false, voicePage: Int = 0) {
     val peer = User(
         id = "demo-peer",
         username = "shaloh",
@@ -1337,6 +1339,7 @@ fun CallDemoScreen(expanded: Boolean = false, voiceSettings: Boolean = false) {
         onToggleScreenShare = {},
         onEndCall = {},
         initialExpanded = expanded,
+        initialVoicePage = voicePage,
     )
 }
 
