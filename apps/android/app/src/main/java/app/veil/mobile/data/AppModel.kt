@@ -84,6 +84,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var lastTypingSent: Long = 0L
     private val ignoredCallIds = mutableSetOf<String>()
     private var searchJob: Job? = null
+    private var pendingConversationId: String? = null
     private var callManager: CallManager? = null
     private var voiceRecorder: VoiceRecorder? = null
     private var recordingTimer: Job? = null
@@ -352,6 +353,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
         } else {
             selectedId?.let { id -> viewModelScope.launch { loadConversation(id) } }
+        }
+        pendingConversationId?.let { target ->
+            pendingConversationId = null
+            openConversation(target)
         }
         refreshActiveCall()
     }
@@ -1230,6 +1235,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConversation(id: String) {
+        // A notification can launch the process before the saved session has
+        // been restored. Remember the destination instead of dropping it.
+        if (session == null || phase != Phase.Ready) {
+            pendingConversationId = id
+            return
+        }
         conversations.firstOrNull { it.id == id }?.let { select(it); return }
         viewModelScope.launch {
             runCatching { call<List<Conversation>>("chat.list") }.onSuccess { list ->
