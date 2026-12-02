@@ -731,7 +731,7 @@ private fun SheetActionRow(label: String, icon: ImageVector, onClick: () -> Unit
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 32.dp)
+            .heightIn(min = 30.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -753,7 +753,7 @@ private fun SheetToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 32.dp)
+            .heightIn(min = 30.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1254,7 +1254,7 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 32.dp)
+            .heightIn(min = 30.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1269,6 +1269,7 @@ private fun SettingsToggleRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiscordSlider(
     value: Float,
@@ -1300,6 +1301,14 @@ private fun DiscordSlider(
             value = value,
             onValueChange = onChange,
             modifier = Modifier.fillMaxWidth(),
+            thumb = {
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            },
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = Color.Transparent,
