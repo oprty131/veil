@@ -155,7 +155,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
       const sender = await one<{ display_name: string }>(
         "select display_name from users where id = $1",
         [req.auth!.sub],
-      );
+      ).catch(() => null);
       void sendPush(members.filter((uid) => uid !== req.auth!.sub), {
         title: sender?.display_name ?? "Veil",
         body: messagePreview(message),

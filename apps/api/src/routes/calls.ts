@@ -44,7 +44,7 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const caller = await one<{ display_name: string }>(
       "select display_name from users where id = $1",
       [req.auth!.sub],
-    );
+    ).catch(() => null);
     void sendPush(ids.filter((id) => id !== req.auth!.sub), {
       title: "Incoming Veil call",
       body: `${caller?.display_name ?? "Someone"} is calling (${call.mode === "video" ? "video" : "voice"})`,

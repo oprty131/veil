@@ -23,10 +23,11 @@ screen capture, CallKit, FCM or peer-to-peer media.
 7. Drop/rejoin: toggle airplane mode for five seconds. The call should show
    reconnecting and recover, or fail with a visible error instead of hanging.
 8. End from each side: both clients leave the call screen and return to the DM.
-9. Call menu: the call uses a Discord-style draggable bottom sheet. Drag it up
-   for Deafen/Noise Suppression/Show My Camera; there is no separate Call menu
-   button. The header chevron opens it. A **Sharing screen** pill is visible
-   while screen sharing.
+9. Call menu: the call uses a Discord-style draggable bottom sheet. Drag the
+   handle (or tap the participants icon) to expand it. It contains the control
+   row, **Share Your Screen**, Deafen, Invite, Noise Suppression, the activity
+   debug rows, Voice Settings and Open Debug Panel. A **Sharing screen** pill is
+   visible while screen sharing.
 10. Active call recovery: close Veil while a caller is still ringing, then open
     Veil again. `/v1/calls/active` must restore the incoming-call dialog. If the
     caller already hung up, the conversation must show the missed call log.
