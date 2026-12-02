@@ -25,8 +25,9 @@ class CallSheetScreenshotTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        java.io.File("build/call-screenshots").mkdirs()
-        compose.onRoot().captureRoboImage("build/call-screenshots/$name")
+        val out = java.io.File("build/call-screenshots").apply { mkdirs() }
+        println("VEIL_SCREENSHOT " + java.io.File(out, name).absolutePath)
+        compose.onRoot().captureRoboImage(java.io.File(out, name).absolutePath)
     }
 
     @Test(timeout = 120_000)
