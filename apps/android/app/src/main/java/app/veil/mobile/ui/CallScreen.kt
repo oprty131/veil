@@ -110,7 +110,7 @@ import livekit.org.webrtc.VideoTrack
 // the sheet is chrome. Keeping the palette local avoids tinting the whole app
 // purple and makes the sheet match the reference screenshots.
 private val DiscordSheet = Color(0xFF2B2D31)
-private val DiscordCard = Color(0xFF313338)
+private val DiscordCard = Color(0xFF3A3C42)
 private val DiscordButton = Color(0xFF4E5058)
 private val DiscordText = Color(0xFFF2F3F5)
 private val DiscordMuted = Color(0xFFB5BAC1)
