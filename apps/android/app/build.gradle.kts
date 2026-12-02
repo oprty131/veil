@@ -74,7 +74,7 @@ android {
                     "https://maven-central.storage-download.googleapis.com/maven2/",
                 )
                 it.systemProperty("robolectric.dependency.repo.id", "google-maven-central")
-                it.systemProperty("roborazzi.record", "true")
+                it.systemProperty("roborazzi.test.record", "true")
             }
         }
     }
