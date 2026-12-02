@@ -274,7 +274,6 @@ private fun CallStageLayout(
     var deafenedMic by remember { mutableStateOf(false) }
     var savedVolume by remember { mutableStateOf<Int?>(null) }
     var showMyCamera by remember { mutableStateOf(true) }
-    var showNonVideo by remember { mutableStateOf(true) }
     var debugOverlay by remember { mutableStateOf(false) }
     var debugShelf by remember { mutableStateOf(false) }
     var showVoiceSettings by remember { mutableStateOf(false) }
@@ -340,7 +339,7 @@ private fun CallStageLayout(
     // circular controls. Dragging up reveals the Discord-style menu.
     BottomSheetScaffold(
         scaffoldState = scaffoldState,
-        sheetPeekHeight = 132.dp,
+        sheetPeekHeight = 112.dp,
         sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         sheetContainerColor = DiscordSheet,
         sheetContentColor = DiscordText,
@@ -403,20 +402,6 @@ private fun CallStageLayout(
                             icon = Icons.Filled.GraphicEq,
                             checked = audio.noiseSuppression,
                             onCheckedChange = { audio.noiseSuppression = it },
-                        )
-                        SheetDivider()
-                        SheetToggleRow(
-                            label = "Show Non-Video Participants",
-                            checked = showNonVideo,
-                            onCheckedChange = { showNonVideo = it },
-                            indented = true,
-                        )
-                        SheetDivider()
-                        SheetToggleRow(
-                            label = "Show My Camera",
-                            checked = showMyCamera,
-                            onCheckedChange = { showMyCamera = it },
-                            indented = true,
                         )
                     }
                     Spacer(Modifier.height(12.dp))
@@ -684,13 +669,13 @@ private fun CallControlButton(
     Box(contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
-                .size(50.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(background)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp))
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
         }
         if (dot) {
             Box(
@@ -852,13 +837,13 @@ private fun VoiceStage(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box {
-                Avatar(me?.displayName ?: "You", me?.avatarUrl, 92.dp)
+                Avatar(me?.displayName ?: "You", me?.avatarUrl, 72.dp)
                 if (!micEnabled) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .offset(x = 2.dp, y = 2.dp)
-                            .size(30.dp)
+                            .offset(x = 1.dp, y = 1.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
                             .background(DiscordRed),
                         contentAlignment = Alignment.Center,
@@ -867,7 +852,7 @@ private fun VoiceStage(
                             Icons.Filled.MicOff,
                             contentDescription = "Muted",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                 }
@@ -875,14 +860,14 @@ private fun VoiceStage(
             Text(
                 "···",
                 color = DiscordMuted.copy(alpha = 0.65f),
-                fontSize = 20.sp,
+                fontSize = 18.sp,
                 modifier = Modifier.padding(horizontal = 18.dp),
             )
-            Avatar(peer?.displayName ?: title, peer?.avatarUrl, 92.dp)
+            Avatar(peer?.displayName ?: title, peer?.avatarUrl, 72.dp)
         }
-        Spacer(Modifier.height(22.dp))
-        Text(title, color = DiscordText, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(26.dp))
+        Text(title, color = DiscordText, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
         Text(
             when {
                 callStatus == "connected" -> "Connected"
@@ -893,12 +878,12 @@ private fun VoiceStage(
                 else -> "Call ended"
             },
             color = DiscordMuted,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
         )
         Text(
             formatCallDuration(elapsedSeconds),
             color = DiscordMuted,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             modifier = Modifier.padding(top = 4.dp),
         )
         if (callError != null) {
@@ -1097,9 +1082,6 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit) {
             modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
         )
 
-        SettingsActionRow("Voice Processing", icon = Icons.Filled.GraphicEq, onClick = onProcessing)
-        HorizontalDivider(color = Color.White.copy(alpha = 0.055f))
-
         Spacer(Modifier.height(16.dp))
         SettingsSectionLabel("SOUNDBOARD")
         HorizontalDivider(color = Color.White.copy(alpha = 0.055f))
@@ -1129,6 +1111,8 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit) {
             fontSize = 15.sp,
             modifier = Modifier.padding(top = 8.dp),
         )
+        Spacer(Modifier.height(18.dp))
+        SettingsActionRow("Voice Processing", icon = Icons.Filled.GraphicEq, onClick = onProcessing)
     }
 }
 
