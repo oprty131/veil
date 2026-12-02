@@ -1,10 +1,8 @@
 package app.veil.mobile
 
-import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import com.github.takahirom.roborazzi.captureRoboImage
 import app.veil.mobile.ui.CallDemoScreen
 import app.veil.mobile.ui.CallSettingsDemoScreen
 import app.veil.mobile.ui.theme.VeilTheme
@@ -14,8 +12,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -29,9 +25,7 @@ class CallSheetScreenshotTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        val dir = File("build/call-screenshots").apply { mkdirs() }
-        FileOutputStream(File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.onRoot().captureRoboImage("build/call-screenshots/$name")
     }
 
     @Test
