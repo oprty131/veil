@@ -50,7 +50,7 @@ class CallUiScreenshotTest {
         }
     }
 
-    @Test
+    @Test(timeout = 480_000)
     fun callSheetScreenshots() {
         // connectedAndroidTest may reinstall the APK after the workflow's
         // pm-grant step. Granting here makes the call and push paths immune to
