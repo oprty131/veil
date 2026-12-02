@@ -348,15 +348,8 @@ private fun CallStageLayout(
             )
         },
         sheetContent = {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.90f)) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 24.dp),
-                ) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(0.90f)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(16.dp))
                     ControlsRow(
                         micEnabled = micEnabled,
@@ -372,7 +365,16 @@ private fun CallStageLayout(
                         onEndCall = onEndCall,
                     )
                     Spacer(Modifier.height(14.dp))
-
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp),
+                ) {
                     SheetAction(
                         label = if (screenSharing) "Stop Sharing" else "Share Your Screen",
                         icon = if (screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
