@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -337,15 +340,16 @@ private fun CallStageLayout(
 
     // The sheet peek is exactly tall enough for the drag handle and the five
     // circular controls. Dragging up reveals the Discord-style menu.
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     BottomSheetScaffold(
         scaffoldState = scaffoldState,
-        sheetPeekHeight = 144.dp,
+        sheetPeekHeight = 112.dp + navBottom,
         sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         sheetContainerColor = DiscordSheet,
         sheetContentColor = DiscordText,
         sheetDragHandle = {
             BottomSheetDefaults.DragHandle(
-                modifier = Modifier.padding(vertical = 10.dp).testTag("call-drag-handle"),
+                modifier = Modifier.padding(vertical = 4.dp).testTag("call-drag-handle"),
                 width = 32.dp,
                 height = 4.dp,
                 color = Color.White.copy(alpha = 0.35f),
@@ -354,7 +358,6 @@ private fun CallStageLayout(
         sheetContent = {
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.90f)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Spacer(Modifier.height(16.dp))
                     ControlsRow(
                         micEnabled = micEnabled,
                         cameraEnabled = cameraEnabled,
@@ -1047,7 +1050,7 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit, p
             color = DiscordText,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
         )
         DiscordSlider(
             value = audio.sensitivity,
@@ -1063,7 +1066,7 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit, p
             color = DiscordText,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.VolumeUp, contentDescription = "Quiet", tint = DiscordMuted, modifier = Modifier.size(22.dp))
@@ -1089,11 +1092,11 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit, p
         Text(
             "Need help with voice or video? Check out our troubleshooting guide.",
             color = DiscordMuted,
-            fontSize = 15.sp,
-            modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
+            fontSize = 14.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
         )
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
         SettingsSectionLabel("SOUNDBOARD")
         HorizontalDivider(color = Color.White.copy(alpha = 0.055f))
         Text(
@@ -1101,7 +1104,7 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit, p
             color = DiscordText,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.VolumeUp, contentDescription = "Quiet", tint = DiscordMuted, modifier = Modifier.size(22.dp))
@@ -1119,10 +1122,10 @@ private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit, p
         Text(
             "Control how loud sounds are for you personally. For more info, click here.",
             color = DiscordMuted,
-            fontSize = 15.sp,
-            modifier = Modifier.padding(top = 8.dp),
+            fontSize = 14.sp,
+            modifier = Modifier.padding(top = 6.dp),
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
         SettingsActionRow("Voice Processing", icon = Icons.Filled.GraphicEq, onClick = onProcessing)
     }
 }
@@ -1160,7 +1163,7 @@ private fun VoiceProcessingPage(audio: CallAudioState, onBack: () -> Unit) {
             color = DiscordText,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(top = 14.dp),
+            modifier = Modifier.padding(top = 10.dp),
         )
         Text(
             "Suppress background noise from your mic.",
@@ -1194,12 +1197,12 @@ private fun NoiseModeRow(label: String, value: String, audio: CallAudioState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(32.dp)
             .clickable { audio.noiseMode = value }
             .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = DiscordText, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(label, color = DiscordText, fontSize = 16.sp, modifier = Modifier.weight(1f))
         if (audio.noiseMode == value) {
             Icon(Icons.Filled.Check, contentDescription = "Selected", tint = DiscordBlurple, modifier = Modifier.size(22.dp))
         }
@@ -1214,30 +1217,30 @@ private fun SettingsSectionLabel(text: String) {
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.6.sp,
-        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
+        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
     )
 }
 
 @Composable
 private fun SettingsValueRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(42.dp),
+        modifier = Modifier.fillMaxWidth().height(32.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = DiscordText, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Text(value, color = DiscordMuted, fontSize = 15.sp)
+        Text(label, color = DiscordText, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Text(value, color = DiscordMuted, fontSize = 14.sp)
     }
 }
 
 @Composable
 private fun SettingsActionRow(label: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(42.dp).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().height(32.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
-        Text(label, color = DiscordText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(label, color = DiscordText, fontSize = 14.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -1251,15 +1254,15 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 42.dp)
+            .heightIn(min = 32.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = DiscordText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = DiscordText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             if (description != null) {
-                Text(description, color = DiscordMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(description, color = DiscordMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
         DiscordSwitch(checked, onCheckedChange)
@@ -1272,7 +1275,7 @@ private fun DiscordSlider(
     onChange: (Float) -> Unit,
     colors: List<Color>,
 ) {
-    Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxWidth().height(5.dp)) {
             val radius = size.height / 2
             drawLine(
