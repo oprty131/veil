@@ -379,7 +379,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 incomingCall = mine
                 callStatus = "ringing"
                 callRevision++
-                notifyIncomingCall(mine)
             }
         }
     }
@@ -1121,37 +1120,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         notificationManager()?.notify(("msg-" + message.id).hashCode(), notification)
     }
 
-    private fun notifyIncomingCall(call: Call) {
-        if (!notifyCalls || !canNotify()) return
-        if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
-        val app = getApplication<Application>()
-        ensureChannel(if (notifySound) "calls-v2" else "calls-v2-silent", "Calls", notifySound)
-        val conversation = conversations.firstOrNull { it.id == call.conversationId }
-        val caller = conversation?.members?.firstOrNull { it.id == call.initiatorId }
-        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
-        val pending = android.app.PendingIntent.getActivity(
-            app,
-            call.id.hashCode(),
-            launch,
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = androidx.core.app.NotificationCompat.Builder(
-            app,
-            if (notifySound) "calls-v2" else "calls-v2-silent",
-        )
-            .setSmallIcon(R.drawable.ic_stat_veil)
-            .setContentTitle(caller?.displayName ?: "Incoming call")
-            .setContentText(if (call.mode == "video") "Incoming video call" else "Incoming voice call")
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-            .setOngoing(true)
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
-            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
-            .setDefaults(if (notifySound) android.app.Notification.DEFAULT_ALL else 0)
-            .build()
-        notificationManager()?.notify(("call-" + call.id).hashCode(), notification)
-    }
-
     /**
      * Warms Coil's memory + disk cache for the photos in a conversation. Rows
      * are composed lazily, so without this the first image below the fold only
@@ -1631,7 +1599,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     incomingCall = call
                     callStatus = "ringing"
                     callRevision++
-                    notifyIncomingCall(call)
                 }
             }
             "call.signal" -> callManager?.handleSignalFrame(data)
