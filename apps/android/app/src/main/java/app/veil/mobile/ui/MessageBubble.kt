@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.isSpecified
@@ -201,8 +202,8 @@ private fun CallLogMessage(message: Message) {
     }
     val subtitle = when {
         declined || missed -> if (video) "Video call" else "Audio call"
-        duration != null -> duration
-        else -> ""
+        duration != null -> "Completed · $duration"
+        else -> "Completed"
     }
     val accent = if (declined || missed) VeilDanger else VeilMint
     val icon = when {
@@ -221,9 +222,13 @@ private fun CallLogMessage(message: Message) {
         Row(
             modifier = Modifier
                 .widthIn(max = 330.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(VeilElevated.copy(alpha = 0.72f))
-                .border(1.dp, accent.copy(alpha = 0.20f), RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(accent.copy(alpha = 0.13f), VeilElevated.copy(alpha = 0.74f)),
+                    ),
+                )
+                .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

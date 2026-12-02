@@ -1289,26 +1289,30 @@ public final class AppModel: ObservableObject {
             callError = "Screen sharing needs an active media call."
             return
         }
-        guard let endpoint = URL(string: session.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) +
-                                 "/v1/calls/\(call.id)/screen-session") else { return }
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "authorization")
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        guard let core else {
+            callError = "Screen sharing needs the Veil core."
+            return
+        }
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let token = object["token"] as? String else {
+            // Use the core so an expired 15-minute access token is refreshed
+            // before creating the session. The old raw URLSession request
+            // returned 401 after a long call and looked like the server had
+            // refused to create a broadcast.
+            let info = try await core.sendDecodable(
+                ScreenSessionInfo.self,
+                command: "call.screenSession",
+                ["id": call.id]
+            )
+            guard !info.token.isEmpty else {
                 throw CallShareError.message("The server did not create a screen-share session.")
             }
-            screenSessionToken = token
+            screenSessionToken = info.token
             #if os(iOS)
             // Named pasteboards are readable by this app's own extension
             // without App Groups or provisioning-profile entitlements.
             let board = UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)
-            board?.string = [token, session.baseURL].joined(separator: "|")
-            ScreenSessionServer.shared.start(token: token, api: session.baseURL)
+            board?.string = [info.token, session.baseURL].joined(separator: "|")
+            ScreenSessionServer.shared.start(token: info.token, api: session.baseURL)
             #endif
             screenSharing = true
         } catch {
@@ -1637,6 +1641,10 @@ public final class AppModel: ObservableObject {
     }
 }
 
+
+private struct ScreenSessionInfo: Decodable {
+    let token: String
+}
 
 private enum CallShareError: LocalizedError {
     case message(String)

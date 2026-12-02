@@ -13,8 +13,11 @@ screen capture, CallKit, FCM or peer-to-peer media.
 4. Seek/rotate: in a video call, rotate the device and confirm the remote
    preview and the local PiP keep playing.
 5. Screen share (iOS): tap **Share**, choose **Veil Broadcast**, and confirm the
-   other side sees the whole screen (not just Veil). Lock the phone and switch
-   apps while it is running; the remote side must keep receiving frames.
+   other side sees the whole screen (not just Veil). Start sharing again after
+   the call has run past the 15-minute token expiry; the Rust core must refresh
+   the token instead of reporting that the server did not create a session.
+   Lock the phone and switch apps while it is running; the remote side must keep
+   receiving frames.
 6. Screen share (Android): accept the MediaProjection prompt; the remote side
    sees the screen. Stopping removes the shared frames and the call stays up.
 7. Drop/rejoin: toggle airplane mode for five seconds. The call should show
@@ -54,8 +57,12 @@ screen capture, CallKit, FCM or peer-to-peer media.
   reaches the conversation list. WebRTC is no longer loaded during startup, so
   a broken native library cannot crash the launcher.
 - Calls: start and accept voice/video calls on a physical device. The app must
-  not crash when opening the camera, toggling speaker/camera, or locking the
-  screen (WebRTC now runs on its own Looper thread).
+  not crash when opening the camera, toggling camera, or locking the screen.
+  Samsung devices now use Camera1 first to avoid their Camera2 HAL abort.
+- Volume: while a call is visible, press the hardware volume keys. The in-call
+  voice volume slider must move, not the ringer.
+- Permissions: starting a native call must not ask for Nearby devices. Android
+  handles Bluetooth routing without Veil requesting BLUETOOTH_CONNECT.
 - Attachments: tap **+**. The keyboard must disappear and an inline panel must
   show Camera, Photos, Files and a grid of recent images. Allow the photo
   permission prompt once; tap several photos and confirm numbered selection
@@ -82,9 +89,10 @@ screen capture, CallKit, FCM or peer-to-peer media.
   `x-veil-cache: HIT` and no VPS request. A video range request warms the full
   object, and the next range is served from the edge.
 - Notifications: enable message notifications, verify Settings shows **FCM
-  registered**, swipe Veil out of Recents, then send a message from another
-  account. FCM must post the notification and tapping it must open that
-  conversation. No notification should appear while Veil is in the foreground.
+  registered**, swipe Veil out of Recents, then send several messages from
+  another account. Each message must arrive as its own high-priority heads-up
+  banner, even after the previous notification is dismissed. Tapping it opens
+  that conversation. No notification should appear while Veil is foregrounded.
   Set the optional ntfy/Bark relay URL to test delivery after a force-stop.
 - Phone dialer: with a numeric username, the call opens the system phone app;
   granting CALL_PHONE places it directly, denying it still opens the dialer.

@@ -34,9 +34,15 @@ class VeilMessagingService : FirebaseMessagingService() {
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) return
 
+        val sound = settings.getBoolean("notify.sound", false)
+        val channelId = if (sound) "messages-v2" else "messages-v2-silent"
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
-                NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(channelId, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(sound)
+                    setShowBadge(true)
+                    if (!sound) setSound(null, null)
+                },
             )
         }
         val data = message.data
@@ -52,18 +58,28 @@ class VeilMessagingService : FirebaseMessagingService() {
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val sound = settings.getBoolean("notify.sound", false)
-        val notification = NotificationCompat.Builder(this, "messages")
+        val messageId = data["messageId"].orEmpty()
+        val id = if (messageId.isNotBlank()) {
+            ("msg-" + messageId).hashCode()
+        } else {
+            ("msg-" + conversationId + "-" + System.currentTimeMillis()).hashCode()
+        }
+        val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_veil)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setSilent(!sound)
+            .setGroup("veil-conversation-" + conversationId)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setDefaults(if (sound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
-        manager.notify(conversationId.hashCode(), notification)
+        manager.notify(id, notification)
     }
 }

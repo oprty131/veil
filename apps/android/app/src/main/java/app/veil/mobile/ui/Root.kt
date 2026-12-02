@@ -21,6 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -40,6 +46,17 @@ import app.veil.mobile.ui.theme.VeilViolet
 
 @Composable
 fun VeilRoot(model: AppModel) {
+    val context = LocalContext.current
+    var crashLog by remember {
+        mutableStateOf(
+            runCatching {
+                File(context.filesDir, "last_crash.txt")
+                    .takeIf { it.exists() }
+                    ?.readText()
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull(),
+        )
+    }
     Box(Modifier.fillMaxSize().background(VeilBackdrop)) {
         when (val phase = model.phase) {
             Phase.Loading -> Splash()
@@ -50,6 +67,50 @@ fun VeilRoot(model: AppModel) {
     }
 
     if (model.phase == Phase.Ready) CallOverlay(model)
+
+    crashLog?.let { log ->
+        AlertDialog(
+            onDismissRequest = { crashLog = null },
+            containerColor = VeilPanel,
+            titleContentColor = VeilText,
+            textContentColor = VeilMuted,
+            title = { Text("Veil crashed last time") },
+            text = {
+                Text(
+                    "Send the crash log once so this can be fixed. It contains the stack trace and no message content.",
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Veil crash log")
+                                    putExtra(Intent.EXTRA_TEXT, log)
+                                },
+                                "Share crash log",
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    runCatching { File(context.filesDir, "last_crash.txt").delete() }
+                    crashLog = null
+                }) {
+                    Text("Share log", color = VeilViolet)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    runCatching { File(context.filesDir, "last_crash.txt").delete() }
+                    crashLog = null
+                }) {
+                    Text("Dismiss", color = VeilMuted)
+                }
+            },
+        )
+    }
 
     model.error?.let { message ->
         AlertDialog(

@@ -288,10 +288,10 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val mode = pendingMode
         pendingMode = null
-        // CALL_PHONE and BLUETOOTH_CONNECT are optional: a denied CALL_PHONE
-        // still falls back to the system dialer, and Bluetooth is only a
-        // routing preference. Never block a call on them.
-        val optional = setOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.CALL_PHONE)
+        // CALL_PHONE is optional: a denied CALL_PHONE still falls back to the
+        // system dialer. Bluetooth routing is handled by Android itself, so we
+        // no longer ask for Nearby devices when starting a call.
+        val optional = setOf(Manifest.permission.CALL_PHONE)
         if (mode != null && grants.filterKeys { it !in optional }.values.all { it }) model.startCall(mode)
         else if (mode != null) model.error = "Microphone and camera access are needed for native calls."
     }
@@ -306,7 +306,6 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             } else {
                 add(Manifest.permission.RECORD_AUDIO)
                 if (mode == "video") add(Manifest.permission.CAMERA)
-                if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
             }
         }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isEmpty()) model.startCall(mode) else {

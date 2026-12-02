@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -425,14 +426,25 @@ class CallManager(
             status("connecting", "Camera permission is needed to turn on video.")
             return
         }
+        // Camera2's HAL aborts the process on several Samsung Exynos phones
+        // (including the Galaxy A12 on Android 13). Prefer the legacy Camera1
+        // path there, and keep Camera2 as a fallback for other devices.
+        val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
         val enumerators = buildList {
-            if (runCatching { Camera2Enumerator.isSupported(context) }.getOrDefault(false)) {
-                runCatching { Camera2Enumerator(context) }.getOrNull()?.let { add(it) }
+            if (samsung) {
+                add(Camera1Enumerator(false))
+                if (runCatching { Camera2Enumerator.isSupported(context) }.getOrDefault(false)) {
+                    runCatching { Camera2Enumerator(context) }.getOrNull()?.let { add(it) }
+                }
+            } else {
+                if (runCatching { Camera2Enumerator.isSupported(context) }.getOrDefault(false)) {
+                    runCatching { Camera2Enumerator(context) }.getOrNull()?.let { add(it) }
+                }
+                // Camera2 is unavailable or broken on some devices and in some
+                // emulators. Camera1 is the only capture path left there, so keep
+                // it as a real fallback instead of silently continuing with voice.
+                add(Camera1Enumerator(false))
             }
-            // Camera2 is unavailable or broken on some devices and in some
-            // emulators. Camera1 is the only capture path left there, so keep
-            // it as a real fallback instead of silently continuing with voice.
-            add(Camera1Enumerator(false))
         }
         var failure: Throwable? = null
         for (enumerator in enumerators) {

@@ -572,6 +572,12 @@ impl Core {
                     let args: Args = parse(args)?;
                     Ok(serde_json::to_value(self.api.call_token(&args.id).await?)?)
                 }
+                "call.screenSession" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String }
+                    let args: Args = parse(args)?;
+                    Ok(self.api.create_screen_session(&args.id).await?)
+                }
                 "call.ice" => Ok(serde_json::to_value(self.api.call_ice().await?)?),
                 "archive.status" => {
                     Ok(serde_json::to_value(self.api.archive_status().await?)?)

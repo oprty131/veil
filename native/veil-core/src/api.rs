@@ -277,6 +277,13 @@ impl Api {
         self.request(Method::POST, &format!("/v1/calls/{id}/token"), Some(json!({}))).await
     }
 
+    /// Create the short-lived screen-share session used by the iOS Broadcast
+    /// Extension. Going through `request` refreshes an expired access token,
+    /// which the old raw URLSession call did not.
+    pub async fn create_screen_session(&self, id: &str) -> Result<Value, CoreError> {
+        self.request(Method::POST, &format!("/v1/calls/{id}/screen-session"), Some(json!({}))).await
+    }
+
     pub async fn call_ice(&self) -> Result<IceConfig, CoreError> {
         self.request(Method::GET, "/v1/calls/ice", None).await
     }

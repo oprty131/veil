@@ -998,11 +998,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         return notificationManager()?.areNotificationsEnabled() == true
     }
 
-    private fun ensureChannel(channelId: String, name: String) {
+    private fun ensureChannel(channelId: String, name: String, sound: Boolean) {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = notificationManager() ?: return
-        val channel = android.app.NotificationChannel(channelId, name, android.app.NotificationManager.IMPORTANCE_HIGH)
-        channel.enableVibration(true)
+        val channel = android.app.NotificationChannel(channelId, name, android.app.NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Messages and calls that need your attention"
+            enableVibration(sound)
+            setShowBadge(true)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            if (!sound) setSound(null, null)
+        }
         manager.createNotificationChannel(channel)
     }
 
@@ -1011,7 +1016,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // The app is open: use the in-app UI, not a system notification.
         if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
         val app = getApplication<Application>()
-        ensureChannel("messages", "Messages")
+        ensureChannel(if (notifySound) "messages-v2" else "messages-v2-silent", "Messages", notifySound)
         val conversation = conversations.firstOrNull { it.id == message.conversationId }
         val sender = conversation?.members?.firstOrNull { it.id == message.senderId }
         val title = sender?.displayName ?: conversation?.displayTitle(me) ?: "Veil"
@@ -1052,7 +1057,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val largeIcon = runCatching {
             android.graphics.BitmapFactory.decodeResource(app.resources, R.mipmap.ic_launcher)
         }.getOrNull()
-        val notification = androidx.core.app.NotificationCompat.Builder(app, "messages")
+        val notification = androidx.core.app.NotificationCompat.Builder(
+            app,
+            if (notifySound) "messages-v2" else "messages-v2-silent",
+        )
             .setSmallIcon(R.drawable.ic_stat_veil)
             .setLargeIcon(largeIcon)
             .setContentTitle(title)
@@ -1061,18 +1069,27 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             .setContentIntent(pending)
             .addAction(replyAction)
             .setAutoCancel(true)
-            .setSilent(!notifySound)
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
             .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
+            .setGroup("veil-conversation-" + message.conversationId)
+            .setGroupAlertBehavior(androidx.core.app.NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setDefaults(if (notifySound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
-        notificationManager()?.notify(message.conversationId.hashCode(), notification)
+        // One notification per message, not one per conversation. Reusing the
+        // conversation id silently replaced the old notification, so only the
+        // first message ever produced a heads-up banner and dismissing it made
+        // later messages appear to stop.
+        notificationManager()?.notify(("msg-" + message.id).hashCode(), notification)
     }
 
     private fun notifyIncomingCall(call: Call) {
         if (!notifyCalls || !canNotify()) return
         if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
         val app = getApplication<Application>()
-        ensureChannel("calls", "Calls")
+        ensureChannel(if (notifySound) "calls-v2" else "calls-v2-silent", "Calls", notifySound)
         val conversation = conversations.firstOrNull { it.id == call.conversationId }
         val caller = conversation?.members?.firstOrNull { it.id == call.initiatorId }
         val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
@@ -1082,14 +1099,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             launch,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = androidx.core.app.NotificationCompat.Builder(app, "calls")
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+        val notification = androidx.core.app.NotificationCompat.Builder(
+            app,
+            if (notifySound) "calls-v2" else "calls-v2-silent",
+        )
+            .setSmallIcon(R.drawable.ic_stat_veil)
             .setContentTitle(caller?.displayName ?: "Incoming call")
             .setContentText(if (call.mode == "video") "Incoming video call" else "Incoming voice call")
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .setSilent(!notifySound)
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+            .setDefaults(if (notifySound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
         notificationManager()?.notify(("call-" + call.id).hashCode(), notification)
     }

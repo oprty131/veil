@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -88,7 +89,7 @@ fun CallOverlay(model: AppModel) {
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val target = pendingAccept
         pendingAccept = null
-        if (target != null && grants.filterKeys { it != Manifest.permission.BLUETOOTH_CONNECT }.values.all { it }) model.acceptCall()
+        if (target != null && grants.values.all { it }) model.acceptCall()
     }
     fun acceptWithPermissions(incoming: app.veil.mobile.core.Call) {
         val needed = buildList {
@@ -98,9 +99,6 @@ fun CallOverlay(model: AppModel) {
             if (incoming.mode == "video" && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.CAMERA)
             }
-            if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-            }
         }
         if (needed.isEmpty()) model.acceptCall() else {
             pendingAccept = incoming
@@ -108,6 +106,14 @@ fun CallOverlay(model: AppModel) {
         }
     }
     val call = model.activeCall
+    val activity = context as? androidx.activity.ComponentActivity
+    DisposableEffect(call?.id) {
+        // Without this Android routes hardware volume keys to the ringer, so
+        // the in-call volume slider appears not to work. Use the voice-call
+        // stream while a call is visible and restore the default afterwards.
+        activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
+        onDispose { activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE }
+    }
     if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "disconnected", "failed", "ending")) {
         Box(Modifier.fillMaxSize().background(Color(0xFF07060B))) {
             CallStage(model = model, onProjection = {

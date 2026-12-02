@@ -158,7 +158,8 @@ struct MessageRow: View {
         }()
         let subtitle: String = {
             if declined || missed { return video ? "Video call" : "Audio call" }
-            return parts.count > 1 ? parts[1] : ""
+            if parts.count > 1 { return "Completed · \(parts[1])" }
+            return "Completed"
         }()
         let accent = declined || missed ? VeilTheme.danger : VeilTheme.mint
         let symbol: String = {
@@ -187,12 +188,19 @@ struct MessageRow: View {
                 .foregroundStyle(VeilTheme.muted.opacity(0.7))
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .frame(maxWidth: 330)
-        .background(VeilTheme.elevated.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(
+            LinearGradient(
+                colors: [accent.opacity(0.13), VeilTheme.elevated.opacity(0.74)],
+                startPoint: .leading,
+                endPoint: .trailing
+            ),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(accent.opacity(0.20), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(accent.opacity(0.24), lineWidth: 1)
         )
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
