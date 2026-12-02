@@ -339,7 +339,7 @@ private fun CallStageLayout(
     // circular controls. Dragging up reveals the Discord-style menu.
     BottomSheetScaffold(
         scaffoldState = scaffoldState,
-        sheetPeekHeight = 112.dp,
+        sheetPeekHeight = 144.dp,
         sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         sheetContainerColor = DiscordSheet,
         sheetContentColor = DiscordText,
@@ -384,7 +384,7 @@ private fun CallStageLayout(
                         icon = if (screenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
                         onClick = onToggleScreenShare,
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     SheetGroup {
                         SheetActionRow(
@@ -406,7 +406,7 @@ private fun CallStageLayout(
                             onCheckedChange = { audio.noiseSuppression = it },
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     SheetGroup {
                         SheetActionRow(
@@ -429,7 +429,7 @@ private fun CallStageLayout(
                             onCheckedChange = { debugShelf = it },
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     SheetGroup {
                         SheetActionRow(
@@ -728,14 +728,14 @@ private fun SheetActionRow(label: String, icon: ImageVector, onClick: () -> Unit
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .heightIn(min = 32.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(16.dp))
-        Text(label, color = DiscordText, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = DiscordText, fontSize = 14.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -750,21 +750,21 @@ private fun SheetToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 32.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(18.dp))
         } else if (indented) {
-            Spacer(Modifier.width(22.dp))
+            Spacer(Modifier.width(18.dp))
         }
-        if (icon != null || indented) Spacer(Modifier.width(16.dp))
+        if (icon != null || indented) Spacer(Modifier.width(10.dp))
         Text(
             label,
             color = DiscordText,
-            fontSize = 16.sp,
+            fontSize = 14.sp,
             modifier = Modifier.weight(1f),
         )
         DiscordSwitch(checked, onCheckedChange)
@@ -1017,13 +1017,13 @@ private fun VoiceSettingsSheet(audio: CallAudioState, onDismiss: () -> Unit, ini
 }
 
 @Composable
-private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit) {
+private fun VoiceSettingsPage(audio: CallAudioState, onProcessing: () -> Unit, previewVolume: Float? = null) {
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
     val maxVolume = remember { audioManager?.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)?.coerceAtLeast(1) ?: 1 }
     var volume by remember {
         mutableFloatStateOf(
-            ((audioManager?.getStreamVolume(AudioManager.STREAM_VOICE_CALL) ?: 1).toFloat() / maxVolume).coerceIn(0f, 1f),
+            previewVolume ?: (((audioManager?.getStreamVolume(AudioManager.STREAM_VOICE_CALL) ?: 1).toFloat() / maxVolume).coerceIn(0f, 1f)),
         )
     }
     var autoSensitivity by remember { mutableStateOf(false) }
@@ -1194,12 +1194,12 @@ private fun NoiseModeRow(label: String, value: String, audio: CallAudioState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(40.dp)
             .clickable { audio.noiseMode = value }
             .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = DiscordText, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        Text(label, color = DiscordText, fontSize = 17.sp, modifier = Modifier.weight(1f))
         if (audio.noiseMode == value) {
             Icon(Icons.Filled.Check, contentDescription = "Selected", tint = DiscordBlurple, modifier = Modifier.size(22.dp))
         }
@@ -1221,23 +1221,23 @@ private fun SettingsSectionLabel(text: String) {
 @Composable
 private fun SettingsValueRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(58.dp),
+        modifier = Modifier.fillMaxWidth().height(42.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = DiscordText, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Text(value, color = DiscordMuted, fontSize = 16.sp)
+        Text(label, color = DiscordText, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Text(value, color = DiscordMuted, fontSize = 15.sp)
     }
 }
 
 @Composable
 private fun SettingsActionRow(label: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(56.dp).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().height(42.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(16.dp))
-        Text(label, color = DiscordText, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Icon(icon, contentDescription = null, tint = DiscordText, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = DiscordText, fontSize = 15.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -1251,15 +1251,15 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 42.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = DiscordText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = DiscordText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             if (description != null) {
-                Text(description, color = DiscordMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(description, color = DiscordMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
         DiscordSwitch(checked, onCheckedChange)
@@ -1371,7 +1371,7 @@ fun CallSettingsDemoScreen(page: Int) {
             if (page == 2) {
                 VoiceProcessingPage(audio = audio, onBack = {})
             } else {
-                VoiceSettingsPage(audio = audio, onProcessing = {})
+                VoiceSettingsPage(audio = audio, onProcessing = {}, previewVolume = 0.65f)
             }
         }
     }
