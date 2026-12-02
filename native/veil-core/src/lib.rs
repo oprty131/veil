@@ -566,6 +566,9 @@ impl Core {
                     let action = cmd.trim_start_matches("call.");
                     Ok(serde_json::to_value(self.api.call_action(&args.id, action).await?)?)
                 }
+                "call.active" => {
+                    Ok(serde_json::to_value(self.api.active_calls().await?)?)
+                }
                 "call.token" => {
                     #[derive(Deserialize)]
                     struct Args { id: String }

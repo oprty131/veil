@@ -42,13 +42,16 @@ class CallService : Service() {
         val notification = notification(title)
         if (Build.VERSION.SDK_INT >= 30) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            // MediaProjection needs its own FGS type before the projection is
+            // handed out. Keep it separate from the camera type: some OEMs
+            // reject the camera+projection combination and the old fallback
+            // dropped mediaProjection, so screen sharing silently failed.
+            if (screen) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            }
-            if (screen) {
-                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
             // Some OEM builds reject the mediaProjection/camera type even after
             // the runtime grant. Falling back keeps the voice call alive
@@ -56,9 +59,14 @@ class CallService : Service() {
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
             } catch (error: RuntimeException) {
-                android.util.Log.w("CallService", "typed foreground start failed; retrying microphone only", error)
+                android.util.Log.w("CallService", "typed foreground start failed; retrying minimal types", error)
+                val fallback = if (screen) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
                 try {
-                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                    startForeground(NOTIFICATION_ID, notification, fallback)
                 } catch (error: RuntimeException) {
                     android.util.Log.e("CallService", "foreground start failed", error)
                     stopSelf()

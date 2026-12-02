@@ -138,6 +138,17 @@ export async function startCall(userId: string, conversationId: string, mode: "a
   });
 }
 
+export async function activeCalls(userId: string): Promise<CallDto[]> {
+  const rows = await q<CallRow>(
+    CALL_SELECT +
+      "where c.status in ('ringing','active') and exists (" +
+      "  select 1 from call_participants p where p.call_id = c.id and p.user_id = $1" +
+      ") order by c.created_at desc limit 5",
+    [userId],
+  );
+  return rows.map(callDto);
+}
+
 export async function getCall(callId: string, userId: string): Promise<CallDto> {
   const row = await fetchCall(callId);
   if (!row) throw notFound("Call not found");

@@ -27,6 +27,15 @@ struct CallView: View {
             Color(red: 0.025, green: 0.022, blue: 0.04).ignoresSafeArea()
             VStack(spacing: 0) {
                 header
+                if model.screenSharing {
+                    Text("Sharing screen")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x100A1C))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(VeilTheme.mint, in: Capsule())
+                        .padding(.bottom, 6)
+                }
                 stage(remote: remote)
                 controls
             }
@@ -60,15 +69,15 @@ struct CallView: View {
                     .foregroundStyle(connected ? VeilTheme.mint : VeilTheme.muted)
             }
             Spacer()
-            HStack(spacing: 6) {
-                Circle().fill(connected ? VeilTheme.mint : VeilTheme.muted).frame(width: 6, height: 6)
-                Text(connected ? "LIVE" : "WAIT")
-                    .font(.system(size: 8, weight: .semibold, design: .rounded))
-                    .tracking(0.7)
+            Button { showCallMenu = true } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(VeilTheme.muted)
+                    .frame(width: 34, height: 34)
+                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
             }
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(VeilTheme.elevated.opacity(0.65), in: Capsule())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open call menu")
         }
         .padding(.horizontal, 18)
         .padding(.top, 10)
@@ -179,25 +188,6 @@ struct CallView: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
 
-            Button { showCallMenu = true } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(VeilTheme.muted)
-                    Text("Call menu")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(VeilTheme.text)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(VeilTheme.muted)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 14)
             .padding(.bottom, 18)
         }
         .background(

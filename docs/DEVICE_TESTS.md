@@ -23,8 +23,14 @@ screen capture, CallKit, FCM or peer-to-peer media.
 7. Drop/rejoin: toggle airplane mode for five seconds. The call should show
    reconnecting and recover, or fail with a visible error instead of hanging.
 8. End from each side: both clients leave the call screen and return to the DM.
-9. Call menu: open **Call menu** and scroll every toggle on a small screen.
-10. Phone dialer: use an account whose username is a phone number. An audio call
+9. Call menu: the call uses a Discord-style draggable bottom sheet. Drag it up
+   for Deafen/Noise Suppression/Show My Camera; there is no separate Call menu
+   button. The header chevron opens it. A **Sharing screen** pill is visible
+   while screen sharing.
+10. Active call recovery: close Veil while a caller is still ringing, then open
+    Veil again. `/v1/calls/active` must restore the incoming-call dialog. If the
+    caller already hung up, the conversation must show the missed call log.
+11. Phone dialer: use an account whose username is a phone number. An audio call
     opens the system Phone app (iOS) or places/opens the call in the system
     dialer (Android), not a Veil media call.
 11. Call log: the entry is a centered card, not a normal bubble. It has no reply

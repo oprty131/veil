@@ -160,9 +160,11 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             for (const peer of hub.socketsFor(userId)) {
               if (peer.id !== client.id) hub.sendTo(peer, { t: "message.new", message });
             }
-            const offline = others.filter((id) => !hub.online(id));
+            // Push every recipient. FCM notification payloads are only drawn
+            // by Android when the app is backgrounded, and the client no longer
+            // posts local duplicates from the live socket.
             const preview = previewOf(message);
-            void sendPush(offline, {
+            void sendPush(others, {
               title: displayNameSnapshot,
               body: preview,
               data: { conversationId: message.conversationId, messageId: message.id },

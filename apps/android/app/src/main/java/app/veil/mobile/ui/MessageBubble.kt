@@ -223,7 +223,7 @@ private fun CallLogMessage(message: Message) {
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 330.dp)
+                .widthIn(min = 300.dp, max = 360.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(
                     Brush.horizontalGradient(
@@ -231,35 +231,35 @@ private fun CallLogMessage(message: Message) {
                     ),
                 )
                 .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
                     title,
                     color = VeilText,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = accent.copy(alpha = 0.9f), fontSize = 10.sp)
+                    Text(subtitle, color = accent.copy(alpha = 0.9f), fontSize = 11.sp)
                 }
             }
             Spacer(Modifier.width(12.dp))
             Text(
                 VeilFormat.clock(message.createdAt),
                 color = VeilMuted.copy(alpha = 0.7f),
-                fontSize = 9.sp,
+                fontSize = 10.sp,
             )
         }
     }

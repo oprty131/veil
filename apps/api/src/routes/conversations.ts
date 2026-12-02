@@ -19,6 +19,8 @@ import {
   setMuted,
 } from "../services/conversations.js";
 import { invalidateMessagePageCache, listMessages, sendMessage } from "../services/messages.js";
+import { sendPush } from "../services/push.js";
+import type { MessageDto } from "@veil/protocol";
 
 type Deps = { cache: Cache; hub: Hub };
 
@@ -34,6 +36,16 @@ const PatchConversation = z.object({
   retentionDays: z.number().int().min(1).max(3650).nullable().optional(),
   mutedUntil: z.string().datetime().nullable().optional(),
 });
+
+function messagePreview(message: MessageDto): string {
+  if (message.type === "text") return message.body.text ?? "New message";
+  if (message.type === "image") return message.body.caption ?? "Photo";
+  if (message.type === "video") return message.body.caption ?? "Video";
+  if (message.type === "audio") return "Voice message";
+  if (message.type === "file") return message.body.caption ?? "File";
+  if (message.type === "call") return message.body.text ?? "Call";
+  return "New message";
+}
 
 export function registerConversationRoutes(app: FastifyInstance, deps: Deps): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });

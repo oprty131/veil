@@ -99,6 +99,7 @@ class CallManager(
     private var screenHelper: SurfaceTextureHelper? = null
     private var screenSource: VideoSource? = null
     private var screenTrack: VideoTrack? = null
+    private var screenPublished = false
     private var pub: PeerConnection? = null
     private var sub: PeerConnection? = null
     private var joined = false
@@ -250,11 +251,10 @@ class CallManager(
             val helper = SurfaceTextureHelper.create("VeilScreen", egl.eglBaseContext)
             val source = created.createVideoSource(true)
             val track = created.createVideoTrack("veil-screen", source)
-            pub?.addTrack(track)
             screenHelper = helper
             screenSource = source
             screenTrack = track
-            if (joined) publish()
+            screenPublished = false
         }
         val helper = screenHelper ?: return false
         val source = screenSource ?: return false
@@ -267,9 +267,17 @@ class CallManager(
         }
         val capturer = ScreenCapturerAndroid(permission, callback)
         capturer.initialize(helper, context, source.capturerObserver)
+        // Start frames before negotiating; the SFU expects a live source when
+        // the new video track is offered.
         capturer.startCapture(1280, 720, 30)
         screenCapturer = capturer
         screenTrack?.setEnabled(true)
+        val track = screenTrack
+        if (!screenPublished && track != null) {
+            pub?.addTrack(track)
+            screenPublished = true
+            if (joined) publish()
+        }
         return true
     }
 
@@ -307,6 +315,7 @@ class CallManager(
         screenHelper = null
         screenSource = null
         screenTrack = null
+        screenPublished = false
         runCatching { textureHelper?.dispose() }
         textureHelper = null
         runCatching { videoTrack?.dispose() }

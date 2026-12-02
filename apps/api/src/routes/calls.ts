@@ -14,6 +14,7 @@ import {
   leaveCall,
   rejectCall,
   startCall,
+  activeCalls,
 } from "../services/calls.js";
 import { memberIds } from "../services/conversations.js";
 import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
@@ -26,6 +27,10 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
     iceServers: iceServers(),
     sfu: sfuEnabled(),
   }));
+
+  app.get("/v1/calls/active", { preHandler: authenticate }, async (req) => {
+    return activeCalls(req.auth!.sub);
+  });
 
   app.post("/v1/calls", { preHandler: authenticate }, async (req) => {
     const input = parse(CallStartInput, req.body);

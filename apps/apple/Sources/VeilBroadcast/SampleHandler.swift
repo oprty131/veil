@@ -287,9 +287,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard !failed, started, let source = videoSource, let capturer,
               let pixel = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let now = CACurrentMediaTime()
-        // ReplayKit delivers up to 60 fps. Ten is enough for readable screen
-        // text and keeps the encoder + pixel buffers far below the cap.
-        if now - lastFrameTime < 0.095 { return }
+        // ReplayKit delivers up to 60 fps. Fifteen fps at 1280 px keeps text
+        // readable without blowing the extension's 50 MB memory budget.
+        if now - lastFrameTime < 0.066 { return }
         lastFrameTime = now
         guard let scaled = scale(pixel) else { return }
         let buffer = LKRTCCVPixelBuffer(pixelBuffer: scaled)
@@ -298,7 +298,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         source.capturer(capturer, didCapture: frame)
     }
 
-    private func scale(_ pixelBuffer: CVPixelBuffer, maxDimension: Int = 960) -> CVPixelBuffer? {
+    private func scale(_ pixelBuffer: CVPixelBuffer, maxDimension: Int = 1280) -> CVPixelBuffer? {
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
         guard width > 1, height > 1 else { return nil }
