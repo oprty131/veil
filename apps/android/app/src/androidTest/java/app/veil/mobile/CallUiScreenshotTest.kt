@@ -1,5 +1,6 @@
 package app.veil.mobile
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -12,7 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -77,10 +78,14 @@ class CallUiScreenshotTest {
         waitText("Ringing...", 45_000)
         shot("01-call-collapsed.png")
 
-        // The drag handle is only 4 dp tall, so start the gesture on the
-        // controls and let the sheet's nested-scroll hand it to the sheet.
-        compose.onRoot().performTouchInput {
-            swipeUp(startY = bottom - 90f, endY = top + 260f, durationMillis = 600)
+        // Drag the handle itself. Starting on the list area scrolls the menu
+        // instead of expanding the sheet, which made the old test flaky.
+        compose.onNodeWithTag("call-drag-handle").performTouchInput {
+            swipe(
+                start = center,
+                end = center + Offset(0f, -720f),
+                durationMillis = 650,
+            )
         }
         waitText("Share Your Screen", 15_000)
         shot("02-call-menu.png")
