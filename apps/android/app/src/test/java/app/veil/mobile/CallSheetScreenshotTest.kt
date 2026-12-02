@@ -25,6 +25,7 @@ class CallSheetScreenshotTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
+        java.io.File("build/call-screenshots").mkdirs()
         compose.onRoot().captureRoboImage("build/call-screenshots/$name")
     }
 
