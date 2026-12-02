@@ -87,7 +87,9 @@ final class VeilIOSUITests: XCTestCase {
         let app = launch()
         attach(app.screenshot(), name: "01-conversations")
 
-        app.buttons["settings-button"].tap()
+        let settings = app.buttons["settings-button"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
         XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8))
         attach(app.screenshot(), name: "02-settings")
         app.buttons["settings-close"].tap()
