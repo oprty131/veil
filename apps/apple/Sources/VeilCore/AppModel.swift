@@ -642,9 +642,11 @@ public final class AppModel: ObservableObject {
     private func startUpload(_ send: PendingSend, _ item: PendingItem) {
         guard let core else { return }
         item.attempts += 1
-        // A stalled transport must not leave the message spinning forever.
+        // A stalled transport must not leave the message spinning forever, but
+        // a multi-minute phone video can legitimately take much longer than the
+        // old 90 seconds on mobile data.
         Task {
-            try? await Task.sleep(nanoseconds: 90_000_000_000)
+            try? await Task.sleep(nanoseconds: 900_000_000_000)
             guard let live = pendingSends[send.clientId],
                   let current = live.items.first(where: { $0.localId == item.localId }),
                   current.uploadedId == nil,

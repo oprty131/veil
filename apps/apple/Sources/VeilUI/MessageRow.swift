@@ -26,6 +26,9 @@ struct MessageRow: View {
     }
 
     var body: some View {
+        if message.type == "call" && !deleted {
+            callLog
+        } else {
         HStack(alignment: .bottom, spacing: 8) {
             if !mine {
                 AvatarView(name: name, url: sender?.avatarUrl, size: 30)
@@ -137,6 +140,62 @@ struct MessageRow: View {
                 .frame(minWidth: 640, minHeight: 520)
         }
         #endif
+        }
+    }
+
+    private var callLog: some View {
+        let raw = (message.body.text ?? "Call").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = raw.lowercased()
+        let declined = lower.contains("declined")
+        let missed = lower.contains("missed")
+        let video = lower.contains("video")
+        let parts = raw.components(separatedBy: " · ")
+        let title: String = {
+            if declined { return "Declined call" }
+            if missed { return "Missed call" }
+            if parts.count > 1 { return parts[0] }
+            return video ? "Video call" : "Voice call"
+        }()
+        let subtitle: String = {
+            if declined || missed { return video ? "Video call" : "Audio call" }
+            return parts.count > 1 ? parts[1] : ""
+        }()
+        let accent = declined || missed ? VeilTheme.danger : VeilTheme.mint
+        let symbol: String = {
+            if declined || missed { return "phone.down.fill" }
+            return video ? "video.fill" : "phone.fill"
+        }()
+        return HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 34, height: 34)
+                .background(accent.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(VeilTheme.text)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(accent.opacity(0.9))
+                }
+            }
+            Spacer(minLength: 10)
+            Text(VeilFormat.clock(message.createdAt))
+                .font(.system(size: 9, design: .rounded))
+                .foregroundStyle(VeilTheme.muted.opacity(0.7))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: 330)
+        .background(VeilTheme.elevated.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(accent.opacity(0.20), lineWidth: 1)
+        )
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
     }
 
     private var footerStamp: String {
@@ -303,6 +362,9 @@ struct MessageRow: View {
                         model.openBrowser(url)
                     } label: {
                         Label("Open in browser", systemImage: "safari")
+                    }
+                    ShareLink(item: url) {
+                        Label("Download / share", systemImage: "square.and.arrow.down")
                     }
                 }
             }

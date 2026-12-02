@@ -60,6 +60,7 @@ MEDIA_SIGNING_SECRET=<same secret as the gateway>
 MEDIA_URL_TTL_SEC=86400
 TELEGRAM_GATEWAY_URL=http://127.0.0.1:8789
 TELEGRAM_GATEWAY_FALLBACK_URL=https://media-origin.peeky.cc
+TELEGRAM_GATEWAY_UPLOAD_URL=
 TELEGRAM_GATEWAY_SECRET=<same value as TELEGRAM_ORIGIN_SECRET>
 MAX_UPLOAD_BYTES=2147483648
 ```
@@ -83,7 +84,7 @@ Worker secrets: `MEDIA_SIGNING_SECRET`, `ORIGIN_SECRET`. Worker vars: `ORIGIN_BA
 2. Install the gateway files under `/opt/veil-telegram`, create the venv, and enable `veil-telegram.service` as the fallback/read origin. On the API host, create `.runtime/veil-telegram/telegram.env` (mode 600) and start `scripts/telegram-gateway-local.sh`; install its `setsid` command as a local service if the host restarts often.
 3. Install `apps/telegram-gateway/nginx-media.conf`, issue a certificate for `media-origin.peeky.cc` and `stream.peeky.cc`, and reload nginx. `media-origin` must be DNS-only; `stream` and `media` are proxied.
 4. Deploy the Worker (`wrangler deploy`) with its route on `media.peeky.cc/*` and set both secrets.
-5. Set the API variables above and restart the API. `GET /health` on both gateways must list every configured bot. If the shell exports an old `TELEGRAM_GATEWAY_URL`, pass the local URL explicitly when starting the API, because a non-empty inherited variable wins over `.env`.
+5. Set the API variables above and restart the API. Keep `TELEGRAM_GATEWAY_UPLOAD_URL` empty (or point it at a DNS-only gateway): routing uploads through `api.peeky.cc` puts them behind Cloudflare's request-body limit and multi-minute videos fail. `GET /health` on both gateways must list every configured bot. If the shell exports an old `TELEGRAM_GATEWAY_URL`, pass the local URL explicitly when starting the API, because a non-empty inherited variable wins over `.env`.
 
 Certificate renewal is handled by `certbot renew` from `/etc/cron.d/veil-certbot`; the deploy hook reloads nginx.
 

@@ -26,6 +26,20 @@ struct MediaGrid: View {
 
     private let gap: CGFloat = 3
 
+    private var shouldUseHero: Bool {
+        guard attachments.count >= 6, let first = attachments.first,
+              let width = first.width, let height = first.height,
+              width > 0, height > 0 else { return false }
+        return CGFloat(width) >= CGFloat(height) * 1.15
+    }
+
+    private var heroAspect: CGFloat {
+        guard let first = attachments.first,
+              let width = first.width, let height = first.height,
+              width > 0, height > 0 else { return 16.0 / 9.0 }
+        return min(max(CGFloat(width) / CGFloat(height), 0.9), 2.4)
+    }
+
     var body: some View {
         Group {
             switch attachments.count {
@@ -48,8 +62,13 @@ struct MediaGrid: View {
                     row(Array(attachments.suffix(3)), columns: 3)
                 }
             default:
+                let hero = shouldUseHero
+                let startIndex = hero ? 1 : 0
                 VStack(spacing: gap) {
-                    ForEach(Array(stride(from: 0, to: attachments.count, by: 3)), id: \.self) { start in
+                    if hero, let first = attachments.first {
+                        cell(first, width: totalWidth, height: totalWidth / heroAspect, index: 0)
+                    }
+                    ForEach(Array(stride(from: startIndex, to: attachments.count, by: 3)), id: \.self) { start in
                         row(Array(attachments[start..<min(start + 3, attachments.count)]), columns: 3)
                     }
                 }
@@ -117,6 +136,9 @@ struct MediaGrid: View {
                     model.openBrowser(url)
                 } label: {
                     Label("Open in browser", systemImage: "safari")
+                }
+                ShareLink(item: url) {
+                    Label("Download / share", systemImage: "square.and.arrow.down")
                 }
             }
         }

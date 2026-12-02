@@ -70,8 +70,14 @@ screen capture, CallKit, FCM or peer-to-peer media.
 - Browser: open a link, verify photos/videos render, and use **Open in browser**
   to hand the current URL to the system browser.
 - Media: open a photo or video and use **Open in browser** and **Download**.
-  Long-press an image, video, file or voice note and confirm the reply targets
-  that attachment. The quote must say Photo/Video/Voice message, not a filename.
+  Long-press an image, video, file or voice note and confirm a menu appears with
+  Reply, Open in browser, Download and Delete message (your own messages). The
+  reply quote must say Photo/Video/Voice message, not a filename.
+- Albums: send 10 images including one landscape first photo. Confirm the first
+  image spans the width and the remaining nine sit in a compact three-column
+  grid, matching the iOS mosaic.
+- Large upload: send a 3+ minute phone video. It must upload without the old
+  90-second timeout and must not be routed through Cloudflare's body limit.
 - Cloudflare: fetch an attachment twice and confirm the second response has
   `x-veil-cache: HIT` and no VPS request. A video range request warms the full
   object, and the next range is served from the edge.

@@ -341,7 +341,10 @@ impl Api {
                         {
                             Ok(attachment) => return Ok(attachment),
                             Err(CoreError::Network(_)) => continue,
-                            Err(CoreError::Api { status: 502 | 503 | 504, .. }) => continue,
+                            // A stale upload ticket (401/403/404) or an edge
+                            // body limit (413) must fall back to the normal
+                            // API upload instead of failing the attachment.
+                            Err(CoreError::Api { status: 401 | 403 | 404 | 413 | 502 | 503 | 504, .. }) => continue,
                             Err(error) => return Err(error),
                         }
                     }

@@ -220,38 +220,39 @@ private fun CallLogMessage(message: Message) {
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(VeilElevated.copy(alpha = 0.78f))
-                .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(50))
-                .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                .widthIn(max = 330.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(VeilElevated.copy(alpha = 0.72f))
+                .border(1.dp, accent.copy(alpha = 0.20f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f)),
+                    .background(accent.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
             }
-            Spacer(Modifier.width(9.dp))
-            Column {
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f, fill = false)) {
                 Text(
                     title,
                     color = VeilText,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = accent.copy(alpha = 0.9f), fontSize = 9.sp)
+                    Text(subtitle, color = accent.copy(alpha = 0.9f), fontSize = 10.sp)
                 }
             }
             Spacer(Modifier.width(12.dp))
             Text(
                 VeilFormat.clock(message.createdAt),
-                color = VeilMuted.copy(alpha = 0.6f),
-                fontSize = 8.sp,
+                color = VeilMuted.copy(alpha = 0.7f),
+                fontSize = 9.sp,
             )
         }
     }
@@ -415,6 +416,9 @@ fun MessageBubble(
                                 message.clientId,
                                 onReply = { target -> model.reply(message, target) },
                                 onOpen = { index -> galleryRequest = visual to index },
+                                onDelete = if (mine) {
+                                    { model.deleteMessage(message) }
+                                } else null,
                             )
                         } else {
                             visual.forEach { attachment ->
@@ -423,6 +427,9 @@ fun MessageBubble(
                                     model,
                                     message.clientId,
                                     onReply = { model.reply(message, attachment) },
+                                    onDelete = if (mine) {
+                                        { model.deleteMessage(message) }
+                                    } else null,
                                 )
                             }
                         }
@@ -432,6 +439,9 @@ fun MessageBubble(
                                 model,
                                 message.clientId,
                                 onReply = { model.reply(message, attachment) },
+                                onDelete = if (mine) {
+                                    { model.deleteMessage(message) }
+                                } else null,
                             )
                         }
                     }
@@ -722,13 +732,50 @@ private fun MediaGrid(
     clientId: String?,
     onReply: ((Attachment) -> Unit)? = null,
     onOpen: ((Int) -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
-    val columns = if (attachments.size == 3) 3 else 2
+    // Match the compact 3-column mosaic used by iOS for larger albums, with a
+    // full-width first image when it is genuinely landscape (like Discord).
+    val columns = when {
+        attachments.size == 3 -> 3
+        attachments.size > 5 -> 3
+        else -> 2
+    }
+    val first = attachments.firstOrNull()
+    val firstWidth = first?.width ?: 0
+    val firstHeight = first?.height ?: 0
+    val hero = attachments.size >= 6 && firstWidth > 0 && firstHeight > 0 &&
+        firstWidth >= firstHeight * 1.15f
+    val heroAspect = if (firstWidth > 0 && firstHeight > 0) {
+        (firstWidth.toFloat() / firstHeight.toFloat()).coerceIn(0.9f, 2.4f)
+    } else {
+        16f / 9f
+    }
+    val rest = if (hero) attachments.drop(1) else attachments
+
     Column(
         modifier = Modifier.widthIn(max = 344.dp).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        attachments.chunked(columns).forEach { row ->
+        if (hero && first != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(heroAspect)
+                    .clip(RoundedCornerShape(12.dp)),
+            ) {
+                MediaCell(
+                    first,
+                    model,
+                    clientId,
+                    0,
+                    onReply,
+                    onOpen,
+                    onDelete,
+                )
+            }
+        }
+        rest.chunked(columns).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -747,6 +794,7 @@ private fun MediaGrid(
                             attachments.indexOf(attachment),
                             onReply,
                             onOpen,
+                            onDelete,
                         )
                     }
                 }
@@ -765,10 +813,12 @@ private fun MediaCell(
     index: Int,
     onReply: ((Attachment) -> Unit)? = null,
     onOpen: ((Int) -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var viewer by remember(attachment.id) { mutableStateOf(false) }
     var playing by remember(attachment.id) { mutableStateOf(false) }
+    var menu by remember(attachment.id) { mutableStateOf(false) }
     var thumbnail by remember(attachment.id) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(attachment.id) {
@@ -790,13 +840,14 @@ private fun MediaCell(
         else -> File(source)
     }
 
+    Box {
     if (attachment.isVideo) {
         Box(
             Modifier.fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.2f))
                 .combinedClickable(
                     onClick = { playing = true },
-                    onLongClick = { onReply?.invoke(attachment) },
+                    onLongClick = { menu = true },
                 ),
         ) {
             val frame = thumbnail
@@ -829,7 +880,7 @@ private fun MediaCell(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().combinedClickable(
                     onClick = { if (onOpen != null) onOpen(index) else viewer = true },
-                    onLongClick = { onReply?.invoke(attachment) },
+                    onLongClick = { menu = true },
                 ),
             )
             UploadScrim(model.uploads[attachment.id], clientId, attachment.id, model)
@@ -841,6 +892,14 @@ private fun MediaCell(
                 sourceUrl = attachment.url.takeIf { it.startsWith("http") },
             ) { viewer = false }
         }
+    }
+    AttachmentActionMenu(
+        expanded = menu,
+        attachment = attachment,
+        onDismiss = { menu = false },
+        onReply = onReply?.let { callback -> { callback(attachment) } },
+        onDelete = onDelete,
+    )
     }
 }
 
@@ -894,6 +953,65 @@ private fun androidx.compose.foundation.layout.BoxScope.UploadScrim(
     }
 }
 
+private fun attachmentNoun(attachment: Attachment): String = when {
+    attachment.isAudio -> "voice message"
+    attachment.isVideo -> "video"
+    attachment.isImage -> "photo"
+    else -> "file"
+}
+
+@Composable
+private fun AttachmentActionMenu(
+    expanded: Boolean,
+    attachment: Attachment,
+    onDismiss: () -> Unit,
+    onReply: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
+    val context = LocalContext.current
+    val remote = attachment.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onReply != null) {
+            DropdownMenuItem(
+                text = { Text("Reply to this ${attachmentNoun(attachment)}", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Reply, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    onDismiss()
+                    onReply()
+                },
+            )
+        }
+        if (remote != null) {
+            DropdownMenuItem(
+                text = { Text("Open in browser", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    onDismiss()
+                    openInAppBrowser(context, remote)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Download", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    onDismiss()
+                    downloadMedia(context, remote, attachment.filename)
+                },
+            )
+        }
+        if (onDelete != null) {
+            DropdownMenuItem(
+                text = { Text("Delete message", fontSize = 12.sp, color = VeilDanger) },
+                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = VeilDanger, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    onDismiss()
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 internal fun AttachmentView(
@@ -901,11 +1019,13 @@ internal fun AttachmentView(
     model: AppModel,
     clientId: String? = null,
     onReply: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var path by remember(attachment.id) { mutableStateOf<String?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
     var viewer by remember(attachment.id) { mutableStateOf(false) }
+    var attachmentMenu by remember(attachment.id) { mutableStateOf(false) }
 
     LaunchedEffect(attachment.id, attachment.url) {
         if (attachment.url.isBlank()) {
@@ -941,6 +1061,7 @@ internal fun AttachmentView(
     }
 
     val localPath = path
+    Box {
     when {
         localPath == null && !failed -> Row(
             modifier = Modifier
@@ -1017,7 +1138,7 @@ internal fun AttachmentView(
                             .background(Color.Black.copy(alpha = 0.10f))
                             .combinedClickable(
                                 onClick = { viewer = true },
-                                onLongClick = { onReply?.invoke() },
+                                onLongClick = { attachmentMenu = true },
                             ),
                     )
                     if (painterState is coil.compose.AsyncImagePainter.State.Loading) {
@@ -1038,9 +1159,27 @@ internal fun AttachmentView(
                 ) { viewer = false }
             }
         }
-        attachment.isVideo -> key(localPath) { VideoAttachment(localPath, attachment, onReply) }
-        attachment.isAudio -> key(localPath) { AudioAttachment(localPath, onReply) }
-        else -> FileCard(attachment, localPath, context, model, onReply)
+        attachment.isVideo -> key(localPath) {
+            VideoAttachment(localPath, attachment, onLongPress = { attachmentMenu = true })
+        }
+        attachment.isAudio -> key(localPath) {
+            AudioAttachment(localPath, onLongPress = { attachmentMenu = true })
+        }
+        else -> FileCard(
+            attachment,
+            localPath,
+            context,
+            model,
+            onLongPress = { attachmentMenu = true },
+        )
+    }
+    AttachmentActionMenu(
+        expanded = attachmentMenu,
+        attachment = attachment,
+        onDismiss = { attachmentMenu = false },
+        onReply = onReply,
+        onDelete = onDelete,
+    )
     }
 }
 
@@ -1107,7 +1246,7 @@ private fun ImageViewerDialog(
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun VideoAttachment(path: String, attachment: Attachment, onReply: (() -> Unit)? = null) {
+private fun VideoAttachment(path: String, attachment: Attachment, onLongPress: (() -> Unit)? = null) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
     var thumbnail by remember(path) { mutableStateOf(VideoThumbnails.cached(path)) }
@@ -1130,7 +1269,7 @@ private fun VideoAttachment(path: String, attachment: Attachment, onReply: (() -
             .background(Color.Black.copy(alpha = 0.18f))
             .combinedClickable(
                 onClick = { playing = true },
-                onLongClick = { onReply?.invoke() },
+                onLongClick = { onLongPress?.invoke() },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -1346,7 +1485,7 @@ private fun VideoPlayerDialog(path: String, sourceUrl: String? = null, onDismiss
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun AudioAttachment(path: String, onReply: (() -> Unit)? = null) {
+private fun AudioAttachment(path: String, onLongPress: (() -> Unit)? = null) {
     val context = LocalContext.current
     var playing by remember { mutableStateOf(false) }
     val player = remember(path) {
@@ -1416,7 +1555,7 @@ private fun AudioAttachment(path: String, onReply: (() -> Unit)? = null) {
             .background(Color.Black.copy(alpha = 0.14f))
             .combinedClickable(
                 onClick = { toggle() },
-                onLongClick = { onReply?.invoke() },
+                onLongClick = { onLongPress?.invoke() },
             )
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1470,7 +1609,7 @@ private fun FileCard(
     path: String,
     context: Context,
     model: AppModel,
-    onReply: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var opening by remember(attachment.id) { mutableStateOf(false) }
@@ -1505,7 +1644,7 @@ private fun FileCard(
             .background(Color.Black.copy(alpha = 0.18f))
             .combinedClickable(
                 onClick = { open() },
-                onLongClick = { onReply?.invoke() },
+                onLongClick = { onLongPress?.invoke() },
             )
             .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically,

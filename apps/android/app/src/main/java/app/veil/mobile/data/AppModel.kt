@@ -649,7 +649,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         "durationMs" to item.durationMs,
                     )
                 }
-                val message = withTimeoutOrNull(10 * 60_000) {
+                // Large phone videos can take a long time on mobile data. The
+                // Rust core already has its own 2-hour transport timeout and a
+                // cancel flag, so keep this only as a last-resort watchdog.
+                val message = withTimeoutOrNull(30 * 60_000) {
                     call<Message>(
                         "message.uploadMany",
                         mapOf(
