@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import app.veil.mobile.ui.CallDemoScreen
+import app.veil.mobile.ui.CallSettingsDemoScreen
 import app.veil.mobile.ui.theme.VeilTheme
 
 /**
@@ -18,7 +19,11 @@ class DebugCallActivity : ComponentActivity() {
         val voicePage = intent.getIntExtra("voicePage", 0)
         setContent {
             VeilTheme {
-                CallDemoScreen(expanded = expanded, voicePage = voicePage)
+                if (voicePage > 0) {
+                    CallSettingsDemoScreen(page = voicePage)
+                } else {
+                    CallDemoScreen(expanded = expanded)
+                }
             }
         }
     }

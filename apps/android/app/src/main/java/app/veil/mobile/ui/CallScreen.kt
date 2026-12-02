@@ -1343,6 +1343,37 @@ fun CallDemoScreen(expanded: Boolean = false, voicePage: Int = 0) {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CallSettingsDemoScreen(page: Int) {
+    val context = LocalContext.current
+    val audio = remember {
+        CallAudioState(context.getSharedPreferences("veil-call", Context.MODE_PRIVATE))
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(DiscordSheet)
+            .statusBarsPadding(),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            BottomSheetDefaults.DragHandle(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(vertical = 10.dp),
+                width = 32.dp,
+                height = 4.dp,
+                color = Color.White.copy(alpha = 0.35f),
+            )
+            if (page == 2) {
+                VoiceProcessingPage(audio = audio, onBack = {})
+            } else {
+                VoiceSettingsPage(audio = audio, onProcessing = {})
+            }
+        }
+    }
+}
+
 @Composable
 fun CallVideo(track: VideoTrack?, eglContext: EglBase.Context?, revision: Int, modifier: Modifier = Modifier, mirror: Boolean = false) {
     val context = LocalContext.current
