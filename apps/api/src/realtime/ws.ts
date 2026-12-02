@@ -201,6 +201,16 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             const ids = await memberIds(frame.conversationId);
             await hub.deliver(ids.filter((id) => id !== userId), { t: "call.ring", call });
             hub.sendTo(client, { t: "call.ring", call });
+            void sendPush(ids.filter((id) => id !== userId), {
+              title: "Incoming Veil call",
+              body: `${displayNameSnapshot} is calling (${call.mode === "video" ? "video" : "voice"})`,
+              data: {
+                kind: "call",
+                callId: call.id,
+                conversationId: call.conversationId,
+              },
+              channel: "calls-v2",
+            });
             return;
           }
 

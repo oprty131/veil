@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CallStartInput } from "@veil/protocol";
 import { config, iceServers, sfuEnabled } from "../config.js";
 import type { Cache } from "../cache.js";
+import { one } from "../db/index.js";
 import { badRequest, parse } from "../errors.js";
 import { makeAuthenticate } from "../http/auth.js";
 import type { Hub } from "../realtime/hub.js";
@@ -18,6 +19,7 @@ import {
 } from "../services/calls.js";
 import { memberIds } from "../services/conversations.js";
 import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
+import { sendPush } from "../services/push.js";
 import { randomUUID } from "node:crypto";
 
 export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; hub: Hub }): void {
@@ -37,6 +39,22 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const call = await startCall(req.auth!.sub, input.conversationId, input.mode);
     const ids = await memberIds(input.conversationId);
     await deps.hub.deliver(ids.filter((id) => id !== req.auth!.sub), { t: "call.ring", call });
+    // Calls started through REST (the mobile clients) used to ring only on
+    // the live socket. A killed app therefore missed the call completely.
+    const caller = await one<{ display_name: string }>(
+      "select display_name from users where id = $1",
+      [req.auth!.sub],
+    );
+    void sendPush(ids.filter((id) => id !== req.auth!.sub), {
+      title: "Incoming Veil call",
+      body: `${caller?.display_name ?? "Someone"} is calling (${call.mode === "video" ? "video" : "voice"})`,
+      data: {
+        kind: "call",
+        callId: call.id,
+        conversationId: call.conversationId,
+      },
+      channel: "calls-v2",
+    });
     return call;
   });
 

@@ -48,5 +48,9 @@ class MainActivity : ComponentActivity() {
         val conversationId = intent?.getStringExtra("conversationId")?.takeIf { it.isNotBlank() } ?: return
         intent.removeExtra("conversationId")
         model.openConversation(conversationId)
+        // A call notification can be tapped while the process is already
+        // alive; the active-call recovery path lives in onStart, which does
+        // not run for a singleTask onNewIntent.
+        model.refreshActiveCall()
     }
 }

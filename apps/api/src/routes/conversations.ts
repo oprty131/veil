@@ -148,6 +148,24 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
         deps.hub.deliver(members.filter((uid) => uid !== req.auth!.sub), { t: "message.new", message }),
       ]);
       deps.hub.sendToUser(req.auth!.sub, { t: "message.new", message });
+
+      // Mobile clients post messages through REST, not the WebSocket. Push
+      // must be sent from this route too, otherwise notifications only worked
+      // while the app happened to keep its socket alive.
+      const sender = await one<{ display_name: string }>(
+        "select display_name from users where id = $1",
+        [req.auth!.sub],
+      );
+      void sendPush(members.filter((uid) => uid !== req.auth!.sub), {
+        title: sender?.display_name ?? "Veil",
+        body: messagePreview(message),
+        data: {
+          kind: "message",
+          conversationId: message.conversationId,
+          messageId: message.id,
+        },
+        channel: "messages-v2",
+      });
     }
     return { message, created };
   });

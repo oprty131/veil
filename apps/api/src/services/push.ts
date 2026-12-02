@@ -17,7 +17,13 @@ type ExpoMessage = {
  */
 export async function sendPush(
   userIds: string[],
-  payload: { title: string; body: string; data?: Record<string, unknown> },
+  payload: {
+    title: string;
+    body: string;
+    data?: Record<string, unknown>;
+    /** Android channel. Calls use a dedicated ringing channel. */
+    channel?: string;
+  },
 ): Promise<void> {
   if (!userIds.length) return;
   try {
@@ -158,7 +164,12 @@ async function fcmAccessToken(): Promise<{ token: string; project: string } | nu
 
 async function sendFcm(
   token: string,
-  payload: { title: string; body: string; data?: Record<string, unknown> },
+  payload: {
+    title: string;
+    body: string;
+    data?: Record<string, unknown>;
+    channel?: string;
+  },
 ): Promise<void> {
   const auth = await fcmAccessToken();
   if (!auth) return;
@@ -169,6 +180,8 @@ async function sendFcm(
     }
     data.title = payload.title.slice(0, 120);
     data.body = payload.body.slice(0, 400);
+    const channel = payload.channel === "calls-v2" ? "calls-v2" : "messages-v2";
+    const tag = data.callId || data.messageId || `${channel}-${Date.now()}`;
     const response = await fetch(
       `https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`,
       {
@@ -193,7 +206,8 @@ async function sendFcm(
               priority: "HIGH",
               ttl: "3600s",
               notification: {
-                channel_id: "messages-v2",
+                channel_id: channel,
+                tag,
                 click_action: "app.veil.OPEN_CONVERSATION",
                 icon: "ic_stat_veil",
                 sound: "default",
