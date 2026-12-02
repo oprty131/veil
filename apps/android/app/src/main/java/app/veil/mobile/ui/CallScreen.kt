@@ -362,6 +362,7 @@ private fun CallStageLayout(
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 24.dp),
                 ) {
+                    Spacer(Modifier.height(16.dp))
                     ControlsRow(
                         micEnabled = micEnabled,
                         cameraEnabled = cameraEnabled,
