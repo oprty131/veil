@@ -82,6 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -763,9 +764,17 @@ private fun SheetToggleRow(
             fontSize = 16.sp,
             modifier = Modifier.weight(1f),
         )
+        DiscordSwitch(checked, onCheckedChange)
+    }
+}
+
+@Composable
+private fun DiscordSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.scale(0.82f),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = DiscordBlurple,
@@ -1250,18 +1259,7 @@ private fun SettingsToggleRow(
                 Text(description, color = DiscordMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = DiscordBlurple,
-                checkedBorderColor = Color.Transparent,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = DiscordFaint,
-                uncheckedBorderColor = Color.Transparent,
-            ),
-        )
+        DiscordSwitch(checked, onCheckedChange)
     }
 }
 
