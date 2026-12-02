@@ -1,12 +1,13 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import http from "node:http";
 import { once } from "node:events";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
 import type { Server } from "../src/server.js";
+import { q } from "../src/db/index.js";
 
 const prefix = "t_" + Math.random().toString(36).slice(2, 8);
 let base = "";
@@ -685,4 +686,73 @@ test("safety: rejects bad input and unknown routes", async () => {
 
   const notFound = await fetch(base + "/v1/nope", { headers: { authorization: "Bearer nope" } });
   assert.equal(notFound.status, 404);
+});
+
+
+test("push: a REST message creates a high-importance FCM notification", async () => {
+  const alice = await api("/v1/auth/register", {
+    body: { username: prefix + "_pusha", password: "password-123", displayName: "Alice", device: device("iPhone") },
+  });
+  const bob = await api("/v1/auth/register", {
+    body: { username: prefix + "_pushb", password: "password-123", displayName: "Bob", device: device("Pixel") },
+  });
+  const conv = await api("/v1/conversations", {
+    token: alice.accessToken,
+    body: { kind: "direct", memberIds: [bob.user.id] },
+  });
+
+  const token = "fake-fcm-" + randomUUID();
+  await q(
+    "insert into push_tokens (token, user_id, device_id, platform) values ($1,$2,$3,$4)",
+    [token, bob.user.id, bob.deviceId, "android"],
+  );
+
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const previous = process.env.FCM_SERVICE_ACCOUNT_JSON;
+  process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    project_id: "veil-test",
+    client_email: "push@example.test",
+    private_key: privateKey,
+    token_uri: "https://oauth2.googleapis.com/token",
+  });
+
+  const realFetch = globalThis.fetch;
+  const sent: any[] = [];
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("oauth2.googleapis.com/token")) {
+      return new Response(JSON.stringify({ access_token: "test-token", expires_in: 3600 }), { status: 200 });
+    }
+    if (url.includes("/messages:send")) {
+      sent.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response(JSON.stringify({ name: "projects/veil-test/messages/1" }), { status: 200 });
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    const message = await api("/v1/conversations/" + conv.id + "/messages", {
+      token: alice.accessToken,
+      body: { clientId: randomUUID(), type: "text", body: { text: "hello push" } },
+    });
+    await waitFor(() => sent.length === 1, 6000, "FCM send");
+    const payload = sent[0].message;
+    assert.equal(payload.token, token);
+    assert.equal(payload.data.conversationId, conv.id);
+    assert.equal(payload.data.messageId, message.message.id);
+    assert.equal(payload.notification.title, "Alice");
+    assert.equal(payload.notification.body, "hello push");
+    assert.equal(payload.android.notification.channel_id, "messages-v2");
+    assert.equal(payload.android.priority, "HIGH");
+    assert.equal(payload.android.notification.tag, message.message.id);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (previous === undefined) delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+    else process.env.FCM_SERVICE_ACCOUNT_JSON = previous;
+    await q("delete from push_tokens where token = $1", [token]).catch(() => undefined);
+  }
 });
