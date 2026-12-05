@@ -373,7 +373,10 @@ private fun CallStageLayout(
     // the other person can still walk in.
     val waitingLong = connected && !remoteJoined && remoteState != null && elapsedSeconds >= 12
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(0.dp)
-    val targetPeek = if (dockVisible || sheetExpanded) 110.dp + navBottom else 0.dp
+    // Never animate the scaffold peek to zero: Material3 can briefly produce
+    // negative content padding while collapsing a bottom sheet, which crashed
+    // with "Bottom padding must be non-negative". A 1 dp sliver is invisible.
+    val targetPeek = if (dockVisible || sheetExpanded) 110.dp + navBottom else 1.dp
     val sheetColour by animateColorAsState(
         if (sheetExpanded) DiscordSheet else Color(0xFF17181C),
         animationSpec = tween(180),
