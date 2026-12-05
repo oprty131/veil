@@ -72,6 +72,9 @@ struct CallView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
             }
+            .opacity(showCallMenu ? 0 : 1)
+            .allowsHitTesting(!showCallMenu)
+            .animation(.easeInOut(duration: 0.18), value: showCallMenu)
             if showCallMenu {
                 menuOverlay
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -80,7 +83,7 @@ struct CallView: View {
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showCallMenu)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showDock {
+            if showDock, !showCallMenu {
                 dock
                     .padding(.horizontal, 8)
                     .padding(.bottom, 4)

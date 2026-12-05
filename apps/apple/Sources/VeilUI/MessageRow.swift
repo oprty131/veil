@@ -82,9 +82,9 @@ struct MessageRow: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
