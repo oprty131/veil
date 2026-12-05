@@ -98,6 +98,8 @@ import androidx.core.content.FileProvider
 import app.veil.mobile.core.Attachment
 import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.Message
+import app.veil.mobile.core.MessageBody
+import app.veil.mobile.core.User
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.ui.theme.VeilBorder
 import app.veil.mobile.ui.theme.VeilDanger
@@ -186,29 +188,31 @@ private fun mediaCardSize(attachment: Attachment): Pair<androidx.compose.ui.unit
  * layout so it has no reply swipe, edit, copy or delete affordances.
  */
 @Composable
-private fun CallLogMessage(message: Message) {
+private fun CallLogMessage(message: Message, peer: User?) {
     val raw = message.body.text?.takeIf { it.isNotBlank() } ?: "Call"
     val lower = raw.lowercase()
     val declined = lower.contains("declined")
     val missed = lower.contains("missed")
     val video = lower.contains("video")
-    val duration = raw.substringAfter(" · ", "").takeIf { it.isNotBlank() }
+    val parts = raw.split(" · ")
+    val completed = !declined && !missed
     val title = when {
         declined -> "Declined call"
         missed -> "Missed call"
-        raw.contains(" · ") -> raw.substringBefore(" · ")
+        completed -> "Call Ended"
         video -> "Video call"
         else -> "Voice call"
     }
+    val duration = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
     val subtitle = when {
         declined || missed -> if (video) "Video call" else "Audio call"
-        duration != null -> "Completed · $duration"
-        else -> "Completed"
+        duration != null -> "$duration — ${VeilFormat.callStamp(message.createdAt)}"
+        else -> VeilFormat.callStamp(message.createdAt)
     }
-    val accent = if (declined || missed) VeilDanger else VeilMint
+    val danger = declined || missed
+    val accent = if (danger) VeilDanger else VeilText
     val icon = when {
-        declined -> Icons.Outlined.CallEnd
-        missed -> Icons.Outlined.CallMissed
+        danger -> Icons.Outlined.CallEnd
         video -> Icons.Outlined.Videocam
         else -> Icons.Outlined.Call
     }
@@ -227,40 +231,41 @@ private fun CallLogMessage(message: Message) {
                 .clip(RoundedCornerShape(18.dp))
                 .background(
                     Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = 0.13f), VeilElevated.copy(alpha = 0.74f)),
+                        listOf(
+                            (if (danger) VeilDanger else Color.White).copy(alpha = 0.08f),
+                            VeilElevated.copy(alpha = 0.78f),
+                        ),
                     ),
                 )
-                .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
+                .border(1.dp, (if (danger) VeilDanger else Color.White).copy(alpha = 0.10f), RoundedCornerShape(18.dp))
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.12f)),
+                    .background(accent.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
                     title,
-                    color = VeilText,
-                    fontSize = 14.sp,
+                    color = if (danger) VeilDanger else VeilText,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = accent.copy(alpha = 0.9f), fontSize = 11.sp)
+                    Text(subtitle, color = VeilMuted, fontSize = 11.sp)
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                VeilFormat.clock(message.createdAt),
-                color = VeilMuted.copy(alpha = 0.7f),
-                fontSize = 10.sp,
-            )
+            if (peer != null) {
+                Spacer(Modifier.width(12.dp))
+                Avatar(peer.displayName, peer.avatarUrl, 40.dp)
+            }
         }
     }
 }
@@ -293,7 +298,7 @@ fun MessageBubble(
     // Call logs are system events, not editable chat messages. They get their
     // own centered card and skip the swipe/context-menu path entirely.
     if (message.type == "call" && !deleted) {
-        CallLogMessage(message)
+        CallLogMessage(message, conversation.peer(model.me))
         return
     }
 
@@ -1771,4 +1776,31 @@ fun openLocalFile(context: Context, path: String, mime: String) {
 /** Opens links in Veil's own in-app browser. */
 fun openInAppBrowser(context: Context, url: String) {
     app.veil.mobile.ui.BrowserActivity.open(context, url)
+}
+
+
+@Composable
+fun CallLogDemoScreen() {
+    val peer = User(id = "demo-peer", username = "8", displayName = "8", avatarUrl = null)
+    fun message(text: String, secondsAgo: Long): Message = Message(
+        id = "call-$secondsAgo",
+        seq = secondsAgo.toString(),
+        conversationId = "demo",
+        senderId = "demo-me",
+        type = "call",
+        body = MessageBody(text = text),
+        createdAt = java.time.Instant.now().minusSeconds(secondsAgo).toString(),
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(app.veil.mobile.ui.theme.VeilBackdrop)
+            .padding(horizontal = 8.dp, vertical = 16.dp),
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CallLogMessage(message("Voice call · 4m 12s", 360), peer)
+            CallLogMessage(message("Video call · 1m 03s", 86_400), peer)
+            CallLogMessage(message("Declined video call", 172_800), peer)
+        }
+    }
 }

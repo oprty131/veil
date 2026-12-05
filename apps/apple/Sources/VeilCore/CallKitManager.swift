@@ -111,6 +111,12 @@ public final class CallKitManager: NSObject, CXProviderDelegate {
         callUUIDs.removeAll()
         reportedIncoming.removeAll()
         activeCallId = nil
+        #if DEBUG
+        // XCUITests inject a call without registering it with CallKit; the
+        // simulator resets the provider on launch, which would otherwise wipe
+        // the fixture before the screenshot is taken.
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
+        #endif
         Task { @MainActor [weak self] in
             self?.model?.resetCallState()
         }

@@ -150,49 +150,55 @@ struct MessageRow: View {
         let missed = lower.contains("missed")
         let video = lower.contains("video")
         let parts = raw.components(separatedBy: " · ")
+        let completed = !declined && !missed
         let title: String = {
             if declined { return "Declined call" }
             if missed { return "Missed call" }
-            if parts.count > 1 { return parts[0] }
+            if completed { return "Call Ended" }
             return video ? "Video call" : "Voice call"
         }()
+        let duration = parts.count > 1 ? parts[1] : nil
         let subtitle: String = {
             if declined || missed { return video ? "Video call" : "Audio call" }
-            if parts.count > 1 { return "Completed · \(parts[1])" }
-            return "Completed"
+            if let duration, !duration.isEmpty { return "\(duration) — \(VeilFormat.callStamp(message.createdAt))" }
+            return VeilFormat.callStamp(message.createdAt)
         }()
-        let accent = declined || missed ? VeilTheme.danger : VeilTheme.mint
+        let danger = declined || missed
+        let accent = danger ? VeilTheme.danger : VeilTheme.text
         let symbol: String = {
-            if declined || missed { return "phone.down.fill" }
+            if danger { return "phone.down.fill" }
             return video ? "video.fill" : "phone.fill"
         }()
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(accent)
-                .frame(width: 34, height: 34)
-                .background(accent.opacity(0.12), in: Circle())
+                .frame(width: 40, height: 40)
+                .background(accent.opacity(0.10), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(VeilTheme.text)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(danger ? VeilTheme.danger : VeilTheme.text)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(accent.opacity(0.9))
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
                 }
             }
             Spacer(minLength: 10)
-            Text(VeilFormat.clock(message.createdAt))
-                .font(.system(size: 9, design: .rounded))
-                .foregroundStyle(VeilTheme.muted.opacity(0.7))
+            if let peer = conversation.peer(me: model.me) {
+                AvatarView(name: peer.displayName, url: peer.avatarUrl, size: 40)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 330)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 360)
         .background(
             LinearGradient(
-                colors: [accent.opacity(0.13), VeilTheme.elevated.opacity(0.74)],
+                colors: [
+                    (danger ? VeilTheme.danger : Color.white).opacity(0.08),
+                    VeilTheme.elevated.opacity(0.78),
+                ],
                 startPoint: .leading,
                 endPoint: .trailing
             ),
@@ -200,7 +206,7 @@ struct MessageRow: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(accent.opacity(0.24), lineWidth: 1)
+                .stroke((danger ? VeilTheme.danger : Color.white).opacity(0.10), lineWidth: 1)
         )
         .frame(maxWidth: .infinity)
         // Call logs sit slightly toward the sender's side instead of looking

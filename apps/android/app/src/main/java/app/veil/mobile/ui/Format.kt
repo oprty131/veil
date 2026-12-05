@@ -14,6 +14,7 @@ object VeilFormat {
     private val weekdayFormatter = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
     private val shortFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
     private val dayFormatter = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault())
+    private val callStampFormatter = DateTimeFormatter.ofPattern("M/d/yy, h:mm a", Locale.getDefault())
 
     fun instant(iso: String?): Instant? = iso?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
@@ -26,6 +27,9 @@ object VeilFormat {
         if (zoned.toLocalDate().isAfter(today.minusDays(6))) return zoned.format(weekdayFormatter)
         return zoned.format(shortFormatter)
     }
+
+    fun callStamp(iso: String): String =
+        instant(iso)?.atZone(ZoneId.systemDefault())?.format(callStampFormatter) ?: ""
 
     fun dayLabel(iso: String): String {
         val zoned = instant(iso)?.atZone(ZoneId.systemDefault()) ?: return ""

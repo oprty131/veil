@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import app.veil.mobile.ui.CallDemoScreen
+import app.veil.mobile.ui.CallLogDemoScreen
 import app.veil.mobile.ui.CallSettingsDemoScreen
 import app.veil.mobile.ui.StartCallDemoScreen
 import app.veil.mobile.ui.theme.VeilTheme
@@ -55,8 +56,11 @@ class CallSheetScreenshotTest {
     fun startCallPrompt() = capture("05-start-call-prompt.png") { StartCallDemoScreen() }
 
     @Test(timeout = 120_000)
-    fun voiceSettings() = capture("06-voice-settings.png") { CallSettingsDemoScreen(page = 1) }
+    fun callLog() = capture("06-call-log.png") { CallLogDemoScreen() }
 
     @Test(timeout = 120_000)
-    fun voiceSettingsScrolled() = capture("07-voice-settings-scrolled.png") { CallSettingsDemoScreen(page = 2) }
+    fun voiceSettings() = capture("07-voice-settings.png") { CallSettingsDemoScreen(page = 1) }
+
+    @Test(timeout = 120_000)
+    fun voiceSettingsScrolled() = capture("08-voice-settings-scrolled.png") { CallSettingsDemoScreen(page = 2) }
 }

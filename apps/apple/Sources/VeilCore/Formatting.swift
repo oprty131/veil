@@ -34,6 +34,12 @@ public enum VeilFormat {
         formatter.dateFormat = "EEEE, MMMM d"
         return formatter
     }()
+    private static let callStampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d/yy, h:mm a"
+        return formatter
+    }()
+    private static let callStampCache = NSCache<NSString, NSString>()
 
     private final class DateBox {
         let value: Date
@@ -77,6 +83,15 @@ public enum VeilFormat {
             value = monthDayFormatter.string(from: date)
         }
         shortCache.setObject(value as NSString, forKey: key)
+        return value
+    }
+
+    public static func callStamp(_ iso: String) -> String {
+        let key = iso as NSString
+        if let hit = callStampCache.object(forKey: key) { return hit as String }
+        guard let date = date(iso) else { return "" }
+        let value = callStampFormatter.string(from: date)
+        callStampCache.setObject(value as NSString, forKey: key)
         return value
     }
 
