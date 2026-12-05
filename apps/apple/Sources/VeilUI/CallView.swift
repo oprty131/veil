@@ -141,7 +141,7 @@ struct CallView: View {
                     )
                     .environmentObject(model)
                 }
-                .frame(height: proxy.size.height * 0.92)
+                .frame(height: proxy.size.height * 0.98)
                 .background(Color(hex: 0x1E1F22))
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .offset(y: menuDrag)
