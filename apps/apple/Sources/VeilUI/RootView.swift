@@ -61,6 +61,7 @@ public struct RootView: View {
                         .zIndex(3)
                 }
             }
+            .animation(.spring(response: 0.35, dampingFraction: 0.86), value: model.inAppBanner?.id)
         case .failed(let message):
             VStack(spacing: 16) {
                 Text("Veil could not start")

@@ -244,7 +244,8 @@ struct ComposerView: View {
         if model.editing != nil { return "Edit message" }
         if !pending.isEmpty { return "Add a caption…" }
         if model.replyingTo != nil { return "Reply" }
-        return "Message \(conversation.displayTitle(me: model.me))"
+        let handle = conversation.peer(me: model.me)?.username
+        return handle.map { "Message @\($0)" } ?? "Message"
     }
 
     private var canSend: Bool {

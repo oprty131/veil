@@ -400,7 +400,7 @@ fun Composer(model: AppModel) {
                             model.editing != null -> "Edit message"
                             pending.isNotEmpty() -> "Add a caption…"
                             model.replyingTo != null -> "Reply"
-                            else -> "Message"
+                            else -> model.selectedConversation?.peer(model.me)?.username?.let { "Message @$it" } ?: "Message"
                         },
                         color = VeilMuted,
                         fontSize = 13.sp,
