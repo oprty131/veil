@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
@@ -328,7 +329,12 @@ private fun CallStageLayout(
     // the other person can still walk in.
     val waitingLong = connected && !remoteJoined && elapsedSeconds >= 12
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val targetPeek = if (dockVisible || sheetExpanded) 118.dp + navBottom else 0.dp
+    val targetPeek = if (dockVisible || sheetExpanded) 110.dp + navBottom else 0.dp
+    val sheetColour by animateColorAsState(
+        if (sheetExpanded) DiscordSheet else Color(0xFF17181C),
+        animationSpec = tween(180),
+        label = "call-sheet-colour",
+    )
     val peek by animateDpAsState(
         targetValue = targetPeek,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
@@ -399,7 +405,7 @@ private fun CallStageLayout(
         scaffoldState = scaffoldState,
         sheetPeekHeight = peek,
         sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-        sheetContainerColor = DiscordSheet,
+        sheetContainerColor = sheetColour,
         sheetContentColor = DiscordText,
         sheetDragHandle = {
             BottomSheetDefaults.DragHandle(
@@ -443,7 +449,7 @@ private fun CallStageLayout(
                         SheetDivider()
                         SheetActionRow(
                             label = "Show Chat",
-                            icon = Icons.Filled.People,
+                            icon = Icons.Filled.ChatBubble,
                             onClick = { expandSheet() },
                         )
                     }
@@ -477,7 +483,7 @@ private fun CallStageLayout(
                         SheetToggleRow(
                             label = "Show My Own Camera",
                             icon = Icons.Filled.Person,
-                            checked = cameraEnabled && showMyCamera,
+                            checked = showMyCamera,
                             onCheckedChange = {
                                 showMyCamera = it
                                 if (cameraEnabled != it) onToggleCamera()
@@ -512,19 +518,16 @@ private fun CallStageLayout(
                         Spacer(Modifier.weight(1f))
                         Text("Learn More", color = Color(0xFF00A8FC), fontSize = 13.sp)
                     }
-                    Text(
-                        "Voice & Video Settings",
-                        color = DiscordText,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(DiscordCard)
-                            .clickable { showVoiceSettings = true }
-                            .padding(horizontal = 14.dp, vertical = 16.dp),
-                    )
+                    Spacer(Modifier.height(16.dp))
+                    SheetGroup {
+                        SheetActionRow(
+                            label = "Voice & Video Settings",
+                            description = "Adjust your personal voice & video settings",
+                            icon = Icons.Filled.Settings,
+                            chevron = true,
+                            onClick = { showVoiceSettings = true },
+                        )
+                    }
                     Spacer(Modifier.height(18.dp))
 
                     SettingsSectionLabel("For Developers")
@@ -546,19 +549,6 @@ private fun CallStageLayout(
                             icon = Icons.Filled.Build,
                             checked = debugOverlay,
                             onCheckedChange = { debugOverlay = it },
-                        )
-                        SheetDivider()
-                        SheetToggleRow(
-                            label = "Developer Activity Shelf",
-                            icon = Icons.Filled.Build,
-                            checked = debugShelf,
-                            onCheckedChange = { debugShelf = it },
-                        )
-                        SheetDivider()
-                        SheetActionRow(
-                            label = "Open Debug Panel",
-                            icon = Icons.Filled.Build,
-                            onClick = { showDebugPanel = true },
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -796,7 +786,7 @@ private fun CallTopBar(
         CallRoundButton(
             icon = Icons.Filled.VolumeUp,
             label = if (speakerOn) "Switch to earpiece" else "Switch to speaker",
-            active = !speakerOn,
+            active = false,
             onClick = onToggleSpeaker,
         )
         CallRoundButton(
@@ -1066,10 +1056,6 @@ private fun CallDock(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF17181C))
-            .border(1.dp, Color.White.copy(alpha = 0.045f), RoundedCornerShape(20.dp))
             .padding(horizontal = 9.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -1092,9 +1078,9 @@ private fun CallDock(
             onClick = onToggleScreenShare,
         )
         DockButton(
-            icon = if (deafened || !speakerOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeUp,
+            icon = Icons.Filled.VolumeUp,
             label = if (speakerOn) "Switch to earpiece" else "Switch to speaker",
-            active = !speakerOn || deafened,
+            active = deafened,
             onClick = onToggleSpeaker,
         )
         DockButton(
@@ -1399,7 +1385,7 @@ private fun VoiceSettingsPage(
             previewVolume ?: (((audioManager?.getStreamVolume(AudioManager.STREAM_VOICE_CALL) ?: 1).toFloat() / maxVolume).coerceIn(0f, 1f)),
         )
     }
-    var autoSensitivity by remember { mutableStateOf(false) }
+    var autoSensitivity by remember { mutableStateOf(true) }
     val scroll = rememberScrollState()
 
     LaunchedEffect(Unit) {

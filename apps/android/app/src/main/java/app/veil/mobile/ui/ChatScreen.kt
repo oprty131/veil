@@ -506,6 +506,16 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
 }
 
 @Composable
+fun StartCallDemoScreen() {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFF101114)),
+        contentAlignment = Alignment.Center,
+    ) {
+        StartCallDialog(mode = "audio", onStart = {}, onDismiss = {})
+    }
+}
+
+@Composable
 private fun StartCallDialog(mode: String, onStart: () -> Unit, onDismiss: () -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
