@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import LiveKitWebRTC
 import QuartzCore
 #if os(iOS)
@@ -10,21 +11,42 @@ struct CallView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openURL) private var openURL
     @State private var deafened = false
-    @State private var noiseSuppression = true
     @State private var showNonVideo = true
     @State private var showMyCamera = true
     @State private var showCallMenu = false
     @State private var showBroadcastPicker = false
+    @State private var showDock = true
+    @State private var now = Date()
+
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var title: String { model.selectedConversation?.displayTitle(me: model.me) ?? "Veil call" }
     private var peer: User? { model.selectedConversation?.peer(me: model.me) }
     private var connected: Bool { model.callStatus == "connected" }
+    private var remoteJoined: Bool {
+        guard let me = model.me, let call = model.activeCall else { return false }
+        return call.participants.first(where: { $0.userId != me })?.state == "joined"
+    }
+    private var participantCount: Int {
+        max(2, model.activeCall?.participants.count ?? model.selectedConversation?.members.count ?? 2)
+    }
+
+    private var started: Date? {
+        let value = model.activeCall?.startedAt ?? model.activeCall?.createdAt
+        guard let value else { return nil }
+        return ISO8601DateFormatter().date(from: value)
+    }
+    private var elapsed: Int {
+        guard let started else { return 0 }
+        return max(0, Int(now.timeIntervalSince(started)))
+    }
+    private var waitingLong: Bool { connected && !remoteJoined && elapsed >= 12 }
 
     var body: some View {
         let _ = model.callRevision
         let remote = model.callController.remoteVideoTracks
         ZStack {
-            Color(red: 0.025, green: 0.022, blue: 0.04).ignoresSafeArea()
+            Color(red: 0.055, green: 0.059, blue: 0.071).ignoresSafeArea()
             VStack(spacing: 0) {
                 header
                 if model.screenSharing {
@@ -35,12 +57,24 @@ struct CallView: View {
                         .padding(.vertical, 5)
                         .background(VeilTheme.mint, in: Capsule())
                         .padding(.bottom, 6)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
                 stage(remote: remote)
-                controls
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
             }
         }
-        .transition(.opacity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showDock {
+                dock
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.36, dampingFraction: 0.88), value: showDock)
+        .animation(.easeInOut(duration: 0.18), value: model.screenSharing)
+        .onReceive(ticker) { now = $0 }
         .onChange(of: model.screenSharing) { sharing in
             if sharing { showBroadcastPicker = true }
         }
@@ -48,172 +82,362 @@ struct CallView: View {
         .sheet(isPresented: $showCallMenu) {
             CallMenuSheet(
                 deafened: $deafened,
-                noiseSuppression: $noiseSuppression,
                 showNonVideo: $showNonVideo,
                 showMyCamera: $showMyCamera
             )
-            .presentationDetents([.medium, .large])
+            .environmentObject(model)
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+            .presentationCornerRadius(26)
+            .presentationBackground(Color(red: 0.118, green: 0.122, blue: 0.133))
+            .onDisappear { showDock = true }
         }
     }
 
     private var header: some View {
-        HStack(spacing: 11) {
-            VeilLogo(size: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                    .foregroundStyle(VeilTheme.text)
-                Text(statusText)
-                    .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(connected ? VeilTheme.mint : VeilTheme.muted)
+        HStack(spacing: 8) {
+            callCircleButton("chevron.down", label: "Hide call controls") {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { showDock.toggle() }
             }
-            Spacer()
-            Button { showCallMenu = true } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(VeilTheme.muted)
-                    .frame(width: 34, height: 34)
-                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+            Button {
+                showCallMenu = true
+            } label: {
+                HStack(spacing: 7) {
+                    ZStack(alignment: .leading) {
+                        AvatarView(name: peer?.displayName ?? title, url: peer?.avatarUrl, size: 23)
+                            .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
+                        if let me = model.currentUser {
+                            AvatarView(name: me.displayName, url: me.avatarUrl, size: 23)
+                                .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
+                                .offset(x: 12)
+                        }
+                    }
+                    .frame(width: 39, alignment: .leading)
+                    Text("\(participantCount)")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0xF2F3F5))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xB5BAC1))
+                    if connected, elapsed > 0 {
+                        Text(clock(elapsed))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(hex: 0xB5BAC1))
+                            .monospacedDigit()
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.075), in: Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Open call menu")
+            Spacer(minLength: 0)
+            callCircleButton(deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                             label: deafened ? "Undeafen" : "Deafen") {
+                setDeafened(!deafened)
+            }
+            callCircleButton("bubble.left.fill", label: "Open call chat") {
+                showCallMenu = true
+            }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
         .padding(.bottom, 8)
     }
 
-    private var statusText: String {
-        switch model.callStatus {
-        case "starting": return "Starting secure call…"
-        case "connecting": return "Connecting to the media server…"
-        case "reconnecting": return "Reconnecting…"
-        case "failed": return "Call could not connect"
-        case "ending": return "Ending…"
-        case "disconnected": return "Call ended"
-        case "connected": return model.activeCall?.mode == "video" ? "Video call · Veil" : "Voice call · Veil"
-        default: return "Secure call"
-        }
-    }
-
+    @ViewBuilder
     private func stage(remote: [(String, LKRTCVideoTrack)]) -> some View {
-        ZStack {
-            if let first = remote.first {
-                VeilVideoView(track: first.1)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                VStack {
-                    Spacer()
-                    HStack {
-                        Text(first.0)
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(VeilTheme.text)
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(.black.opacity(0.45), in: Capsule())
-                        Spacer()
-                    }
-                }
-                .padding(16)
-            } else {
-                VStack(spacing: 16) {
-                    AvatarView(name: title, url: peer?.avatarUrl, size: 96)
-                    Text(connected ? "Connected" : "Joining the room")
-                        .font(.system(.title2, design: .rounded, weight: .semibold))
-                        .foregroundStyle(VeilTheme.text)
-                    Text(model.activeCall?.mode == "video" ? "Camera is off or waiting for video" : "Voice is encrypted in transit")
-                        .font(.system(.caption, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted)
-                    if let error = model.callError {
-                        Text(error)
-                            .font(.system(size: 11, design: .rounded))
-                            .foregroundStyle(Color(red: 1, green: 0.6, blue: 0.65))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 36)
-                    }
-                }
-            }
-
-            if model.cameraEnabled, showMyCamera, let local = model.callController.localCameraTrack {
-                VStack {
-                    HStack {
-                        Spacer()
-                        VeilVideoView(track: local, mirror: true)
-                            .frame(width: 108, height: 156)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(VeilTheme.border, lineWidth: 1))
-                            .padding(.top, 12).padding(.trailing, 12)
-                    }
-                    Spacer()
-                }
+        if waitingLong {
+            aloneStage
+        } else {
+            VStack(spacing: 9) {
+                let first = remote.first
+                CallTile(
+                    name: first?.0 ?? peer?.displayName ?? title,
+                    avatarURL: peer?.avatarUrl,
+                    video: first?.1,
+                    joined: remoteJoined || !remote.isEmpty,
+                    isSelf: false,
+                    micMuted: false,
+                    subtitle: remoteJoined || !remote.isEmpty ? nil : "Ringing…",
+                    onTap: toggleDock
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                CallTile(
+                    name: model.currentUser?.displayName ?? "You",
+                    avatarURL: model.currentUser?.avatarUrl,
+                    video: showMyCamera ? model.callController.localCameraTrack : nil,
+                    joined: true,
+                    isSelf: true,
+                    micMuted: !model.micEnabled,
+                    subtitle: nil,
+                    mirror: true,
+                    onTap: toggleDock
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 12)
     }
 
-    private var controls: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                roundControl(
-                    icon: model.cameraEnabled ? "video.fill" : "video.slash.fill",
-                    label: model.cameraEnabled ? "Camera" : "Camera off",
-                    active: model.cameraEnabled
-                ) { model.toggleCamera() }
-                roundControl(
-                    icon: deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    label: "Speaker",
-                    active: !deafened
-                ) { deafened.toggle() }
-                roundControl(
-                    icon: model.micEnabled ? "mic.fill" : "mic.slash.fill",
-                    label: model.micEnabled ? "Mute" : "Unmute",
-                    active: model.micEnabled
-                ) { model.toggleMicrophone() }
-                roundControl(
-                    icon: model.screenSharing ? "rectangle.on.rectangle.slash" : "rectangle.on.rectangle",
-                    label: model.screenSharing ? "Stop" : "Share",
-                    active: model.screenSharing
-                ) { model.toggleScreenShare() }
-                Spacer(minLength: 2)
-                Button { Task { await model.endCall() } } label: {
-                    Image(systemName: "phone.down.fill")
-                        .font(.system(size: 21, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 54, height: 54)
-                        .background(Color(red: 1, green: 0.30, blue: 0.36), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("End call")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
+    private var aloneStage: some View {
+        VStack(spacing: 0) {
+            CallTile(
+                name: model.currentUser?.displayName ?? "You",
+                avatarURL: model.currentUser?.avatarUrl,
+                video: showMyCamera ? model.callController.localCameraTrack : nil,
+                joined: true,
+                isSelf: true,
+                micMuted: !model.micEnabled,
+                subtitle: nil,
+                mirror: true,
+                onTap: toggleDock
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            .padding(.bottom, 18)
+            Spacer(minLength: 16)
+            HStack(spacing: 22) {
+                AvatarView(name: model.currentUser?.displayName ?? "You",
+                           url: model.currentUser?.avatarUrl, size: 68)
+                AvatarView(name: peer?.displayName ?? title, url: peer?.avatarUrl, size: 68)
+                    .saturation(0)
+            }
+            .padding(.bottom, 22)
+            Text("You're alone in this call.")
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color(hex: 0xF2F3F5))
+                .multilineTextAlignment(.center)
+            Text("\(peer?.displayName ?? title) can still join anytime while you are here.")
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(Color(hex: 0xB5BAC1))
+                .multilineTextAlignment(.center)
+                .padding(.top, 5)
+            Spacer(minLength: 20)
         }
-        .background(
-            LinearGradient(colors: [Color(red: 0.20, green: 0.16, blue: 0.17),
-                                    Color(red: 0.13, green: 0.11, blue: 0.12)],
-                           startPoint: .top, endPoint: .bottom)
+    }
+
+    private var dock: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.35))
+                .frame(width: 34, height: 4)
+                .padding(.top, 6)
+                .padding(.bottom, 7)
+            CallDock(
+                micEnabled: model.micEnabled,
+                cameraEnabled: model.cameraEnabled,
+                screenSharing: model.screenSharing,
+                deafened: deafened,
+                onToggleMic: { model.toggleMicrophone() },
+                onToggleCamera: { model.toggleCamera() },
+                onToggleDeafen: { setDeafened(!deafened) },
+                onToggleScreenShare: { model.toggleScreenShare() },
+                onEndCall: { Task { await model.endCall() } }
+            )
+        }
+        .background(Color(hex: 0x17181C), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .stroke(Color.white.opacity(0.045), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .gesture(
+            DragGesture(minimumDistance: 12)
+                .onEnded { value in
+                    if value.translation.height < -24 { showCallMenu = true }
+                    else if value.translation.height > 24 { withAnimation { showDock = false } }
+                }
         )
     }
 
-    private func roundControl(icon: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        VStack(spacing: 4) {
-            Button(action: action) {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(active ? Color(hex: 0x0B0714) : VeilTheme.text)
-                    .frame(width: 48, height: 48)
-                    .background(active ? Color.white : Color.white.opacity(0.12), in: Circle())
-            }
-            .buttonStyle(.plain)
-            Text(label)
-                .font(.system(size: 8, weight: .medium, design: .rounded))
-                .foregroundStyle(VeilTheme.muted)
-        }
-        .frame(width: 56)
+    private func toggleDock() {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { showDock.toggle() }
     }
 
+    private func setDeafened(_ value: Bool) {
+        guard value != deafened else { return }
+        deafened = value
+        if value, model.micEnabled { model.toggleMicrophone() }
+    }
+
+    private func callCircleButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(hex: 0xF2F3F5))
+                .frame(width: 38, height: 38)
+                .background(Color.white.opacity(0.075), in: Circle())
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func clock(_ seconds: Int) -> String {
+        let total = max(0, seconds)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct ScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+private struct CallTile: View {
+    let name: String
+    let avatarURL: String?
+    let video: LKRTCVideoTrack?
+    let joined: Bool
+    let isSelf: Bool
+    let micMuted: Bool
+    let subtitle: String?
+    var mirror = false
+    let onTap: () -> Void
+
+    private var hue: Double { Double(VeilFormat.hue(name)) / 360 }
+    private var bright: Bool { joined || isSelf }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(hue: hue, saturation: bright ? 0.30 : 0.05, brightness: bright ? 0.52 : 0.25),
+                    Color(hue: hue, saturation: bright ? 0.34 : 0.04, brightness: bright ? 0.32 : 0.15),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            if let video {
+                VeilVideoView(track: video, mirror: mirror)
+            } else {
+                if !isSelf && !joined {
+                    PulsingCallRing()
+                        .frame(width: 126, height: 126)
+                }
+                Group {
+                    if !isSelf && !joined {
+                        ShakingAvatar(name: name, url: avatarURL, size: 104)
+                    } else {
+                        AvatarView(name: name, url: avatarURL, size: 104)
+                    }
+                }
+            }
+            VStack {
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: micMuted ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(micMuted ? Color(hex: 0xFF7A85) : Color(hex: 0xB5BAC1))
+                    Text(name)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0xEDEEF0))
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(Color(hex: 0xB5BAC1))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.36), in: Capsule())
+                .padding(.bottom, 14)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onTapGesture(perform: onTap)
+    }
+}
+
+private struct ShakingAvatar: View {
+    let name: String
+    let url: String?
+    let size: CGFloat
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)
+            let active = t > 0.6 && t < 1.06
+            let phase = active ? (t - 0.6) / 0.46 : 0
+            let x = active ? Foundation.sin(phase * .pi * 5) * 5 : 0
+            let tilt = active ? Foundation.sin(phase * .pi * 4) * 2.2 : 0
+            AvatarView(name: name, url: url, size: size)
+                .saturation(0)
+                .offset(x: x)
+                .rotationEffect(.degrees(tilt))
+        }
+    }
+}
+
+private struct PulsingCallRing: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let pulse = 0.92 + 0.12 * (0.5 + 0.5 * Foundation.sin(t * 2.2))
+            Circle()
+                .stroke(Color.white.opacity(0.10 + 0.10 * (0.5 + 0.5 * Foundation.sin(t * 2.2))), lineWidth: 2)
+                .scaleEffect(pulse)
+        }
+    }
+}
+
+private struct CallDock: View {
+    let micEnabled: Bool
+    let cameraEnabled: Bool
+    let screenSharing: Bool
+    let deafened: Bool
+    let onToggleMic: () -> Void
+    let onToggleCamera: () -> Void
+    let onToggleDeafen: () -> Void
+    let onToggleScreenShare: () -> Void
+    let onEndCall: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            dockButton(cameraEnabled ? "video.fill" : "video.slash.fill",
+                       label: cameraEnabled ? "Turn camera off" : "Turn camera on",
+                       action: onToggleCamera)
+            dockButton(micEnabled ? "mic.fill" : "mic.slash.fill",
+                       label: micEnabled ? "Mute microphone" : "Unmute microphone",
+                       tint: micEnabled ? Color(hex: 0xF2F3F5) : Color(hex: 0xFF6B75),
+                       background: micEnabled ? Color.clear : Color(hex: 0xF23F43).opacity(0.18),
+                       action: onToggleMic)
+            dockButton(screenSharing ? "rectangle.on.rectangle.slash" : "rectangle.on.rectangle",
+                       label: screenSharing ? "Stop sharing screen" : "Share your screen",
+                       tint: screenSharing ? Color(hex: 0xAAB4FF) : Color(hex: 0xF2F3F5),
+                       background: screenSharing ? Color(hex: 0x5865F2).opacity(0.22) : Color.clear,
+                       action: onToggleScreenShare)
+            dockButton(deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                       label: deafened ? "Undeafen" : "Deafen",
+                       tint: deafened ? Color(hex: 0xAAB4FF) : Color(hex: 0xF2F3F5),
+                       background: deafened ? Color(hex: 0x5865F2).opacity(0.22) : Color.clear,
+                       action: onToggleDeafen)
+            dockButton("phone.down.fill", label: "End call", filled: true, action: onEndCall)
+        }
+        .padding(9)
+    }
+
+    private func dockButton(_ icon: String,
+                            label: String,
+                            tint: Color = Color(hex: 0xF2F3F5),
+                            background: Color = .clear,
+                            filled: Bool = false,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(filled ? .white : tint)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(filled ? Color(hex: 0xF23F43) : background,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityLabel(label)
+    }
 }
 
 #if os(iOS)
@@ -271,84 +495,477 @@ private struct SystemBroadcastPicker: UIViewRepresentable {
 #endif
 
 private struct CallMenuSheet: View {
+    @EnvironmentObject private var model: AppModel
     @Binding var deafened: Bool
-    @Binding var noiseSuppression: Bool
     @Binding var showNonVideo: Bool
     @Binding var showMyCamera: Bool
 
+    @State private var noiseMode = "none"
+    @State private var showVoiceSettings = false
+    @State private var debugOverlay = false
+
+    private let text = Color(hex: 0xF2F3F5)
+    private let muted = Color(hex: 0xB5BAC1)
+    private let card = Color(hex: 0x2B2D31)
+    private let blurple = Color(hex: 0x5865F2)
+
     var body: some View {
-        VStack(spacing: 0) {
-            Text("Call menu")
-                .font(.system(.headline, design: .rounded, weight: .semibold))
-                .foregroundStyle(VeilTheme.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 6)
-            Text("Voice and video settings")
-                .font(.system(size: 11, design: .rounded))
-                .foregroundStyle(VeilTheme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
-            Divider().overlay(VeilTheme.border)
-            // Discord-style sheet: it opens at medium height and scrolls when
-            // the device is short or the list grows.
-            ScrollView {
-                VStack(spacing: 0) {
-                    menuToggle("Deafen", icon: "headphones", isOn: $deafened)
-                    menuToggle("Noise Suppression", icon: "waveform", isOn: $noiseSuppression)
-                    menuToggle("Show Non-Video Participants", icon: "person.2.fill", isOn: $showNonVideo)
-                    menuToggle("Show My Camera", icon: "video.fill", isOn: $showMyCamera)
+        ScrollView {
+            VStack(spacing: 0) {
+                CallDock(
+                    micEnabled: model.micEnabled,
+                    cameraEnabled: model.cameraEnabled,
+                    screenSharing: model.screenSharing,
+                    deafened: deafened,
+                    onToggleMic: { model.toggleMicrophone() },
+                    onToggleCamera: { model.toggleCamera() },
+                    onToggleDeafen: {
+                        deafened.toggle()
+                        if deafened, model.micEnabled { model.toggleMicrophone() }
+                    },
+                    onToggleScreenShare: { model.toggleScreenShare() },
+                    onEndCall: { Task { await model.endCall() } }
+                )
+                .padding(.horizontal, 8)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+
+                callGroup {
+                    callActionRow("Activities", icon: "square.grid.2x2.fill")
+                    callDivider
+                    callActionRow("Show Chat", icon: "bubble.left.fill")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.bottom, 16)
+
+                callSectionLabel("Voice & Video Settings")
+                callGroup {
+                    callToggleRow("Deafen", icon: "headphones", subtitle: "Disables all sound", isOn: $deafened)
+                    callDivider
+                    callActionRow("Change Audio Output", icon: "speaker.wave.2.fill", chevron: true)
+                    callDivider
+                    callToggleRow(
+                        "Only Show Videos",
+                        icon: "video.fill",
+                        subtitle: "We won't show non-video participants",
+                        isOn: Binding(
+                            get: { !showNonVideo },
+                            set: { showNonVideo = !$0 }
+                        )
+                    )
+                    callDivider
+                    callToggleRow(
+                        "Show My Own Camera",
+                        icon: "person.crop.square.fill",
+                        isOn: Binding(
+                            get: { showMyCamera },
+                            set: { value in
+                                showMyCamera = value
+                                if model.cameraEnabled != value { model.toggleCamera() }
+                            }
+                        )
+                    )
+                }
+                .padding(.bottom, 16)
+
+                callSectionLabel("Noise Suppression")
+                callGroup {
+                    callRadioRow("Krisp", value: "krisp")
+                    callDivider
+                    callRadioRow("Standard", value: "standard")
+                    callDivider
+                    callRadioRow("None", value: "none")
+                }
+                Text("A non-standard iOS microphone mode is active. If you prefer to use one of Discord's noise suppression options, select the standard microphone mode in your system settings.")
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(muted)
+                    .padding(.top, 8)
+                HStack {
+                    Text("krisp")
+                        .font(.system(size: 30, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x8B5CF6))
+                    Spacer()
+                    Text("Learn More")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x00A8FC))
+                }
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+
+                Button {
+                    showVoiceSettings = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(text)
+                            .frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Voice & Video Settings")
+                                .font(.system(size: 15, weight: .medium, design: .rounded))
+                                .foregroundStyle(text)
+                            Text("Adjust your personal voice & video settings")
+                                .font(.system(size: 12, design: .rounded))
+                                .foregroundStyle(muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 16)
+
+                callSectionLabel("For Developers")
+                callGroup {
+                    Button { Task { await model.endCall() } } label: {
+                        callRowLabel("Leave Activity", icon: "xmark", chevron: false)
+                    }
+                    .buttonStyle(.plain)
+                    callDivider
+                    ShareLink(item: diagnostics) {
+                        callRowLabel("Share Activity Logs", icon: "wrench.and.screwdriver.fill", chevron: false)
+                    }
+                    .buttonStyle(.plain)
+                    callDivider
+                    callToggleRow("Show Activity Debug Overlay", icon: "wrench.and.screwdriver.fill", isOn: $debugOverlay)
+                }
+                .padding(.bottom, 30)
             }
-            .scrollIndicators(.visible)
+            .padding(.horizontal, 16)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .scrollIndicators(.hidden)
+        .background(Color(hex: 0x1E1F22))
+        .sheet(isPresented: $showVoiceSettings) {
+            VoiceSettingsView()
+                .environmentObject(model)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(26)
+                .presentationBackground(Color(hex: 0x1E1F22))
+        }
     }
 
-    private func menuToggle(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
+    private var diagnostics: String {
+        "Veil call diagnostics\npeer: \(model.selectedPeer?.displayName ?? "call")\nstatus: \(model.callStatus)\nmode: \(model.activeCall?.mode ?? "voice")\nmic: \(model.micEnabled)\ncamera: \(model.cameraEnabled)\nscreen: \(model.screenSharing)"
+    }
+
+    private var callDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.045))
+            .frame(height: 1)
+            .padding(.horizontal, 14)
+    }
+
+    private func callSectionLabel(_ value: String) -> some View {
+        Text(value)
+            .font(.system(size: 13, weight: .medium, design: .rounded))
+            .foregroundStyle(muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14)
+            .padding(.bottom, 7)
+    }
+
+    private func callGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func callRowLabel(_ title: String, icon: String, chevron: Bool) -> some View {
+        HStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(VeilTheme.muted)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(text)
                 .frame(width: 22)
             Text(title)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(VeilTheme.text)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(text)
+            Spacer()
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(muted)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
+    }
+
+    private func callActionRow(_ title: String, icon: String, chevron: Bool = false) -> some View {
+        Button {} label: {
+            callRowLabel(title, icon: icon, chevron: chevron)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func callToggleRow(_ title: String, icon: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(text)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(text)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+            }
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
-                .tint(VeilTheme.violet)
+                .tint(blurple)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 14)
+        .frame(minHeight: subtitle == nil ? 50 : 64)
+    }
+
+    private func callRadioRow(_ title: String, value: String) -> some View {
+        Button { noiseMode = value } label: {
+            HStack {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(text)
+                Spacer()
+                ZStack {
+                    Circle()
+                        .stroke(noiseMode == value ? blurple : Color(hex: 0x5C5F66), lineWidth: 1.5)
+                        .frame(width: 22, height: 22)
+                    if noiseMode == value {
+                        Circle()
+                            .fill(blurple)
+                            .frame(width: 11, height: 11)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
-private struct CallControl: View {
-    let icon: String
-    let label: String
-    let active: Bool
-    let action: () -> Void
+private struct VoiceSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var inputMode = "Voice Activity"
+    @State private var autoSensitivity = true
+    @State private var sensitivity = 0.42
+    @State private var volume = 0.65
+    @State private var soundboard = 0.8
+    @State private var echoCancellation = true
+    @State private var noiseMode = "none"
+    @State private var autoGain = true
+    @State private var advancedVoice = true
+
+    private let text = Color(hex: 0xF2F3F5)
+    private let muted = Color(hex: 0xB5BAC1)
+    private let card = Color(hex: 0x2B2D31)
+    private let blurple = Color(hex: 0x5865F2)
 
     var body: some View {
-        VStack(spacing: 5) {
-            Button(action: action) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(active ? VeilTheme.text : VeilTheme.muted)
-                    .frame(width: 48, height: 48)
-                    .background(active ? VeilTheme.elevated : Color.white.opacity(0.06), in: Circle())
+        ScrollView {
+            VStack(spacing: 0) {
+                section("Input")
+                groupCard {
+                    valueRow("Input Mode", value: inputMode)
+                    divider
+                    toggleRow("Auto Sensitivity", isOn: $autoSensitivity)
+                    divider
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Sensitivity")
+                            .font(.system(size: 15, weight: .medium, design: .rounded))
+                            .foregroundStyle(text)
+                        HStack(spacing: 12) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(muted)
+                            Slider(value: $sensitivity).tint(blurple)
+                        }
+                        Text("Speak to test your mic sensitivity. If the meter is filled, Veil is transmitting your voice.")
+                            .font(.system(size: 12, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                section("Output")
+                groupCard {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Volume")
+                            .font(.system(size: 15, weight: .medium, design: .rounded))
+                            .foregroundStyle(text)
+                        HStack(spacing: 12) {
+                            Image(systemName: "speaker.wave.1.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(muted)
+                            Slider(value: $volume).tint(blurple)
+                            Image(systemName: "speaker.wave.3.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(muted)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                Text("Need help? Check out our troubleshooting guide.")
+                    .font(.system(size: 12, design: .rounded))
+                    .foregroundStyle(muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+
+                section("Soundboard")
+                groupCard {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Soundboard Volume")
+                            .font(.system(size: 15, weight: .medium, design: .rounded))
+                            .foregroundStyle(text)
+                        HStack(spacing: 12) {
+                            Image(systemName: "speaker.wave.1.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(muted)
+                            Slider(value: $soundboard).tint(blurple)
+                            Image(systemName: "speaker.wave.3.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(muted)
+                        }
+                        Text("Control how loud sounds are for you personally. Learn more about Soundboard volume.")
+                            .font(.system(size: 12, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                section("Voice Processing")
+                groupCard {
+                    toggleRow("Echo Cancellation", isOn: $echoCancellation)
+                }
+
+                section("Noise Suppression")
+                groupCard {
+                    radioRow("Krisp", value: "krisp")
+                    divider
+                    radioRow("Standard", value: "standard")
+                    divider
+                    radioRow("None", value: "none")
+                }
+                Text("A non-standard iOS microphone mode is active. If you prefer to use one of Discord's noise suppression options, select the standard microphone mode in your system settings.")
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(muted)
+                    .padding(.top, 8)
+                HStack {
+                    Text("krisp")
+                        .font(.system(size: 30, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x8B5CF6))
+                    Spacer()
+                    Text("Learn More")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x00A8FC))
+                }
+                .padding(.vertical, 6)
+
+                groupCard {
+                    toggleRow("Automatic Gain Control", subtitle: "Automatically adjust microphone volume to keep it clear and consistent.", isOn: $autoGain)
+                    divider
+                    toggleRow("Advanced Voice Activity", subtitle: "Turning this off may help if your voice is not being detected by the automatic input sensitivity.", isOn: $advancedVoice)
+                }
+                .padding(.bottom, 30)
             }
-            .buttonStyle(.plain)
-            Text(label)
-                .font(.system(size: 8, weight: .medium, design: .rounded))
-                .foregroundStyle(VeilTheme.muted)
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
         }
-        .frame(width: 58)
+        .scrollIndicators(.hidden)
+        .background(Color(hex: 0x1E1F22))
+        .overlay(alignment: .topTrailing) {
+            Button("Done") { dismiss() }
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(blurple)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+        }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color.white.opacity(0.045)).frame(height: 1).padding(.horizontal, 14)
+    }
+
+    private func section(_ value: String) -> some View {
+        Text(value)
+            .font(.system(size: 13, weight: .medium, design: .rounded))
+            .foregroundStyle(muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14)
+            .padding(.bottom, 7)
+    }
+
+    private func groupCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func valueRow(_ title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(text)
+            Spacer()
+            Text(value)
+                .font(.system(size: 15, design: .rounded))
+                .foregroundStyle(muted)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
+    }
+
+    private func toggleRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(text)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+            }
+            Spacer()
+            Toggle("", isOn: isOn).labelsHidden().tint(blurple)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: subtitle == nil ? 50 : 66)
+    }
+
+    private func radioRow(_ title: String, value: String) -> some View {
+        Button { noiseMode = value } label: {
+            HStack {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(text)
+                Spacer()
+                ZStack {
+                    Circle().stroke(noiseMode == value ? blurple : Color(hex: 0x5C5F66), lineWidth: 1.5)
+                        .frame(width: 22, height: 22)
+                    if noiseMode == value {
+                        Circle().fill(blurple).frame(width: 11, height: 11)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

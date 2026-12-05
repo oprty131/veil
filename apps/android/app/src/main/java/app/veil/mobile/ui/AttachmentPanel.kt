@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,8 +31,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -56,12 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.veil.mobile.data.OutgoingAttachment
-import app.veil.mobile.ui.theme.VeilBorder
-import app.veil.mobile.ui.theme.VeilElevated
-import app.veil.mobile.ui.theme.VeilMuted
-import app.veil.mobile.ui.theme.VeilPanel
-import app.veil.mobile.ui.theme.VeilText
-import app.veil.mobile.ui.theme.VeilViolet
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,10 +70,15 @@ private data class DeviceImage(
     val size: Long?,
 )
 
+private val PanelBackground = Color(0xFF1E1F22)
+private val PanelCard = Color(0xFF2B2D31)
+private val PanelText = Color(0xFFF2F3F5)
+private val PanelMuted = Color(0xFFB5BAC1)
+private val PanelBlurple = Color(0xFF5865F2)
+
 /**
- * Discord/TikTok-style attachment panel. It takes the keyboard's place and
- * shows the most recent gallery images so a photo can be selected without
- * opening a separate system picker first.
+ * Discord's reworked upload sheet: a large wall of recent photos with the
+ * camera as the first tile and a floating Photos / Poll / Apps / Files bar.
  */
 @Composable
 fun AttachmentPanel(
@@ -98,15 +101,10 @@ fun AttachmentPanel(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        // On Android 14 the user may grant only selected photos. Either grant
-        // is enough to query MediaStore, which then returns that selection.
         granted = hasMediaAccess(context) || it.values.any { value -> value }
     }
 
     LaunchedEffect(Unit) {
-        // Ask automatically the first time the panel is opened, like Discord.
-        // After a denial the panel keeps an explicit "Allow" button instead of
-        // re-prompting on every tap of "+".
         if (!granted && !settings.getBoolean("media.permission.asked", false)) {
             settings.edit().putBoolean("media.permission.asked", true).apply()
             permissionLauncher.launch(mediaPermissions())
@@ -123,108 +121,83 @@ fun AttachmentPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(VeilPanel),
+            .background(PanelBackground),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 14.dp, top = 9.dp, bottom = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PanelAction("Camera", Icons.Outlined.CameraAlt, onOpenCamera)
-            PanelAction("Photos", Icons.Outlined.PhotoLibrary, onOpenPhotos)
-            PanelAction("Files", Icons.Outlined.Folder, onOpenFiles)
-            Spacer(Modifier.weight(1f))
-            if (pending.isNotEmpty()) {
-                Text(
-                    "${pending.size}/10",
-                    color = VeilMuted,
-                    fontSize = 10.sp,
-                )
-            }
-        }
+        Box(
+            Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 9.dp, bottom = 8.dp)
+                .size(width = 34.dp, height = 4.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.38f)),
+        )
 
-        when {
-            !granted -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        Box(Modifier.fillMaxWidth().height(286.dp)) {
+            if (!granted) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         "Allow photo access to see recent images here.",
-                        color = VeilMuted,
+                        color = PanelMuted,
                         fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = { permissionLauncher.launch(mediaPermissions()) }) {
-                        Text("Allow", color = VeilViolet, fontSize = 12.sp)
+                        Text("Allow access", color = PanelBlurple, fontSize = 12.sp)
                     }
                 }
-            }
-
-            loading -> {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(170.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+            } else if (loading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp,
-                        color = VeilViolet,
+                        color = PanelBlurple,
                     )
                 }
-            }
-
-            media.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(120.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("No recent photos", color = VeilMuted, fontSize = 12.sp)
-                }
-            }
-
-            else -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Recent",
-                        color = VeilText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text("Photos", color = VeilMuted, fontSize = 9.sp)
-                }
+            } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(238.dp)
-                        .padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 66.dp),
                 ) {
+                    item(key = "camera") {
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(PanelCard)
+                                .clickable(onClick = onOpenCamera),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.CameraAlt,
+                                    contentDescription = "Open camera",
+                                    tint = PanelText,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                    }
                     items(media, key = { it.uri.toString() }) { item ->
                         val selectedIndex = pending.indexOfFirst { it.uri == item.uri }
                         Box(
                             modifier = Modifier
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(VeilElevated)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(PanelCard)
                                 .clickable {
-                                    if (selectedIndex >= 0) {
-                                        onRemoveMedia(item.uri)
-                                    } else {
-                                        onAddMedia(item.uri)
-                                    }
+                                    if (selectedIndex >= 0) onRemoveMedia(item.uri) else onAddMedia(item.uri)
                                 },
                         ) {
                             AsyncImage(
@@ -235,10 +208,10 @@ fun AttachmentPanel(
                             )
                             if (selectedIndex >= 0) {
                                 Box(
-                                    modifier = Modifier
+                                    Modifier
                                         .fillMaxSize()
-                                        .background(VeilViolet.copy(alpha = 0.24f))
-                                        .border(2.dp, VeilViolet, RoundedCornerShape(7.dp)),
+                                        .background(PanelBlurple.copy(alpha = 0.26f))
+                                        .border(2.dp, PanelBlurple, RoundedCornerShape(8.dp)),
                                 )
                                 Box(
                                     modifier = Modifier
@@ -246,12 +219,12 @@ fun AttachmentPanel(
                                         .padding(3.dp)
                                         .size(18.dp)
                                         .clip(CircleShape)
-                                        .background(VeilViolet),
+                                        .background(PanelBlurple),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         "${selectedIndex + 1}",
-                                        color = Color(0xFF100A1C),
+                                        color = Color.White,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -261,6 +234,60 @@ fun AttachmentPanel(
                     }
                 }
             }
+
+            if (media.isEmpty() && granted && !loading) {
+                Text(
+                    "No recent photos",
+                    color = PanelMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(bottom = 40.dp),
+                )
+            }
+
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(88.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, PanelBackground.copy(alpha = 0.94f)),
+                        ),
+                    ),
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 9.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(PanelCard.copy(alpha = 0.96f))
+                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelAction("Photos", Icons.Outlined.PhotoLibrary, onOpenPhotos)
+                PanelAction("Poll", Icons.Outlined.List) {
+                    Toast.makeText(context, "Polls are coming in a later update", Toast.LENGTH_SHORT).show()
+                }
+                PanelAction("Apps", Icons.Filled.Apps) {
+                    Toast.makeText(context, "Call activities are coming to Android soon", Toast.LENGTH_SHORT).show()
+                }
+                PanelAction("Files", Icons.Outlined.AttachFile, onOpenFiles)
+            }
+            if (pending.isNotEmpty()) {
+                Text(
+                    "${pending.size}/10",
+                    color = PanelMuted,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 16.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelCard.copy(alpha = 0.9f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
         }
         Spacer(Modifier.height(4.dp))
     }
@@ -268,23 +295,20 @@ fun AttachmentPanel(
 
 @Composable
 private fun PanelAction(title: String, icon: ImageVector, action: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(VeilElevated)
-                .border(1.dp, VeilBorder, CircleShape)
-                .clickable(onClick = action),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = title, tint = VeilViolet, modifier = Modifier.size(19.dp))
-        }
-        Spacer(Modifier.height(3.dp))
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = action)
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = title, tint = PanelText, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             title,
-            color = VeilMuted,
-            fontSize = 9.sp,
+            color = PanelMuted,
+            fontSize = 10.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

@@ -1463,18 +1463,23 @@ private fun VideoPlayerDialog(path: String, sourceUrl: String? = null, onDismiss
                     ) {
                         Icon(Icons.Outlined.OpenInNew, contentDescription = "Open video in browser", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(
-                        onClick = {
-                            val name = Uri.parse(url).lastPathSegment?.substringAfterLast('/') ?: "veil-video.mp4"
-                            downloadMedia(context, url, name)
-                        },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f)),
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = "Download video", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
+                }
+                IconButton(
+                    onClick = {
+                        val saveSource = sourceUrl ?: path
+                        val name = if (path.startsWith("content://") || path.startsWith("file://")) {
+                            path.substringAfterLast('/').ifBlank { "veil-video.mp4" }
+                        } else {
+                            Uri.parse(saveSource).lastPathSegment?.substringAfterLast('/') ?: "veil-video.mp4"
+                        }
+                        saveMedia(context, saveSource, name)
+                    },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f)),
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = "Save video", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onDismiss,

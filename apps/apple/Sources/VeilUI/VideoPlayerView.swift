@@ -27,6 +27,7 @@ private typealias VideoPoster = UIImage
 struct VeilVideoPlayer: View {
     let url: URL
     let mime: String
+    var remoteURL: URL? = nil
     var size: CGSize = CGSize(width: 320, height: 180)
 
     @StateObject private var engine = VeilPlayerEngine()
@@ -98,6 +99,17 @@ struct VeilVideoPlayer: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Close video")
                             Spacer()
+                            Button {
+                                MediaSaver.saveVideo(remoteURL ?? url)
+                            } label: {
+                                Image(systemName: "arrow.down.to.line")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 38, height: 38)
+                                    .background(.black.opacity(0.5), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Save video")
                             ShareSheetButton(items: [url]) {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.system(size: 14, weight: .semibold))
@@ -105,17 +117,19 @@ struct VeilVideoPlayer: View {
                                     .frame(width: 38, height: 38)
                                     .background(.black.opacity(0.5), in: Circle())
                             }
-                            Button {
-                                PlatformLink.open(url)
-                            } label: {
-                                Image(systemName: "safari")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 38, height: 38)
-                                    .background(.black.opacity(0.5), in: Circle())
+                            if let remoteURL {
+                                Button {
+                                    PlatformLink.open(remoteURL)
+                                } label: {
+                                    Image(systemName: "safari")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 38, height: 38)
+                                        .background(.black.opacity(0.5), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Open video in browser")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Open video in browser")
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 14)

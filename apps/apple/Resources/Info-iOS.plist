@@ -45,6 +45,8 @@
 	<string>Veil uses the microphone for voice and video calls.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Veil lets you share photos and videos from your library.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Veil saves photos and videos you choose to keep.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

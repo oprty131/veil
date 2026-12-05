@@ -40,6 +40,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Icon
@@ -65,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.Message
@@ -284,6 +288,7 @@ private fun ConversationRow(conversation: Conversation, model: AppModel, onClick
 private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val context = LocalContext.current
     var pendingMode by remember { mutableStateOf<String?>(null) }
+    var confirmCallMode by remember { mutableStateOf<String?>(null) }
     var showDmSearch by remember(conversation.id) { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val mode = pendingMode
@@ -398,10 +403,10 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             IconButton(onClick = { showDmSearch = true }) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search this DM", tint = VeilMuted)
             }
-            IconButton(onClick = { requestCall("audio") }) {
+            IconButton(onClick = { confirmCallMode = "audio" }) {
                 Icon(Icons.Outlined.Call, contentDescription = "Voice call", tint = VeilMint)
             }
-            IconButton(onClick = { requestCall("video") }) {
+            IconButton(onClick = { confirmCallMode = "video" }) {
                 Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)
             }
         }
@@ -447,14 +452,16 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     item(key = "typing") { TypingIndicator(peer) }
                 }
                 items(rows, key = { it.message.id }) { row ->
-                    row.dayLabel?.let { DayDivider(it) }
-                    MessageBubble(
-                        message = row.message,
-                        conversation = conversation,
-                        model = model,
-                        highlighted = highlighted == row.message.id,
-                        onJumpTo = ::jumpTo,
-                    )
+                    Column(Modifier.animateItem()) {
+                        row.dayLabel?.let { DayDivider(it) }
+                        MessageBubble(
+                            message = row.message,
+                            conversation = conversation,
+                            model = model,
+                            highlighted = highlighted == row.message.id,
+                            onJumpTo = ::jumpTo,
+                        )
+                    }
                 }
             }
             if (listState.firstVisibleItemIndex > 2) {
@@ -485,6 +492,66 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             ConversationSearchSheet(model, onJump = ::jumpTo, onDismiss = { showDmSearch = false })
         }
         Composer(model)
+    }
+    confirmCallMode?.let { mode ->
+        StartCallDialog(
+            mode = mode,
+            onStart = {
+                confirmCallMode = null
+                requestCall(mode)
+            },
+            onDismiss = { confirmCallMode = null },
+        )
+    }
+}
+
+@Composable
+private fun StartCallDialog(mode: String, onStart: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(320.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF2B2D31))
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "Ready to start a call?",
+                color = Color(0xFFF2F3F5),
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                "Enjoy this moment. Then jump in when you're ready.",
+                color = Color(0xFFD5D8DC),
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
+            )
+            Button(
+                onClick = onStart,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF248E4C)),
+            ) {
+                Text("Start Call", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(9.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4E5058)),
+            ) {
+                Text("Cancel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 

@@ -44,6 +44,7 @@ struct ImageLightbox: View {
     #endif
 
     @Environment(\.dismiss) private var dismiss
+    @State private var saved = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -70,6 +71,17 @@ struct ImageLightbox: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open image in browser")
                 }
+                Button {
+                    saveImage()
+                } label: {
+                    Image(systemName: saved ? "checkmark" : "arrow.down.to.line")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.48), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Save image")
                 ShareSheetButton(items: [imageURL]) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 16, weight: .semibold))
@@ -90,6 +102,22 @@ struct ImageLightbox: View {
             .padding(.trailing, 18)
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func saveImage() {
+        #if os(iOS)
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        saved = true
+        #else
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = filename.isEmpty ? "veil-image.png" : filename
+        guard panel.runModal() == .OK, let destination = panel.url,
+              let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: destination)
+        saved = true
+        #endif
     }
 }
 

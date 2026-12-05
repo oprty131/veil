@@ -25,40 +25,82 @@ struct AttachmentPanel: View {
     @State private var assets: [PHAsset] = []
     @State private var loading = true
     @State private var importing: Set<String> = []
+    @State private var comingSoon: String?
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 22) {
-                #if os(iOS)
-                actionButton("Camera", icon: "camera.fill", action: onCamera)
-                #endif
-                PhotosPicker(
-                    selection: $photoItems,
-                    maxSelectionCount: 10,
-                    matching: .any(of: [.images, .videos]),
-                    preferredItemEncoding: .current
-                ) {
-                    actionLabel("Photos", icon: "photo.on.rectangle")
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.38))
+                .frame(width: 34, height: 4)
+                .padding(.top, 9)
+                .padding(.bottom, 8)
+
+            ZStack(alignment: .bottom) {
+                recentSection
+                LinearGradient(
+                    colors: [.clear, Color(hex: 0x1E1F22).opacity(0.96)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 88)
+                .allowsHitTesting(false)
+
+                HStack(spacing: 2) {
+                    PhotosPicker(
+                        selection: $photoItems,
+                        maxSelectionCount: 10,
+                        matching: .any(of: [.images, .videos]),
+                        preferredItemEncoding: .current
+                    ) {
+                        panelActionLabel("Photos", icon: "photo.on.rectangle")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { comingSoon = "Polls are coming in a later update." } label: {
+                        panelActionLabel("Poll", icon: "list.bullet")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { comingSoon = "Call activities are coming to iOS soon." } label: {
+                        panelActionLabel("Apps", icon: "square.grid.2x2.fill")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onFiles) {
+                        panelActionLabel("Files", icon: "paperclip")
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color(hex: 0x2B2D31).opacity(0.96), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(Color.white.opacity(0.06), lineWidth: 1))
+                .padding(.bottom, 9)
 
-                actionButton("Files", icon: "doc.fill", action: onFiles)
-
-                Spacer(minLength: 0)
                 if !pending.isEmpty {
                     Text("\(pending.count)/10")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
                         .foregroundStyle(VeilTheme.muted)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: 0x2B2D31).opacity(0.9), in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.top, 8)
+                        .padding(.trailing, 16)
                 }
             }
-            .padding(.horizontal, 18)
-
-            recentSection
+            .frame(height: 286)
         }
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .background(VeilTheme.panel)
+        .background(Color(hex: 0x1E1F22))
         .task { await load() }
+        .alert("Coming soon", isPresented: Binding(
+            get: { comingSoon != nil },
+            set: { if !$0 { comingSoon = nil } }
+        )) {
+            Button("OK") { comingSoon = nil }
+        } message: {
+            Text(comingSoon ?? "")
+        }
     }
 
     @ViewBuilder
@@ -77,31 +119,20 @@ struct AttachmentPanel: View {
                     .foregroundStyle(VeilTheme.muted)
                     .frame(maxWidth: .infinity, minHeight: 150)
             } else {
-                VStack(spacing: 5) {
-                    HStack {
-                        Text("Recent")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(VeilTheme.text)
-                        Spacer()
-                        Text("Photos")
-                            .font(.system(size: 9, design: .rounded))
-                            .foregroundStyle(VeilTheme.muted)
-                    }
-                    .padding(.horizontal, 18)
-
-                    ScrollView {
-                        LazyVGrid(
-                            columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4),
-                            spacing: 4
-                        ) {
-                            ForEach(assets, id: \.localIdentifier) { asset in
-                                assetCell(asset)
-                            }
+                ScrollView {
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4),
+                        spacing: 4
+                    ) {
+                        cameraCell
+                        ForEach(assets, id: \.localIdentifier) { asset in
+                            assetCell(asset)
                         }
                     }
-                    .frame(height: 232)
                     .padding(.horizontal, 14)
+                    .padding(.bottom, 66)
                 }
+                .scrollIndicators(.hidden)
             }
         }
     }
@@ -169,23 +200,39 @@ struct AttachmentPanel: View {
         .buttonStyle(.plain)
     }
 
-    private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { actionLabel(title, icon: icon) }
-            .buttonStyle(.plain)
+    @ViewBuilder
+    private var cameraCell: some View {
+        Button(action: onCamera) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(hex: 0x2B2D31))
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: 42, height: 42)
+                Image(systemName: "camera.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Color(hex: 0xF2F3F5))
+            }
+            .aspectRatio(1, contentMode: .fit)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open camera")
     }
 
-    private func actionLabel(_ title: String, icon: String) -> some View {
+    private func panelActionLabel(_ title: String, icon: String) -> some View {
         VStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(VeilTheme.violet)
-                .frame(width: 42, height: 42)
-                .background(VeilTheme.elevated, in: Circle())
-                .overlay(Circle().stroke(VeilTheme.border, lineWidth: 1))
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color(hex: 0xF2F3F5))
+                .frame(height: 22)
             Text(title)
-                .font(.system(size: 9, weight: .medium, design: .rounded))
-                .foregroundStyle(VeilTheme.muted)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(Color(hex: 0xB5BAC1))
+                .lineLimit(1)
         }
+        .frame(width: 72)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
     }
 
     private func load() async {

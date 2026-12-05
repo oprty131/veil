@@ -33,6 +33,20 @@ struct ConversationView: View {
             ConversationSearchView(conversation: conversation)
                 .environmentObject(model)
         }
+        .overlay {
+            if let mode = confirmCallMode {
+                StartCallPrompt(
+                    mode: mode,
+                    onStart: {
+                        confirmCallMode = nil
+                        Task { await model.startCall(mode: mode) }
+                    },
+                    onCancel: { confirmCallMode = nil }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: confirmCallMode != nil)
         .task(id: messages.count) {
             // Warm both ends of the loaded page: the newest photos for opening,
             // and the oldest photos for scrolling up. Previously only the last
@@ -100,7 +114,7 @@ struct ConversationView: View {
             }
             .buttonStyle(.plain)
             .help("Search this conversation")
-            Button { Task { await model.startCall(mode: "audio") } } label: {
+            Button { confirmCallMode = "audio" } label: {
                 Image(systemName: "phone")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(VeilTheme.mint)
@@ -110,7 +124,7 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .disabled(model.callStatus != "idle")
             .help("Voice call")
-            Button { Task { await model.startCall(mode: "video") } } label: {
+            Button { confirmCallMode = "video" } label: {
                 Image(systemName: "video")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(VeilTheme.muted)
@@ -132,6 +146,7 @@ struct ConversationView: View {
     @State private var atBottom = true
     @State private var viewportHeight: CGFloat = 0
     @State private var showSearch = false
+    @State private var confirmCallMode: String?
 
     private func jump(to id: String, proxy: ScrollViewProxy) {
         withAnimation(.easeInOut(duration: 0.35)) {
@@ -321,5 +336,53 @@ private struct BottomMarkerKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+
+private struct StartCallPrompt: View {
+    let mode: String
+    let onStart: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Text("Ready to start a call?")
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xF2F3F5))
+                Text("Enjoy this moment. Then jump in when you're ready.")
+                    .font(.system(size: 14, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xD5D8DC))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
+                    .padding(.bottom, 18)
+                Button(action: onStart) {
+                    Text("Start Call")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Color(hex: 0x248E4C), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                Button(action: onCancel) {
+                    Text("Cancel")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Color(hex: 0x4E5058), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 9)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 22)
+            .frame(width: 320)
+            .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .accessibilityIdentifier("start-call-confirm")
     }
 }

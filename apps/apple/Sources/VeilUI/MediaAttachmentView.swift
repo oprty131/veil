@@ -285,7 +285,7 @@ struct MediaAttachmentView: View {
             }
         } else if attachment.isVideo {
             VStack(alignment: .leading, spacing: 6) {
-                VeilVideoPlayer(url: url, mime: attachment.mime, size: cardSize)
+                VeilVideoPlayer(url: url, mime: attachment.mime, remoteURL: remotePlaybackURL, size: cardSize)
             }
         } else if attachment.isAudio {
             VeilAudioPlayer(url: url)

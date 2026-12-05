@@ -5,8 +5,11 @@ import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,9 +26,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -33,7 +45,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.veil.mobile.core.Attachment
-import app.veil.mobile.data.AppModel
 import coil.compose.AsyncImage
 
 /** Full-screen swipeable gallery for every photo in one message. */
@@ -50,18 +61,26 @@ fun MediaGalleryDialog(
         pageCount = { attachments.size },
     )
     val context = LocalContext.current
+    var zoomed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pager.currentPage) { zoomed = false }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                userScrollEnabled = !zoomed,
+            ) { page ->
                 val attachment = attachments[page]
-                AsyncImage(
+                ZoomableImage(
                     model = galleryModel(attachment),
                     contentDescription = attachment.filename,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    active = pager.currentPage == page,
+                    onZoomChanged = { if (pager.currentPage == page) zoomed = it },
                 )
             }
             val current = attachments[pager.currentPage]
@@ -83,14 +102,14 @@ fun MediaGalleryDialog(
                     ) {
                         Icon(Icons.Outlined.OpenInNew, contentDescription = "Open image in browser", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(
-                        onClick = { downloadMedia(context, remote, current.filename) },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(Color.Black.copy(alpha = 0.5f), CircleShape),
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = "Download image", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
+                }
+                IconButton(
+                    onClick = { saveMedia(context, current.url, current.filename) },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .background(Color.Black.copy(alpha = 0.5f), CircleShape),
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = "Save image", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -113,6 +132,85 @@ fun MediaGalleryDialog(
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 )
             }
+        }
+    }
+}
+
+/**
+ * Pinch-to-zoom, pan and double-tap-to-zoom. The pager is locked while the
+ * image is enlarged so a pan does not accidentally switch to the next photo.
+ */
+@Composable
+private fun ZoomableImage(
+    model: Any,
+    contentDescription: String,
+    active: Boolean,
+    onZoomChanged: (Boolean) -> Unit,
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(scale) { onZoomChanged(scale > 1.01f) }
+    LaunchedEffect(active) {
+        if (active && scale > 1.01f) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth.toFloat()
+        val heightPx = constraints.maxHeight.toFloat()
+        fun clamp(value: Offset, zoom: Float): Offset {
+            if (zoom <= 1.01f) return Offset.Zero
+            val maxX = widthPx * (zoom - 1f) / 2f
+            val maxY = heightPx * (zoom - 1f) / 2f
+            return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (scale * zoom).coerceIn(1f, 5f)
+                        scale = next
+                        offset = clamp(offset + pan, next)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { tap ->
+                            if (scale > 1.01f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                                val maxX = widthPx * (scale - 1f) / 2f
+                                val maxY = heightPx * (scale - 1f) / 2f
+                                offset = Offset(
+                                    ((widthPx / 2f - tap.x) * 1.5f).coerceIn(-maxX, maxX),
+                                    ((heightPx / 2f - tap.y) * 1.5f).coerceIn(-maxY, maxY),
+                                )
+                            }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = model,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+            )
         }
     }
 }

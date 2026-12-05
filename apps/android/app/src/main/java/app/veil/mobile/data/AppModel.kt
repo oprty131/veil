@@ -186,6 +186,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // Create the high-importance channels before Android/FCM needs them,
         // otherwise FCM falls back to a low-importance channel and the first
         // message never produces a heads-up banner.
+        runCatching { MessageSounds.preload(getApplication<Application>()) }
         runCatching {
             ensureChannel("messages-v2", "Messages", true)
             ensureChannel("messages-v2-silent", "Messages", false)
@@ -489,6 +490,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         )
         draft = ""
         insert(optimistic)
+        runCatching { MessageSounds.sent(getApplication<Application>()) }
         viewModelScope.launch {
             sendText(text, id, clientId, optimistic, target?.id, attachmentTarget)
         }
@@ -606,6 +608,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         this.replyingTo = null
         this.replyingAttachmentId = null
         insert(optimistic)
+        runCatching { MessageSounds.sent(getApplication<Application>()) }
 
         val pending = PendingSend(clientId, conversationId, caption.trim(), replyTo?.id, attachmentTarget)
         pendingSends[clientId] = pending
@@ -864,6 +867,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             } ?: throw IllegalStateException("Upload timed out. Try again.")
             insert(message)
             markRead(conversationId)
+            runCatching { MessageSounds.sent(getApplication<Application>()) }
             true
         } catch (failure: Throwable) {
             error = messageOf(failure)

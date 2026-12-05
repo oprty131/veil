@@ -18,6 +18,7 @@
   <key>VeilAPIURL</key><string>https://api.peeky.cc</string>
   <key>CFBundleIconName</key><string>AppIconMac</string>
   <key>NSPhotoLibraryUsageDescription</key><string>Veil lets you share photos and videos from your library.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>Veil saves photos and videos you choose to keep.</string>
   <key>NSMicrophoneUsageDescription</key><string>Veil uses the microphone for voice and video calls.</string>
   <key>NSCameraUsageDescription</key><string>Veil uses the camera for video calls.</string>
   <key>NSAppTransportSecurity</key>

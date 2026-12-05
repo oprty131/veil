@@ -31,14 +31,28 @@ class CallSheetScreenshotTest {
     }
 
     @Test(timeout = 120_000)
-    fun collapsedCall() = capture("01-call-collapsed.png") { CallDemoScreen(expanded = false) }
+    fun ringingCall() = capture("01-call-ringing.png") {
+        CallDemoScreen(connected = true, elapsedSeconds = 3, remoteJoined = false)
+    }
 
     @Test(timeout = 120_000)
-    fun expandedMenu() = capture("02-call-menu.png") { CallDemoScreen(expanded = true) }
+    fun expandedMenu() = capture("02-call-menu.png") {
+        CallDemoScreen(expanded = true, connected = true, elapsedSeconds = 84, remoteJoined = true)
+    }
 
     @Test(timeout = 120_000)
-    fun voiceSettings() = capture("03-voice-settings.png") { CallSettingsDemoScreen(page = 1) }
+    fun aloneInCall() = capture("03-call-alone.png") {
+        CallDemoScreen(connected = true, elapsedSeconds = 16, remoteJoined = false)
+    }
 
     @Test(timeout = 120_000)
-    fun voiceProcessing() = capture("04-voice-processing.png") { CallSettingsDemoScreen(page = 2) }
+    fun connectedCall() = capture("04-call-connected.png") {
+        CallDemoScreen(connected = true, elapsedSeconds = 84, remoteJoined = true)
+    }
+
+    @Test(timeout = 120_000)
+    fun voiceSettings() = capture("05-voice-settings.png") { CallSettingsDemoScreen(page = 1) }
+
+    @Test(timeout = 120_000)
+    fun voiceSettingsScrolled() = capture("06-voice-settings-scrolled.png") { CallSettingsDemoScreen(page = 2) }
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,10 +42,26 @@ fun VeilLogo(size: Dp) {
 }
 
 @Composable
-fun Avatar(name: String, url: String?, size: Dp, online: Boolean = false) {
-    Box(modifier = Modifier.size(size)) {
+fun Avatar(
+    name: String,
+    url: String?,
+    size: Dp,
+    online: Boolean = false,
+    grayscale: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.size(size)) {
         val initials = VeilFormat.initials(name)
         val hue = VeilFormat.hue(name)
+        // Discord greys a caller's avatar until they actually join the room,
+        // then restores the real profile colour. Keep the fallback gradient in
+        // the same greyscale so initials and photos behave identically.
+        val saturation = if (grayscale) 0f else 0.55f
+        val top = Color.hsv(hue, saturation, if (grayscale) 0.56f else 0.78f)
+        val bottom = Color.hsv(hue, if (grayscale) 0f else 0.65f, if (grayscale) 0.38f else 0.46f)
+        val greyFilter = remember {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        }
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                 .data(url)
@@ -54,12 +71,13 @@ fun Avatar(name: String, url: String?, size: Dp, online: Boolean = false) {
                 .build(),
             contentDescription = name,
             contentScale = ContentScale.Crop,
+            colorFilter = greyFilter.takeIf { grayscale },
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.78f), Color.hsv(hue, 0.65f, 0.46f)))),
-            loading = { Initials(initials, size) },
-            error = { Initials(initials, size) },
+                .background(Brush.linearGradient(listOf(top, bottom))),
+            loading = { Initials(initials, size, grayscale) },
+            error = { Initials(initials, size, grayscale) },
             success = { SubcomposeAsyncImageContent() },
         )
         if (online) {
@@ -75,11 +93,11 @@ fun Avatar(name: String, url: String?, size: Dp, online: Boolean = false) {
 }
 
 @Composable
-private fun Initials(value: String, size: Dp) {
+private fun Initials(value: String, size: Dp, grayscale: Boolean = false) {
     Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
         Text(
             text = value,
-            color = Color.White.copy(alpha = 0.94f),
+            color = Color.White.copy(alpha = if (grayscale) 0.72f else 0.94f),
             fontSize = (size.value * 0.33f).sp,
             fontWeight = FontWeight.SemiBold,
         )
