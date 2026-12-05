@@ -124,6 +124,7 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .disabled(model.callStatus != "idle")
             .help("Voice call")
+            .accessibilityIdentifier("call-voice-button")
             Button { confirmCallMode = "video" } label: {
                 Image(systemName: "video")
                     .font(.system(size: 13, weight: .semibold))
@@ -367,6 +368,7 @@ private struct StartCallPrompt: View {
                         .background(Color(hex: 0x248E4C), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("start-call-start")
                 Button(action: onCancel) {
                     Text("Cancel")
                         .font(.system(size: 16, weight: .medium, design: .rounded))
@@ -376,6 +378,7 @@ private struct StartCallPrompt: View {
                         .background(Color(hex: 0x4E5058), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("start-call-cancel")
                 .padding(.top, 9)
             }
             .padding(.horizontal, 20)

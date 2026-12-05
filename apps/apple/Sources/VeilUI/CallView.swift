@@ -130,6 +130,7 @@ struct CallView: View {
                 .background(Color.white.opacity(0.075), in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("call-menu-button")
             Spacer(minLength: 0)
             callCircleButton(deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
                              label: deafened ? "Undeafen" : "Deafen") {

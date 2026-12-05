@@ -273,6 +273,35 @@ public final class AppModel: ObservableObject {
         messages = ["uitest-conversation": seeded]
         selectedId = nil
         phase = .ready
+
+        let environment = ProcessInfo.processInfo.environment
+        if environment["VEIL_UITEST_CALL"] == "1" {
+            selectedId = "uitest-conversation"
+            let joined = environment["VEIL_UITEST_CALL_JOINED"] == "1"
+            let alone = environment["VEIL_UITEST_CALL_ALONE"] == "1"
+            let age: TimeInterval = alone ? 20 : 2
+            let callStart = Date().addingTimeInterval(-age)
+            activeCall = CallSummary(
+                id: "uitest-call",
+                conversationId: "uitest-conversation",
+                initiatorId: meUser.id,
+                mode: "video",
+                provider: "sfu",
+                status: "active",
+                participants: [
+                    CallSummary.Participant(userId: meUser.id, state: "joined"),
+                    CallSummary.Participant(userId: peer.id, state: joined ? "joined" : "invited"),
+                ],
+                roomName: nil,
+                startedAt: formatter.string(from: callStart),
+                endedAt: nil,
+                createdAt: formatter.string(from: callStart)
+            )
+            callStatus = "connected"
+            micEnabled = false
+            cameraEnabled = false
+            screenSharing = false
+        }
     }
     #endif
 

@@ -83,6 +83,50 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(appeared, "in-app browser did not appear")
     }
 
+    private func launchCall(alone: Bool = false, joined: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["VEIL_UITEST"] = "1"
+        app.launchEnvironment["VEIL_UITEST_CALL"] = "1"
+        if alone { app.launchEnvironment["VEIL_UITEST_CALL_ALONE"] = "1" }
+        if joined { app.launchEnvironment["VEIL_UITEST_CALL_JOINED"] = "1" }
+        app.launch()
+        return app
+    }
+
+    func testCallScreens() {
+        let app = launchCall()
+        XCTAssertTrue(app.staticTexts["Test Peer"].waitForExistence(timeout: 10))
+        attach(app.screenshot(), name: "04-call-ringing")
+
+        let menu = app.buttons["call-menu-button"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "call menu button missing")
+        menu.tap()
+        XCTAssertTrue(app.staticTexts["Activities"].waitForExistence(timeout: 6), "call menu did not open")
+        attach(app.screenshot(), name: "05-call-menu")
+        app.terminate()
+
+        let joined = launchCall(joined: true)
+        XCTAssertTrue(joined.staticTexts["Test Peer"].waitForExistence(timeout: 10))
+        attach(joined.screenshot(), name: "06-call-connected")
+        joined.terminate()
+
+        let alone = launchCall(alone: true)
+        XCTAssertTrue(alone.staticTexts["You're alone in this call."].waitForExistence(timeout: 10))
+        attach(alone.screenshot(), name: "07-call-alone")
+    }
+
+    func testStartCallPromptScreenshot() {
+        let app = launch()
+        openConversation(app)
+        let voice = app.buttons["call-voice-button"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 6), "voice call button missing")
+        voice.tap()
+        XCTAssertTrue(app.staticTexts["Ready to start a call?"].waitForExistence(timeout: 5))
+        attach(app.screenshot(), name: "08-start-call-prompt")
+        let cancel = app.buttons["start-call-cancel"]
+        if cancel.exists { cancel.tap() }
+    }
+
     func testScreenshotGallery() {
         let app = launch()
         attach(app.screenshot(), name: "01-conversations")
