@@ -108,6 +108,7 @@ fun ChatScreen(model: AppModel) {
                 (slideInHorizontally { width -> if (enteringDetail) width else -width / 3 } + fadeIn()) togetherWith
                     (slideOutHorizontally { width -> if (enteringDetail) -width / 3 else width } + fadeOut())
             },
+            contentKey = { it?.id },
             label = "dm-navigation",
         ) { conversation ->
             if (conversation == null) {
