@@ -58,6 +58,11 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var isSearching = false
     @Published public private(set) var archiveStatus: ArchiveStatus?
     @Published public private(set) var activeCall: CallSummary?
+    @Published public var callMinimized = false
+    @Published public var inAppBanner: InAppBanner?
+    public var isAppActive = true
+    private var bannerTask: Task<Void, Never>?
+    private var incomingRingTask: Task<Void, Never>?
     @Published public private(set) var incomingCall: CallSummary?
     @Published public private(set) var callStatus = "idle"
     @Published public private(set) var callError: String?
@@ -1021,6 +1026,17 @@ public final class AppModel: ObservableObject {
         browserURL = url
     }
 
+    public func dismissInAppBanner() {
+        bannerTask?.cancel()
+        inAppBanner = nil
+    }
+
+    public func openInAppBanner() {
+        guard let banner = inAppBanner else { return }
+        dismissInAppBanner()
+        Task { await openConversation(id: banner.conversationId) }
+    }
+
     public func closeConversation() {
         selectedId = nil
         draft = ""
@@ -1197,6 +1213,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func acceptCall() async {
+        incomingRingTask?.cancel()
         guard let core, let call = incomingCall else { return }
         guard await Self.ensureMicrophonePermission() else {
             failCall("Microphone access is off. Enable Microphone for Veil in Settings and try again.")
@@ -1221,6 +1238,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func declineCall() async {
+        incomingRingTask?.cancel()
         guard let call = incomingCall else { return }
         incomingCall = nil
         activeCall = nil
@@ -1371,6 +1389,22 @@ public final class AppModel: ObservableObject {
         Task { await callController.switchCamera() }
     }
 
+    /// Refresh participant states so a missed `call.state` frame cannot make
+    /// the caller think the other person never joined.
+    public func refreshCallSummary() {
+        guard let core, let id = activeCall?.id else { return }
+        Task {
+            if let call = try? await core.sendDecodable(CallSummary.self, command: "call.get", ["id": id]) {
+                await MainActor.run {
+                    if self.activeCall?.id == id {
+                        self.activeCall = call
+                        self.bumpCallRevision()
+                    }
+                }
+            }
+        }
+    }
+
     public func updateCallStatus(_ status: String) {
         guard callStatus != "idle" || status == "connected" else { return }
         callStatus = status
@@ -1396,6 +1430,8 @@ public final class AppModel: ObservableObject {
 
     public func resetCallState() {
         if screenSharing { stopScreenShare() }
+        incomingRingTask?.cancel()
+        callMinimized = false
         activeCall = nil
         incomingCall = nil
         callStatus = "idle"
@@ -1423,6 +1459,17 @@ public final class AppModel: ObservableObject {
                     handle: caller,
                     video: call.mode == "video"
                 )
+                incomingRingTask?.cancel()
+                incomingRingTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 35_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        guard let self, self.incomingCall?.id == call.id else { return }
+                        self.incomingCall = nil
+                        if self.activeCall == nil { self.callStatus = "idle" }
+                        CallKitManager.shared.end(callId: call.id)
+                    }
+                }
                 #endif
             }
         case "active":
@@ -1434,7 +1481,8 @@ public final class AppModel: ObservableObject {
             }
             if callStatus == "idle" || callStatus == "starting" { callStatus = "connecting" }
         case "ended", "declined", "missed", "cancelled":
-            if activeCall?.id == call.id { activeCall = nil }
+            incomingRingTask?.cancel()
+            if activeCall?.id == call.id { activeCall = nil; callMinimized = false }
             if incomingCall?.id == call.id { incomingCall = nil }
             if activeCall == nil && incomingCall == nil { callStatus = "idle" }
             #if os(iOS)
@@ -1462,6 +1510,25 @@ public final class AppModel: ObservableObject {
                         : message.attachments.contains(where: { $0.isImage }) ? "Photo"
                         : message.attachments.isEmpty ? "New message" : "Attachment")
                 VeilNotifications.postMessage(title: name, body: body, conversationId: message.conversationId)
+                if isAppActive, message.type != "call", message.deletedAt == nil {
+                    let reply = message.replyTo.flatMap { id in
+                        messages[message.conversationId]?.first(where: { $0.id == id })
+                    }
+                    let replyText = reply?.body.text ?? reply?.body.caption ?? reply?.attachments.first?.filename
+                    inAppBanner = InAppBanner(
+                        conversationId: message.conversationId,
+                        senderName: name,
+                        avatarUrl: conversation?.members.first(where: { $0.id == sender })?.avatarUrl,
+                        body: body,
+                        replyTo: replyText
+                    )
+                    bannerTask?.cancel()
+                    bannerTask = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        await MainActor.run { self?.inAppBanner = nil }
+                    }
+                }
             }
         case .messageUpdated(let message):
             if message.deletedAt != nil {

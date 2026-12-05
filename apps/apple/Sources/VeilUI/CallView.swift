@@ -18,15 +18,21 @@ struct CallView: View {
     @State private var showBroadcastPicker = false
     @State private var showDock = true
     @State private var now = Date()
+    @State private var menuDrag = 0.0
+    @State private var lastCallRefresh = Date.distantPast
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var title: String { model.selectedConversation?.displayTitle(me: model.me) ?? "Veil call" }
     private var peer: User? { model.selectedConversation?.peer(me: model.me) }
     private var connected: Bool { model.callStatus == "connected" }
+    private var remoteState: String? {
+        guard let me = model.me, let call = model.activeCall else { return nil }
+        return call.participants.first(where: { $0.userId != me })?.state
+    }
     private var remoteJoined: Bool {
-        guard let me = model.me, let call = model.activeCall else { return false }
-        return call.participants.first(where: { $0.userId != me })?.state == "joined"
+        if !model.callController.remoteVideoTracks.isEmpty { return true }
+        return remoteState == "joined"
     }
     private var participantCount: Int {
         max(2, model.activeCall?.participants.count ?? model.selectedConversation?.members.count ?? 2)
@@ -41,7 +47,9 @@ struct CallView: View {
         guard let started else { return 0 }
         return max(0, Int(now.timeIntervalSince(started)))
     }
-    private var waitingLong: Bool { connected && !remoteJoined && elapsed >= 12 }
+    private var waitingLong: Bool {
+        connected && !remoteJoined && remoteState != nil && elapsed >= 12
+    }
 
     var body: some View {
         let _ = model.callRevision
@@ -64,7 +72,13 @@ struct CallView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
             }
+            if showCallMenu {
+                menuOverlay
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(6)
+            }
         }
+        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showCallMenu)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showDock {
                 dock
@@ -75,31 +89,81 @@ struct CallView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: showDock)
         .animation(.easeInOut(duration: 0.18), value: model.screenSharing)
-        .onReceive(ticker) { now = $0 }
+        .onReceive(ticker) { value in
+            now = value
+            if connected, value.timeIntervalSince(lastCallRefresh) >= 4 {
+                lastCallRefresh = value
+                model.refreshCallSummary()
+            }
+        }
         .onChange(of: model.screenSharing) { sharing in
             if sharing { showBroadcastPicker = true }
         }
         .veilBroadcastPicker(isPresented: $showBroadcastPicker, model: model)
-        .sheet(isPresented: $showCallMenu) {
-            CallMenuSheet(
-                deafened: $deafened,
-                showNonVideo: $showNonVideo,
-                showMyCamera: $showMyCamera
-            )
-            .environmentObject(model)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .onDisappear { showDock = true }
+    }
+
+    private var menuOverlay: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.42)
+                .ignoresSafeArea()
+                .onTapGesture(perform: dismissMenu)
+            GeometryReader { proxy in
+                VStack(spacing: 0) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.38))
+                        .frame(width: 34, height: 4)
+                        .padding(.top, 9)
+                        .padding(.bottom, 4)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    menuDrag = max(0, value.translation.height)
+                                }
+                                .onEnded { value in
+                                    if value.translation.height > 80 {
+                                        dismissMenu()
+                                    } else {
+                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                            menuDrag = 0
+                                        }
+                                    }
+                                }
+                        )
+                    CallMenuSheet(
+                        deafened: $deafened,
+                        showNonVideo: $showNonVideo,
+                        showMyCamera: $showMyCamera
+                    )
+                    .environmentObject(model)
+                }
+                .frame(height: proxy.size.height * 0.92)
+                .background(Color(hex: 0x1E1F22))
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .offset(y: menuDrag)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
         }
+    }
+
+    private func dismissMenu() {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
+            showCallMenu = false
+            menuDrag = 0
+        }
+        showDock = true
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            callCircleButton("chevron.down", label: "Hide call controls") {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { showDock.toggle() }
+            callCircleButton("chevron.down", label: "Minimize call") {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                    model.callMinimized = true
+                }
             }
             Button {
-                showCallMenu = true
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { showCallMenu = true }
             } label: {
                 HStack(spacing: 7) {
                     ZStack(alignment: .leading) {
@@ -137,7 +201,10 @@ struct CallView: View {
                 setDeafened(!deafened)
             }
             callCircleButton("bubble.left.fill", label: "Open call chat") {
-                showCallMenu = true
+                if let id = model.activeCall?.conversationId {
+                    model.callMinimized = true
+                    Task { await model.openConversation(id: id) }
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -145,36 +212,64 @@ struct CallView: View {
         .padding(.bottom, 8)
     }
 
+    private func isScreenTrack(_ track: LKRTCVideoTrack) -> Bool {
+        track.trackId.lowercased().contains("screen")
+    }
+
     @ViewBuilder
     private func stage(remote: [(String, LKRTCVideoTrack)]) -> some View {
         if waitingLong {
             aloneStage
         } else {
+            let screen = remote.first(where: { isScreenTrack($0.1) })
+            let camera = remote.first(where: { !isScreenTrack($0.1) })
             VStack(spacing: 9) {
-                let first = remote.first
-                CallTile(
-                    name: first?.0 ?? peer?.displayName ?? title,
-                    avatarURL: peer?.avatarUrl,
-                    video: first?.1,
-                    joined: remoteJoined || !remote.isEmpty,
-                    isSelf: false,
-                    micMuted: false,
-                    subtitle: remoteJoined || !remote.isEmpty ? nil : "Ringing…",
-                    onTap: toggleDock
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                CallTile(
-                    name: model.currentUser?.displayName ?? "You",
-                    avatarURL: model.currentUser?.avatarUrl,
-                    video: showMyCamera ? model.callController.localCameraTrack : nil,
-                    joined: true,
-                    isSelf: true,
-                    micMuted: !model.micEnabled,
-                    subtitle: nil,
-                    mirror: true,
-                    onTap: toggleDock
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let screen {
+                    ScreenShareTile(
+                        title: "\(peer?.displayName ?? title) is sharing",
+                        video: screen.1,
+                        camera: camera?.1,
+                        cameraName: peer?.displayName ?? title,
+                        onTap: toggleDock
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CallTile(
+                        name: model.currentUser?.displayName ?? "You",
+                        avatarURL: model.currentUser?.avatarUrl,
+                        video: showMyCamera ? model.callController.localCameraTrack : nil,
+                        joined: true,
+                        isSelf: true,
+                        micMuted: !model.micEnabled,
+                        subtitle: nil,
+                        mirror: true,
+                        onTap: toggleDock
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    CallTile(
+                        name: peer?.displayName ?? title,
+                        avatarURL: peer?.avatarUrl,
+                        video: camera?.1,
+                        joined: remoteJoined || !remote.isEmpty,
+                        isSelf: false,
+                        micMuted: false,
+                        subtitle: nil,
+                        onTap: toggleDock
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CallTile(
+                        name: model.currentUser?.displayName ?? "You",
+                        avatarURL: model.currentUser?.avatarUrl,
+                        video: showMyCamera ? model.callController.localCameraTrack : nil,
+                        joined: true,
+                        isSelf: true,
+                        micMuted: !model.micEnabled,
+                        subtitle: nil,
+                        mirror: true,
+                        onTap: toggleDock
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
     }
@@ -278,6 +373,53 @@ struct CallView: View {
     }
 }
 
+private struct ScreenShareTile: View {
+    let title: String
+    let video: LKRTCVideoTrack
+    let camera: LKRTCVideoTrack?
+    let cameraName: String
+    let onTap: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ZStack {
+                Color(hex: 0x17191D)
+                VeilVideoView(track: video)
+            }
+            VStack {
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(title)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.42), in: Capsule())
+                .padding(.bottom, 12)
+            }
+            if let camera {
+                VStack(spacing: 4) {
+                    VeilVideoView(track: camera)
+                        .frame(width: 108, height: 156)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    Text(cameraName)
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.48), in: Capsule())
+                }
+                .padding(10)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onTapGesture(perform: onTap)
+    }
+}
+
 private struct ScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -318,7 +460,7 @@ private struct CallTile: View {
                 }
                 Group {
                     if !isSelf && !joined {
-                        ShakingAvatar(name: name, url: avatarURL, size: 104)
+                        AvatarView(name: name, url: avatarURL, size: 104).saturation(0)
                     } else {
                         AvatarView(name: name, url: avatarURL, size: 104)
                     }
@@ -349,32 +491,6 @@ private struct CallTile: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onTapGesture(perform: onTap)
-    }
-}
-
-private struct ShakingAvatar: View {
-    let name: String
-    let url: String?
-    let size: CGFloat
-
-    private var uiTest: Bool { ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" }
-
-    var body: some View {
-        if uiTest {
-            AvatarView(name: name, url: url, size: size).saturation(0)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)
-                let active = t > 0.6 && t < 1.06
-                let phase = active ? (t - 0.6) / 0.46 : 0
-                let x = active ? Foundation.sin(phase * .pi * 5) * 5 : 0
-                let tilt = active ? Foundation.sin(phase * .pi * 4) * 2.2 : 0
-                AvatarView(name: name, url: url, size: size)
-                    .saturation(0)
-                    .offset(x: x)
-                    .rotationEffect(.degrees(tilt))
-            }
-        }
     }
 }
 
@@ -449,6 +565,81 @@ private struct CallDock: View {
         }
         .buttonStyle(ScaleButtonStyle())
         .accessibilityLabel(label)
+    }
+}
+
+struct OngoingCallBar: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var now = Date()
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var call: CallSummary? { model.activeCall }
+    private var conversation: Conversation? {
+        model.conversations.first { $0.id == call?.conversationId }
+    }
+    private var peer: User? { conversation?.peer(me: model.me) }
+    private var started: Date? {
+        let value = call?.startedAt ?? call?.createdAt
+        guard let value else { return nil }
+        return ISO8601DateFormatter().date(from: value)
+    }
+    private var elapsed: Int {
+        guard let started else { return 0 }
+        return max(0, Int(now.timeIntervalSince(started)))
+    }
+
+    var body: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 11) {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x23A55A))
+                    .frame(width: 40, height: 40)
+                    .background(Color(hex: 0x23A55A).opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Ongoing Call")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0xF2F3F5))
+                    Text(clock(elapsed))
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(Color(hex: 0xB5BAC1))
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                if let peer {
+                    AvatarView(name: peer.displayName, url: peer.avatarUrl, size: 34)
+                }
+                Button {
+                    Task { await model.endCall() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xB5BAC1))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 86)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .onTapGesture { model.callMinimized = false }
+        }
+        .onReceive(ticker) { now = $0 }
+    }
+
+    private func clock(_ seconds: Int) -> String {
+        let total = max(0, seconds)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 }
 
@@ -545,7 +736,12 @@ private struct CallMenuSheet: View {
                 callGroup {
                     callActionRow("Activities", icon: "square.grid.2x2.fill")
                     callDivider
-                    callActionRow("Show Chat", icon: "bubble.left.fill")
+                    callActionRow("Show Chat", icon: "bubble.left.fill") {
+                        model.callMinimized = true
+                        if let id = model.activeCall?.conversationId {
+                            Task { await model.openConversation(id: id) }
+                        }
+                    }
                 }
                 .padding(.bottom, 16)
 
@@ -646,10 +842,10 @@ private struct CallMenuSheet: View {
                     callToggleRow("Show Activity Debug Overlay", icon: "wrench.and.screwdriver.fill", isOn: $debugOverlay)
                 }
                 .padding(.bottom, 30)
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
         .background(Color(hex: 0x1E1F22))
         .sheet(isPresented: $showVoiceSettings) {
             VoiceSettingsView()
@@ -705,8 +901,8 @@ private struct CallMenuSheet: View {
         .contentShape(Rectangle())
     }
 
-    private func callActionRow(_ title: String, icon: String, chevron: Bool = false) -> some View {
-        Button {} label: {
+    private func callActionRow(_ title: String, icon: String, chevron: Bool = false, action: @escaping () -> Void = {}) -> some View {
+        Button(action: action) {
             callRowLabel(title, icon: icon, chevron: chevron)
         }
         .buttonStyle(.plain)

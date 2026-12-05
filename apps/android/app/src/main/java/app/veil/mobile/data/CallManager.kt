@@ -61,7 +61,7 @@ class CallManager(
     private val onStatus: (String, String?) -> Unit,
     private val onTracksChanged: () -> Unit,
 ) {
-    data class RemoteVideo(val name: String, val track: VideoTrack)
+    data class RemoteVideo(val name: String, val track: VideoTrack, val screen: Boolean = false)
 
     // WebRTC's Camera1/Camera2 sessions create a Handler without an explicit
     // Looper. Running the factory/capturer setup on Dispatchers.Default (which
@@ -659,7 +659,8 @@ class CallManager(
 
     private fun addRemote(track: VideoTrack) {
         if (remoteVideos.any { it.track == track }) return
-        remoteVideos = remoteVideos + RemoteVideo("Guest", track)
+        val screen = runCatching { track.id().contains("screen", ignoreCase = true) }.getOrDefault(false)
+        remoteVideos = remoteVideos + RemoteVideo(if (screen) "Screen share" else "Guest", track, screen)
         onTracksChanged()
     }
 

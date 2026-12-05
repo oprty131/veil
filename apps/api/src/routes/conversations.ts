@@ -156,13 +156,17 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
         "select display_name from users where id = $1",
         [req.auth!.sub],
       ).catch(() => null);
+      const replying = Boolean(message.replyTo);
       void sendPush(members.filter((uid) => uid !== req.auth!.sub), {
         title: sender?.display_name ?? "Veil",
-        body: messagePreview(message),
+        body: (replying ? "↪ " : "") + messagePreview(message),
         data: {
           kind: "message",
           conversationId: message.conversationId,
           messageId: message.id,
+          senderId: req.auth!.sub,
+          senderName: sender?.display_name ?? "Veil",
+          replyTo: message.replyTo ?? "",
         },
         channel: "messages-v2",
       });

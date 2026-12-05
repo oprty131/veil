@@ -274,6 +274,23 @@ public struct CallToken: Codable, Sendable {
     public let provider: String
 }
 
+public struct InAppBanner: Identifiable, Sendable {
+    public let id = UUID()
+    public let conversationId: String
+    public let senderName: String
+    public let avatarUrl: String?
+    public let body: String
+    public let replyTo: String?
+
+    public init(conversationId: String, senderName: String, avatarUrl: String?, body: String, replyTo: String?) {
+        self.conversationId = conversationId
+        self.senderName = senderName
+        self.avatarUrl = avatarUrl
+        self.body = body
+        self.replyTo = replyTo
+    }
+}
+
 public struct CallSummary: Codable, Identifiable, Hashable, Sendable {
     public struct Participant: Codable, Hashable, Sendable {
         public let userId: String

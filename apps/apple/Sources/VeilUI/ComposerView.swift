@@ -84,6 +84,7 @@ struct ComposerView: View {
                 ) { model.cancelReply() }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
             if let edit = model.editing {
                 composerBanner(title: "Editing message", snippet: edit.body.text ?? "") { model.cancelEdit() }
@@ -236,6 +237,7 @@ struct ComposerView: View {
             self.voicePreview = nil
             if !model.isUploading && !model.isSending { discardPending() }
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: model.replyingTo?.id)
     }
 
     private var placeholder: String {

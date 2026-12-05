@@ -343,61 +343,6 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
 
             SettingLine(Icons.Outlined.Lock, "Connection", "Encrypted in transit")
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.TouchApp, contentDescription = null, tint = VeilViolet, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("GESTURES", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(VeilElevated.copy(alpha = 0.55f))
-                    .border(1.dp, VeilBorder, RoundedCornerShape(15.dp))
-                    .padding(13.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(VeilViolet.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Outlined.TouchApp, contentDescription = null, tint = VeilViolet, modifier = Modifier.size(17.dp))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Reply swipe", color = VeilText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Choose which direction reveals the reply arrow.",
-                            color = VeilMuted,
-                            fontSize = 9.sp,
-                            lineHeight = 12.sp,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(11.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.18f))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    DirectionOption("Swipe right", model.replyDirection == "leading", Modifier.weight(1f)) {
-                        model.changeReplyDirection("leading")
-                    }
-                    DirectionOption("Swipe left", model.replyDirection == "trailing", Modifier.weight(1f)) {
-                        model.changeReplyDirection("trailing")
-                    }
-                }
-            }
-
             Text("NOTIFICATIONS", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
             SettingToggle(
                 icon = Icons.Outlined.Notifications,

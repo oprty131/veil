@@ -74,6 +74,14 @@ sealed class Phase {
 
 private const val MAX_ATTACHMENTS = 10
 
+data class InAppBanner(
+    val conversationId: String,
+    val senderName: String,
+    val avatarUrl: String?,
+    val body: String,
+    val replyTo: String? = null,
+)
+
 class AppModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
     private val serial = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
@@ -175,6 +183,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var callRevision by mutableStateOf(0)
         private set
+    var inAppBanner by mutableStateOf<InAppBanner?>(null)
+        private set
+    private var bannerJob: Job? = null
+    private var incomingTimeoutJob: Job? = null
     val callEglContext: EglBase.Context? get() = callManager?.eglContext
 
     val currentUser: User? get() = session?.user
@@ -380,6 +392,71 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 incomingCall = mine
                 callStatus = "ringing"
                 callRevision++
+                scheduleIncomingTimeout(mine.id)
+            }
+        }
+    }
+
+    private fun showInAppBanner(message: Message) {
+        val app = getApplication<Application>() as? app.veil.mobile.VeilApplication ?: return
+        if (!app.isForeground || message.conversationId == selectedId) return
+        val conversation = conversations.firstOrNull { it.id == message.conversationId } ?: return
+        val sender = conversation.members.firstOrNull { it.id == message.senderId }
+        val reply = message.replyTo?.let { id ->
+            messages[message.conversationId]?.firstOrNull { it.id == id }
+        }
+        val replyText = reply?.let {
+            it.body.text ?: it.body.caption ?: it.attachments.firstOrNull()?.filename
+        }
+        val body = message.body.text?.takeIf { it.isNotBlank() }
+            ?: message.body.caption?.takeIf { it.isNotBlank() }
+            ?: message.attachments.firstOrNull()?.let { attachment ->
+                when {
+                    attachment.isImage -> "Photo"
+                    attachment.isVideo -> "Video"
+                    attachment.isAudio -> "Voice message"
+                    else -> attachment.filename
+                }
+            }
+            ?: "New message"
+        inAppBanner = InAppBanner(
+            conversationId = message.conversationId,
+            senderName = sender?.displayName ?: conversation.displayTitle(me),
+            avatarUrl = sender?.avatarUrl,
+            body = body,
+            replyTo = replyText,
+        )
+        bannerJob?.cancel()
+        bannerJob = viewModelScope.launch {
+            delay(5_000)
+            inAppBanner = null
+        }
+    }
+
+    fun dismissInAppBanner() {
+        bannerJob?.cancel()
+        inAppBanner = null
+    }
+
+    fun openInAppBanner() {
+        val target = inAppBanner ?: return
+        dismissInAppBanner()
+        openConversation(target.conversationId)
+    }
+
+    /**
+     * Refresh the participant states of the active call. `call.state` events
+     * cover the normal path, but a missed event must not make the UI decide
+     * that the other person never joined and show the "alone" screen.
+     */
+    fun refreshCallSummary() {
+        val id = activeCall?.id ?: return
+        viewModelScope.launch {
+            runCatching { call<Call>("call.get", mapOf("id" to id)) }.onSuccess { updated ->
+                if (activeCall?.id == id) {
+                    activeCall = updated
+                    callRevision++
+                }
             }
         }
     }
@@ -1357,7 +1434,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun scheduleIncomingTimeout(callId: String) {
+        incomingTimeoutJob?.cancel()
+        incomingTimeoutJob = viewModelScope.launch {
+            delay(35_000)
+            if (incomingCall?.id == callId) {
+                incomingCall = null
+                if (activeCall == null) callStatus = "idle"
+                callRevision++
+                cancelCallNotification(callId)
+            }
+        }
+    }
+
     fun acceptCall() {
+        incomingTimeoutJob?.cancel()
         val call = incomingCall ?: return
         callError = null
         callStatus = "connecting"
@@ -1390,6 +1481,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun declineCall() {
+        incomingTimeoutJob?.cancel()
         val call = incomingCall ?: return
         ignoredCallIds.add(call.id)
         incomingCall = null
@@ -1494,9 +1586,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCallError() { callError = null }
 
-    fun videoTracks(): List<Pair<String, VideoTrack>> {
-        return callManager?.remoteVideos?.map { it.name to it.track } ?: emptyList()
-    }
+    fun videoTracks(): List<CallManager.RemoteVideo> = callManager?.remoteVideos ?: emptyList()
 
     fun localCameraTrack(): VideoTrack? = callManager?.localVideo
 
@@ -1505,6 +1595,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun clearCallState() {
+        incomingTimeoutJob?.cancel()
         activeCall?.let { cancelCallNotification(it.id) }
         incomingCall?.let { cancelCallNotification(it.id) }
         CallService.stop(getApplication())
@@ -1566,9 +1657,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         when (name) {
             "message.new", "message.ack" -> decode<MessageFrame>(data)?.message?.let { message ->
                 insert(message)
-                // Notifications are generated by FCM on the server for every
-                // message. Posting again from the live socket duplicated them
-                // and only worked while the process was alive.
+                if (message.senderId != me && message.type != "call" && message.deletedAt == null) {
+                    showInAppBanner(message)
+                }
             }
             "message.updated" -> decode<MessageFrame>(data)?.message?.let(::replaceMessage)
             "typing" -> {
@@ -1603,6 +1694,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     incomingCall = call
                     callStatus = "ringing"
                     callRevision++
+                    scheduleIncomingTimeout(call.id)
                 }
             }
             "call.signal" -> callManager?.handleSignalFrame(data)

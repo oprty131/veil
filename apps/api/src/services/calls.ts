@@ -186,19 +186,46 @@ export async function rejectCall(
 }
 
 export function callSummary(call: CallDto): string {
-  const mode = call.mode === "video" ? "Video call" : "Voice call";
-  if (!call.startedAt || !call.endedAt) {
-    // A declined call must not be reported twice (once as "Declined", then
-    // again as "Missed" when the caller hangs up). One final summary is
-    // written when the call actually transitions to ended.
-    const declined = call.participants.some((participant) => participant.state === "declined");
-    return `${declined ? "Declined" : "Missed"} ${call.mode} call`;
-  }
-  const seconds = Math.max(1, Math.round((Date.parse(call.endedAt) - Date.parse(call.startedAt)) / 1000));
+  // Discord writes every finished call as "Call Ended"; missed and declined
+  // calls are not separate log types. Keep one consistent summary so old and
+  // new clients always render the same card.
+  const start = call.startedAt ?? call.createdAt;
+  const end = call.endedAt ?? new Date().toISOString();
+  const seconds = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000));
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
   const duration = minutes > 0 ? `${minutes}m ${String(rest).padStart(2, "0")}s` : `${rest}s`;
-  return `${mode} · ${duration}`;
+  return `Call Ended · ${duration}`;
+}
+
+/**
+ * Ringing calls used to stay open forever if nobody answered. That kept the
+ * callee's CallKit/notification ringing indefinitely. Expire them after the
+ * ring window and hand each one back so the route can persist a single
+ * "Call Ended" log.
+ */
+export async function expireRingingCalls(maxAgeSeconds = 35): Promise<CallDto[]> {
+  const rows = await q<CallRow>(
+    CALL_SELECT +
+      "where c.status = 'ringing' and c.created_at < now() - ($1::text || ' seconds')::interval",
+    [String(maxAgeSeconds)],
+  );
+  const expired: CallDto[] = [];
+  for (const row of rows) {
+    const ended = await q<{ id: string }>(
+      "update calls set status = 'ended', ended_at = now() where id = $1 and status = 'ringing' returning id",
+      [row.id],
+    );
+    if (!ended.length) continue;
+    await q(
+      "update call_participants set state = 'left', left_at = coalesce(left_at, now()) where call_id = $1 and state in ('joined','invited')",
+      [row.id],
+    );
+    invalidateCallRouting(row.id);
+    const fresh = await fetchCall(row.id);
+    if (fresh) expired.push(callDto(fresh));
+  }
+  return expired;
 }
 
 export async function endCall(callId: string, userId: string): Promise<{ call: CallDto; transitioned: boolean }> {

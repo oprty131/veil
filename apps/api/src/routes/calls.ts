@@ -16,6 +16,7 @@ import {
   rejectCall,
   startCall,
   activeCalls,
+  expireRingingCalls,
 } from "../services/calls.js";
 import { memberIds } from "../services/conversations.js";
 import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
@@ -24,6 +25,36 @@ import { randomUUID } from "node:crypto";
 
 export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; hub: Hub }): void {
   const authenticate = makeAuthenticate({ cache: deps.cache });
+
+  // Calls used to ring until somebody hung up. Discord stops a 1:1 ring after
+  // a short window and records it as an ordinary Call Ended event, so expire
+  // stale rings centrally and let every client dismiss CallKit/notifications.
+  const ringSweeper = setInterval(() => {
+    void (async () => {
+      const expired = await expireRingingCalls(35).catch(() => []);
+      for (const call of expired) {
+        const ids = await memberIds(call.conversationId).catch(() => []);
+        if (ids.length) await deps.hub.deliver(ids, { t: "call.state", call }).catch(() => {});
+        try {
+          const actor = call.initiatorId || ids[0];
+          if (!actor) continue;
+          const sent = await sendMessage({
+            userId: actor,
+            conversationId: call.conversationId,
+            clientId: randomUUID(),
+            type: "call",
+            body: { text: callSummary(call), callId: call.id },
+          });
+          if (sent.created) {
+            await invalidateMessagePageCache(deps.cache, call.conversationId);
+            await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+          }
+        } catch { /* the ended call state still wins */ }
+      }
+    })();
+  }, 10_000);
+  ringSweeper.unref?.();
+  app.addHook("onClose", async () => clearInterval(ringSweeper));
 
   app.get("/v1/calls/ice", { preHandler: authenticate }, async () => ({
     iceServers: iceServers(),

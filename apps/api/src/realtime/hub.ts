@@ -3,6 +3,9 @@ import type { Cache } from "../cache.js";
 import { q } from "../db/index.js";
 import { cachedMemberIds } from "../services/conversations.js";
 import { isOnline, markOnline, markOffline, onlineUsers } from "../services/presence.js";
+import { callSummary, leaveCall } from "../services/calls.js";
+import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
+import { randomUUID } from "node:crypto";
 
 export interface SocketLike {
   readyState: number;
@@ -24,6 +27,7 @@ export class Hub {
   private byUser = new Map<string, Set<Client>>();
   private byId = new Map<string, Client>();
   private heartbeat: NodeJS.Timeout;
+  private disconnectTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(private cache: Cache) {
     cache.onBus((msg) => this.deliverLocal(msg.userIds, msg.frame));
@@ -108,6 +112,13 @@ export class Hub {
   }
 
   async onConnect(client: Client): Promise<void> {
+    // A reconnect within the grace window cancels the pending leave.
+    for (const [key, timer] of this.disconnectTimers) {
+      if (key.startsWith(client.userId + ":")) {
+        clearTimeout(timer);
+        this.disconnectTimers.delete(key);
+      }
+    }
     await markOnline(client.userId, client.sessionId);
     await this.presence(client.userId, true);
     const peers = await q<{ user_id: string }>(
@@ -128,6 +139,47 @@ export class Hub {
     if (this.socketsFor(client.userId).length > 0) return;
     await markOffline(client.userId);
     await this.presence(client.userId, false);
+
+    // Closing the app used to leave the other side connected to a ghost. If
+    // the process does not come back within one minute, drop the participant
+    // from any live call so the room can finish cleanly.
+    const calls = await q<{ id: string; conversation_id: string }>(
+      "select c.id, c.conversation_id from calls c " +
+        "join call_participants cp on cp.call_id = c.id " +
+        "where cp.user_id = $1 and cp.state = 'joined' and c.status in ('ringing','active')",
+      [client.userId],
+    ).catch(() => []);
+    for (const call of calls) {
+      const key = client.userId + ":" + call.id;
+      if (this.disconnectTimers.has(key)) continue;
+      const timer = setTimeout(() => {
+        this.disconnectTimers.delete(key);
+        void (async () => {
+          if (this.socketsFor(client.userId).length > 0) return;
+          const updated = await leaveCall(call.id, client.userId).catch(() => null);
+          if (!updated) return;
+          const ids = await cachedMemberIds(this.cache, call.conversation_id).catch(() => []);
+          if (ids.length) await this.deliver(ids, { t: "call.state", call: updated }).catch(() => {});
+          if (updated.status === "ended") {
+            try {
+              const sent = await sendMessage({
+                userId: client.userId,
+                conversationId: call.conversation_id,
+                clientId: randomUUID(),
+                type: "call",
+                body: { text: callSummary(updated), callId: call.id },
+              });
+              if (sent.created) {
+                await invalidateMessagePageCache(this.cache, call.conversation_id);
+                await this.deliver(sent.members, { t: "message.new", message: sent.message });
+              }
+            } catch { /* the ended state is still authoritative */ }
+          }
+        })();
+      }, 60_000);
+      timer.unref?.();
+      this.disconnectTimers.set(key, timer);
+    }
   }
 
   async isOnline(userId: string): Promise<boolean> {
@@ -136,6 +188,8 @@ export class Hub {
 
   close(): void {
     clearInterval(this.heartbeat);
+    for (const timer of this.disconnectTimers.values()) clearTimeout(timer);
+    this.disconnectTimers.clear();
     for (const client of this.byId.values()) client.socket.close(1001, "server shutting down");
     this.byId.clear();
     this.byUser.clear();

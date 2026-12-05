@@ -124,7 +124,8 @@ struct MediaAttachmentView: View {
             // Attachments that are still uploading point at a local file. Never
             // send those through the server download path: that was the 404
             // ("Request failed (404)") users saw while an upload finished.
-            if let local = URL(string: attachment.url), local.isFileURL {
+            if let local = URL(string: attachment.url), local.isFileURL,
+               FileManager.default.fileExists(atPath: local.path) {
                 localURL = local
                 displayURL = local
                 if attachment.isImage {
@@ -148,6 +149,12 @@ struct MediaAttachmentView: View {
                 displayURL = remote
             } else if attachment.isImage, let remote = remotePlaybackURL {
                 await loadRemoteImage(remote)
+            } else if attachment.kind == "file", let remote = remotePlaybackURL {
+                // A file card does not need the core cache. Using the signed
+                // URL avoids "No such file or directory" when the cache was
+                // pruned between sessions.
+                localURL = remote
+                displayURL = remote
             } else {
                 await load()
             }
@@ -332,7 +339,10 @@ struct MediaAttachmentView: View {
                     .foregroundStyle(VeilTheme.muted)
             }
             Spacer(minLength: 10)
-            ShareLink(item: url) {
+            ShareLink(item: {
+                if url.isFileURL, FileManager.default.fileExists(atPath: url.path) { return url }
+                return remotePlaybackURL ?? url
+            }()) {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(VeilTheme.muted)
@@ -343,6 +353,10 @@ struct MediaAttachmentView: View {
         .background(VeilTheme.elevated.opacity(0.7), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(VeilTheme.border))
         .frame(maxWidth: 380)
+        .contentShape(RoundedRectangle(cornerRadius: 11))
+        .onTapGesture {
+            if let remote = remotePlaybackURL { PlatformLink.open(remote) }
+        }
     }
 
     private var remotePlaybackURL: URL? {

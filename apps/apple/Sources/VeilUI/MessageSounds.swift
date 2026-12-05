@@ -25,6 +25,9 @@ enum MessageSounds {
     }
 
     static func sent() {
+        #if os(iOS)
+        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        #endif
         if let player {
             player.currentTime = 0
             player.play()

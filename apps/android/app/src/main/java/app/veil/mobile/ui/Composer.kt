@@ -209,29 +209,41 @@ fun Composer(model: AppModel) {
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
-        model.replyingTo?.let { target ->
-            val targetAttachment = target.attachments.firstOrNull { it.id == model.replyingAttachmentId }
-                ?: target.attachments.firstOrNull { it.isImage || it.isVideo }
-            ReplyBanner(
-                title = "Replying to",
-                name = target.senderId?.let { id -> model.selectedConversation?.members?.firstOrNull { it.id == id }?.displayName } ?: "message",
-                snippet = if (model.replyingAttachmentId != null) {
-                    targetAttachment?.let { composerAttachmentLabel(it) } ?: "Attachment"
-                } else {
-                    target.body.text ?: target.body.caption
-                        ?: target.attachments.firstOrNull()?.let { composerAttachmentLabel(it) } ?: "Attachment"
-                },
-                attachment = targetAttachment,
-                onCancel = { model.cancelReply() },
-            )
+        AnimatedVisibility(
+            visible = model.replyingTo != null,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+        ) {
+            model.replyingTo?.let { target ->
+                val targetAttachment = target.attachments.firstOrNull { it.id == model.replyingAttachmentId }
+                    ?: target.attachments.firstOrNull { it.isImage || it.isVideo }
+                ReplyBanner(
+                    title = "Replying to",
+                    name = target.senderId?.let { id -> model.selectedConversation?.members?.firstOrNull { it.id == id }?.displayName } ?: "message",
+                    snippet = if (model.replyingAttachmentId != null) {
+                        targetAttachment?.let { composerAttachmentLabel(it) } ?: "Attachment"
+                    } else {
+                        target.body.text ?: target.body.caption
+                            ?: target.attachments.firstOrNull()?.let { composerAttachmentLabel(it) } ?: "Attachment"
+                    },
+                    attachment = targetAttachment,
+                    onCancel = { model.cancelReply() },
+                )
+            }
         }
-        model.editing?.let { target ->
-            ReplyBanner(
-                title = "Editing message",
-                name = "",
-                snippet = target.body.text.orEmpty(),
-                onCancel = { model.cancelEdit() },
-            )
+        AnimatedVisibility(
+            visible = model.editing != null,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+        ) {
+            model.editing?.let { target ->
+                ReplyBanner(
+                    title = "Editing message",
+                    name = "",
+                    snippet = target.body.text.orEmpty(),
+                    onCancel = { model.cancelEdit() },
+                )
+            }
         }
 
         if (pending.isNotEmpty()) {

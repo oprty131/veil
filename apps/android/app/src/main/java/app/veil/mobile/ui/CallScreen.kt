@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -127,6 +128,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.veil.mobile.data.AppModel
+import app.veil.mobile.data.CallManager
 import app.veil.mobile.ui.theme.VeilMint
 import app.veil.mobile.ui.theme.VeilMuted
 import app.veil.mobile.ui.theme.VeilPanel
@@ -158,6 +160,9 @@ fun CallOverlay(model: AppModel) {
         if (result.resultCode == Activity.RESULT_OK) model.toggleScreenShare(result.data)
     }
     var pendingAccept by remember { mutableStateOf<app.veil.mobile.core.Call?>(null) }
+    var minimized by remember { mutableStateOf(false) }
+    val openCall = model.activeCall
+    LaunchedEffect(openCall?.id) { if (openCall == null) minimized = false }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val target = pendingAccept
         pendingAccept = null
@@ -187,11 +192,30 @@ fun CallOverlay(model: AppModel) {
         onDispose { activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE }
     }
     if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "disconnected", "failed", "ending")) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF07060B))) {
-            CallStage(model = model, onProjection = {
-                val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                projection.launch(manager.createScreenCaptureIntent())
-            })
+        if (minimized) {
+            OngoingCallBar(
+                model = model,
+                onRestore = { minimized = false },
+                onEnd = {
+                    minimized = false
+                    model.endCall()
+                },
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Color(0xFF07060B))) {
+                CallStage(
+                    model = model,
+                    onProjection = {
+                        val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        projection.launch(manager.createScreenCaptureIntent())
+                    },
+                    onMinimize = { minimized = true },
+                    onOpenChat = {
+                        minimized = true
+                        model.activeCall?.conversationId?.let { model.openConversation(it) }
+                    },
+                )
+            }
         }
     }
     model.incomingCall?.let { incoming -> IncomingCallDialog(model, incoming) { acceptWithPermissions(incoming) } }
@@ -199,7 +223,12 @@ fun CallOverlay(model: AppModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CallStage(model: AppModel, onProjection: () -> Unit) {
+private fun CallStage(
+    model: AppModel,
+    onProjection: () -> Unit,
+    onMinimize: () -> Unit,
+    onOpenChat: () -> Unit,
+) {
     val context = LocalContext.current
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.toggleCamera() else model.clearCallError()
@@ -212,10 +241,19 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
     val connected = model.callStatus == "connected"
     var elapsed by remember(call?.id) { mutableStateOf(0L) }
     val myId = model.me
-    val remoteJoined = call?.participants?.firstOrNull { it.userId != myId }?.state == "joined"
+    val remote = call?.participants?.firstOrNull { it.userId != myId }
+    val remoteJoined = remote?.state == "joined"
     val participantCount = call?.participants?.count { it.state == "joined" }
         ?.takeIf { it > 0 }
         ?: (model.selectedConversation?.members?.size ?: 2)
+    LaunchedEffect(call?.id, connected) {
+        if (call != null && connected) {
+            while (true) {
+                model.refreshCallSummary()
+                delay(4_000)
+            }
+        }
+    }
 
     LaunchedEffect(call?.id, call?.startedAt, call?.createdAt, connected) {
         val stamp = when {
@@ -264,7 +302,10 @@ private fun CallStage(model: AppModel, onProjection: () -> Unit) {
             if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
         },
         onEndCall = { model.endCall() },
+        onMinimize = onMinimize,
+        onOpenChat = onOpenChat,
         remoteJoined = remoteJoined,
+        remoteState = remote?.state,
         participantCount = participantCount,
     )
 }
@@ -286,7 +327,7 @@ private fun CallStageLayout(
     cameraEnabled: Boolean,
     screenSharing: Boolean,
     callError: String?,
-    remoteTracks: List<Pair<String, VideoTrack>>,
+    remoteTracks: List<CallManager.RemoteVideo>,
     localTrack: VideoTrack?,
     eglContext: EglBase.Context?,
     revision: Int,
@@ -295,7 +336,10 @@ private fun CallStageLayout(
     onSwitchCamera: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onEndCall: () -> Unit,
+    onMinimize: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     remoteJoined: Boolean = false,
+    remoteState: String? = null,
     participantCount: Int = 2,
     initialExpanded: Boolean = false,
     initialVoicePage: Int = 0,
@@ -327,8 +371,8 @@ private fun CallStageLayout(
     // the invite has sat unanswered for a few seconds the room becomes the
     // calmer "you're alone in this call" surface, but the call stays open so
     // the other person can still walk in.
-    val waitingLong = connected && !remoteJoined && elapsedSeconds >= 12
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val waitingLong = connected && !remoteJoined && remoteState != null && elapsedSeconds >= 12
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(0.dp)
     val targetPeek = if (dockVisible || sheetExpanded) 110.dp + navBottom else 0.dp
     val sheetColour by animateColorAsState(
         if (sheetExpanded) DiscordSheet else Color(0xFF17181C),
@@ -408,7 +452,7 @@ private fun CallStageLayout(
 
     BottomSheetScaffold(
         scaffoldState = scaffoldState,
-        sheetPeekHeight = peek,
+        sheetPeekHeight = peek.coerceAtLeast(0.dp),
         sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         sheetContainerColor = sheetColour,
         sheetContentColor = DiscordText,
@@ -455,7 +499,7 @@ private fun CallStageLayout(
                         SheetActionRow(
                             label = "Show Chat",
                             icon = Icons.Filled.ChatBubble,
-                            onClick = { expandSheet() },
+                            onClick = onOpenChat,
                         )
                     }
                     Spacer(Modifier.height(18.dp))
@@ -560,7 +604,7 @@ private fun CallStageLayout(
                 }
             }
         },
-    ) { padding ->
+    ) { _ ->
         Box(
             Modifier
                 .fillMaxSize()
@@ -583,7 +627,7 @@ private fun CallStageLayout(
                 Modifier
                     .fillMaxSize()
                     .alpha(stageAlpha)
-                    .padding(bottom = padding.calculateBottomPadding())
+                    .padding(bottom = peek.coerceAtLeast(0.dp))
                     .statusBarsPadding(),
             ) {
                 CallTopBar(
@@ -597,10 +641,10 @@ private fun CallStageLayout(
                     speakerOn = speakerOn,
                     onToggleSpeaker = { toggleSpeaker() },
                     onParticipants = { expandSheet() },
-                    onChat = { expandSheet() },
+                    onChat = onOpenChat,
                     onMinimize = {
                         if (sheetExpanded) scope.launch { scaffoldState.bottomSheetState.partialExpand() }
-                        else dockVisible = !dockVisible
+                        else onMinimize()
                     },
                 )
                 AnimatedVisibility(visible = screenSharing) {
@@ -639,33 +683,105 @@ private fun CallStageLayout(
                             onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
                         )
                     } else {
+                        val screen = remoteTracks.firstOrNull { it.screen }
+                        val remoteCamera = remoteTracks.firstOrNull { !it.screen }
                         Column(Modifier.fillMaxSize()) {
-                            val remote = remoteTracks.firstOrNull()
-                            ParticipantTile(
-                                name = remote?.first ?: peer?.displayName ?: title,
-                                avatarUrl = peer?.avatarUrl,
-                                videoTrack = remote?.second,
-                                eglContext = eglContext,
-                                revision = revision,
-                                joined = remoteJoined || remoteTracks.isNotEmpty(),
-                                isSelf = false,
-                                micEnabled = true,
-                                onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(9.dp))
-                            ParticipantTile(
-                                name = me?.displayName ?: "You",
-                                avatarUrl = me?.avatarUrl,
-                                videoTrack = localTrack.takeIf { cameraEnabled && showMyCamera },
-                                eglContext = eglContext,
-                                revision = revision,
-                                joined = true,
-                                isSelf = true,
-                                micEnabled = micEnabled,
-                                onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            )
+                            if (screen != null) {
+                                Box(
+                                    Modifier
+                                        .weight(1.35f)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color(0xFF17191D)),
+                                ) {
+                                    CallVideo(
+                                        screen.track,
+                                        eglContext,
+                                        revision,
+                                        Modifier.fillMaxSize(),
+                                    )
+                                    if (remoteCamera != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(10.dp)
+                                                .size(width = 108.dp, height = 156.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(VeilPanel),
+                                        ) {
+                                            CallVideo(
+                                                remoteCamera.track,
+                                                eglContext,
+                                                revision,
+                                                Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 12.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.Black.copy(alpha = 0.42f))
+                                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.ScreenShare,
+                                            contentDescription = null,
+                                            tint = DiscordText,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "${peer?.displayName ?: title} is sharing",
+                                            color = DiscordText,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(9.dp))
+                                ParticipantTile(
+                                    name = me?.displayName ?: "You",
+                                    avatarUrl = me?.avatarUrl,
+                                    videoTrack = localTrack.takeIf { cameraEnabled && showMyCamera },
+                                    eglContext = eglContext,
+                                    revision = revision,
+                                    joined = true,
+                                    isSelf = true,
+                                    micEnabled = micEnabled,
+                                    onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
+                                    modifier = Modifier.weight(0.65f).fillMaxWidth(),
+                                )
+                            } else {
+                                ParticipantTile(
+                                    name = remoteCamera?.name?.takeUnless { it == "Guest" }
+                                        ?: peer?.displayName ?: title,
+                                    avatarUrl = peer?.avatarUrl,
+                                    videoTrack = remoteCamera?.track,
+                                    eglContext = eglContext,
+                                    revision = revision,
+                                    joined = remoteJoined || remoteTracks.isNotEmpty(),
+                                    isSelf = false,
+                                    micEnabled = true,
+                                    onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(9.dp))
+                                ParticipantTile(
+                                    name = me?.displayName ?: "You",
+                                    avatarUrl = me?.avatarUrl,
+                                    videoTrack = localTrack.takeIf { cameraEnabled && showMyCamera },
+                                    eglContext = eglContext,
+                                    revision = revision,
+                                    joined = true,
+                                    isSelf = true,
+                                    micEnabled = micEnabled,
+                                    onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                )
+                            }
                         }
                     }
 
@@ -726,6 +842,75 @@ private fun CallStageLayout(
 }
 
 private val CallBackdrop = Color(0xFF0E0F12)
+
+@Composable
+private fun OngoingCallBar(
+    model: AppModel,
+    onRestore: () -> Unit,
+    onEnd: () -> Unit,
+) {
+    val call = model.activeCall
+    val conversation = model.conversations.firstOrNull { it.id == call?.conversationId }
+    val peer = conversation?.peer(model.me)
+    var elapsed by remember(call?.id) { mutableStateOf(0L) }
+    LaunchedEffect(call?.id, call?.startedAt, call?.createdAt) {
+        val stamp = call?.startedAt ?: call?.createdAt ?: return@LaunchedEffect
+        while (true) {
+            elapsed = runCatching {
+                java.time.Duration.between(java.time.Instant.parse(stamp), java.time.Instant.now()).seconds
+                    .coerceAtLeast(0L)
+            }.getOrDefault(0L)
+            delay(1_000)
+        }
+    }
+    Box(
+        modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 70.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(DiscordCard)
+                .clickable(onClick = onRestore)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(DiscordGreen.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Call,
+                    contentDescription = null,
+                    tint = DiscordGreen,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Ongoing Call", color = DiscordText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(formatCallDuration(elapsed), color = DiscordMuted, fontSize = 11.sp)
+            }
+            if (peer != null) {
+                Avatar(peer.displayName, peer.avatarUrl, 34.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .clickable(onClick = onEnd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "End call", tint = DiscordMuted, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
 
 @Composable
 private fun CallTopBar(
@@ -873,7 +1058,6 @@ private fun ParticipantTile(
                     url = avatarUrl,
                     size = 104.dp,
                     grayscale = !isSelf && !joined,
-                    modifier = if (!isSelf && !joined) Modifier.ringShake() else Modifier,
                 )
             }
         }
@@ -941,53 +1125,6 @@ private fun PulsingRing(modifier: Modifier = Modifier) {
             .scale(pulse)
             .border(2.dp, Color.White.copy(alpha = alpha), CircleShape),
     )
-}
-
-@Composable
-private fun Modifier.ringShake(): Modifier {
-    val transition = rememberInfiniteTransition(label = "call-shake")
-    val x by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 2300
-                0f at 0
-                0f at 600
-                1f at 665 using FastOutSlowInEasing
-                -1f at 735 using FastOutSlowInEasing
-                0.8f at 805
-                -0.6f at 875
-                0.3f at 945
-                0f at 1020
-                0f at 2300
-            },
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "call-shake-x",
-    )
-    val tilt by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 2300
-                0f at 0
-                0f at 600
-                2.1f at 700
-                -1.8f at 780
-                1.2f at 860
-                -0.6f at 930
-                0f at 1010
-                0f at 2300
-            },
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "call-shake-tilt",
-    )
-    return this
-        .offset(x = (x * 4.5f).dp)
-        .rotate(tilt)
 }
 
 @Composable

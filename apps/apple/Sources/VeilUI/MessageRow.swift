@@ -13,6 +13,7 @@ struct MessageRow: View {
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
+    var onRequestDelete: (() -> Void)? = nil
     @State private var gallery: GalleryRequest?
 
     private var mine: Bool { message.senderId == model.me }
@@ -30,16 +31,12 @@ struct MessageRow: View {
             callLog
         } else {
         HStack(alignment: .bottom, spacing: 8) {
-            if !mine {
-                AvatarView(name: name, url: sender?.avatarUrl, size: 30)
-            }
-            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                if !mine {
-                    Text(name)
-                        .font(.system(.caption2, design: .rounded, weight: .semibold))
-                        .foregroundStyle(VeilTheme.violet)
-                        .padding(.horizontal, 4)
-                }
+            AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(sender?.displayName ?? name)
+                    .font(.system(.caption2, design: .rounded, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .padding(.horizontal, 4)
 
                 if deleted {
                     Text("This message was deleted")
@@ -118,7 +115,11 @@ struct MessageRow: View {
             }
             if !deleted, message.type != "call", mine {
                 Button(role: .destructive) {
-                    Task { await model.deleteMessage(message) }
+                    if let onRequestDelete {
+                        onRequestDelete()
+                    } else {
+                        Task { await model.deleteMessage(message) }
+                    }
                 } label: {
                     Label("Delete message", systemImage: "trash")
                 }
@@ -144,46 +145,32 @@ struct MessageRow: View {
     }
 
     private var callLog: some View {
-        let raw = (message.body.text ?? "Call").trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = (message.body.text ?? "Call Ended").trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = raw.lowercased()
-        let declined = lower.contains("declined")
-        let missed = lower.contains("missed")
         let video = lower.contains("video")
         let parts = raw.components(separatedBy: " · ")
-        let completed = !declined && !missed
-        let title: String = {
-            if declined { return "Declined call" }
-            if missed { return "Missed call" }
-            if completed { return "Call Ended" }
-            return video ? "Video call" : "Voice call"
-        }()
         let duration = parts.count > 1 ? parts[1] : nil
+        let mode = video ? "Video call" : "Audio call"
         let subtitle: String = {
-            if declined || missed { return video ? "Video call" : "Audio call" }
-            if let duration, !duration.isEmpty { return "\(duration) — \(VeilFormat.callStamp(message.createdAt))" }
-            return VeilFormat.callStamp(message.createdAt)
+            if let duration, !duration.isEmpty {
+                return "\(duration) — \(VeilFormat.callStamp(message.createdAt))"
+            }
+            return "\(mode) — \(VeilFormat.callStamp(message.createdAt))"
         }()
-        let danger = declined || missed
-        let accent = danger ? VeilTheme.danger : VeilTheme.text
-        let symbol: String = {
-            if danger { return "phone.down.fill" }
-            return video ? "video.fill" : "phone.fill"
-        }()
+        let symbol = video ? "video.fill" : "phone.fill"
         return HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(accent)
+                .foregroundStyle(VeilTheme.text)
                 .frame(width: 40, height: 40)
-                .background(accent.opacity(0.10), in: Circle())
+                .background(Color.white.opacity(0.08), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text("Call Ended")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(danger ? VeilTheme.danger : VeilTheme.text)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted)
-                }
+                    .foregroundStyle(VeilTheme.text)
+                Text(subtitle)
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
             }
             Spacer(minLength: 10)
             if let peer = conversation.peer(me: model.me) {
@@ -195,10 +182,7 @@ struct MessageRow: View {
         .frame(maxWidth: 360)
         .background(
             LinearGradient(
-                colors: [
-                    (danger ? VeilTheme.danger : Color.white).opacity(0.08),
-                    VeilTheme.elevated.opacity(0.78),
-                ],
+                colors: [Color.white.opacity(0.06), VeilTheme.elevated.opacity(0.78)],
                 startPoint: .leading,
                 endPoint: .trailing
             ),
@@ -206,11 +190,9 @@ struct MessageRow: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke((danger ? VeilTheme.danger : Color.white).opacity(0.10), lineWidth: 1)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
         .frame(maxWidth: .infinity)
-        // Call logs sit slightly toward the sender's side instead of looking
-        // like a perfectly centered system divider.
         .padding(.leading, 42)
         .padding(.vertical, 4)
     }
@@ -451,10 +433,10 @@ struct ReplySwipeModifier: ViewModifier {
     let enabled: Bool
     let onReply: () -> Void
 
-    @AppStorage("veil.reply.direction") private var direction = "trailing"
     @GestureState private var drag: CGFloat = 0
 
-    private var swipeRight: Bool { direction == "leading" }
+    // Discord uses one fixed gesture: swipe left on a message to reply.
+    private var swipeRight: Bool { false }
 
     @ViewBuilder
     func body(content: Content) -> some View {

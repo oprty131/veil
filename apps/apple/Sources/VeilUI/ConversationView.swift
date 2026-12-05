@@ -34,6 +34,18 @@ struct ConversationView: View {
                 .environmentObject(model)
         }
         .overlay {
+            if let target = deleteTarget {
+                DeleteMessagePrompt(
+                    message: target,
+                    conversation: conversation,
+                    onCancel: { deleteTarget = nil },
+                    onConfirm: {
+                        deleteTarget = nil
+                        Task { await model.deleteMessage(target) }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
             if let mode = confirmCallMode {
                 StartCallPrompt(
                     mode: mode,
@@ -47,6 +59,7 @@ struct ConversationView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: confirmCallMode != nil)
+        .animation(.easeInOut(duration: 0.18), value: deleteTarget?.id)
         .task(id: messages.count) {
             // Warm both ends of the loaded page: the newest photos for opening,
             // and the oldest photos for scrolling up. Previously only the last
@@ -148,6 +161,7 @@ struct ConversationView: View {
     @State private var viewportHeight: CGFloat = 0
     @State private var showSearch = false
     @State private var confirmCallMode: String?
+    @State private var deleteTarget: Message?
 
     private func jump(to id: String, proxy: ScrollViewProxy) {
         withAnimation(.easeInOut(duration: 0.35)) {
@@ -172,7 +186,8 @@ struct ConversationView: View {
                             message: message,
                             conversation: conversation,
                             highlighted: highlighted == message.id,
-                            onJump: { id in jump(to: id, proxy: proxy) }
+                            onJump: { id in jump(to: id, proxy: proxy) },
+                            onRequestDelete: { deleteTarget = message }
                         )
                         .id(message.id)
                     }
@@ -387,5 +402,82 @@ private struct StartCallPrompt: View {
             .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .accessibilityIdentifier("start-call-confirm")
+    }
+}
+
+
+private struct DeleteMessagePrompt: View {
+    @EnvironmentObject private var model: AppModel
+    let message: Message
+    let conversation: Conversation
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    private var sender: User? { conversation.members.first { $0.id == message.senderId } }
+    private var preview: String {
+        message.body.text?.isEmpty == false ? (message.body.text ?? "") :
+        message.body.caption?.isEmpty == false ? (message.body.caption ?? "") :
+        message.attachments.first?.filename ?? "Message"
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Text("Delete Message")
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xF2F3F5))
+                Text("Are you sure you want to delete this message?")
+                    .font(.system(size: 14, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xEAECEF))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 10)
+                    .padding(.bottom, 16)
+                HStack(alignment: .top, spacing: 10) {
+                    AvatarView(name: sender?.displayName ?? "You", url: sender?.avatarUrl, size: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(sender?.displayName ?? "You")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: 0xF2F3F5))
+                            Text(VeilFormat.clock(message.createdAt))
+                                .font(.system(size: 11, design: .rounded))
+                                .foregroundStyle(Color(hex: 0xB5BAC1))
+                        }
+                        Text(preview)
+                            .font(.system(size: 14, design: .rounded))
+                            .foregroundStyle(Color(hex: 0xF2F3F5))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(3)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: onConfirm) {
+                    Text("Yes")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Color(hex: 0x5865F2), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 18)
+                Button(action: onCancel) {
+                    Text("No")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Color(hex: 0x4E5058), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 9)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 22)
+            .frame(width: 360)
+            .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
     }
 }

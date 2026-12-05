@@ -535,7 +535,7 @@ test("calls: start, accept, SFU signaling, end", async () => {
   const history = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
   const callLog = history.messages.find((m: any) => m.type === "call" && m.body.callId === call.id);
   assert.ok(callLog, "ending a call leaves a call log message");
-  assert.match(callLog.body.text, /(Video|Voice) call/);
+  assert.match(callLog.body.text, /^Call Ended · /);
 
   const ice = await api("/v1/calls/ice", { token: alice.accessToken });
   assert.ok(Array.isArray(ice.iceServers));
@@ -561,8 +561,8 @@ test("calls: start, accept, SFU signaling, end", async () => {
     (m: any) => m.type === "call" && m.body.callId === declined.id,
   );
   assert.equal(declinedLogs.length, 1, "a declined call writes one log, not Declined + Missed");
-  assert.match(declinedLogs[0].body.text, /^Declined audio call$/);
-  assert.doesNotMatch(declinedLogs[0].body.text, /Missed/);
+  assert.match(declinedLogs[0].body.text, /^Call Ended · /);
+  assert.doesNotMatch(declinedLogs[0].body.text, /Missed|Declined/);
 });
 
 test("archive: messages move to Telegram and hydrate transparently", async () => {

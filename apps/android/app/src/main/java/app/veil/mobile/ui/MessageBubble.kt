@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CallEnd
-import androidx.compose.material.icons.outlined.CallMissed
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
@@ -84,12 +83,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -189,33 +188,18 @@ private fun mediaCardSize(attachment: Attachment): Pair<androidx.compose.ui.unit
  */
 @Composable
 private fun CallLogMessage(message: Message, peer: User?) {
-    val raw = message.body.text?.takeIf { it.isNotBlank() } ?: "Call"
+    val raw = message.body.text?.takeIf { it.isNotBlank() } ?: "Call Ended"
     val lower = raw.lowercase()
-    val declined = lower.contains("declined")
-    val missed = lower.contains("missed")
     val video = lower.contains("video")
     val parts = raw.split(" · ")
-    val completed = !declined && !missed
-    val title = when {
-        declined -> "Declined call"
-        missed -> "Missed call"
-        completed -> "Call Ended"
-        video -> "Video call"
-        else -> "Voice call"
-    }
     val duration = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-    val subtitle = when {
-        declined || missed -> if (video) "Video call" else "Audio call"
-        duration != null -> "$duration — ${VeilFormat.callStamp(message.createdAt)}"
-        else -> VeilFormat.callStamp(message.createdAt)
+    val mode = if (video) "Video call" else "Audio call"
+    val subtitle = if (duration != null) {
+        "$duration — ${VeilFormat.callStamp(message.createdAt)}"
+    } else {
+        "$mode — ${VeilFormat.callStamp(message.createdAt)}"
     }
-    val danger = declined || missed
-    val accent = if (danger) VeilDanger else VeilText
-    val icon = when {
-        danger -> Icons.Outlined.CallEnd
-        video -> Icons.Outlined.Videocam
-        else -> Icons.Outlined.Call
-    }
+    val icon = if (video) Icons.Outlined.Videocam else Icons.Outlined.Call
 
     Row(
         modifier = Modifier
@@ -231,13 +215,10 @@ private fun CallLogMessage(message: Message, peer: User?) {
                 .clip(RoundedCornerShape(18.dp))
                 .background(
                     Brush.horizontalGradient(
-                        listOf(
-                            (if (danger) VeilDanger else Color.White).copy(alpha = 0.08f),
-                            VeilElevated.copy(alpha = 0.78f),
-                        ),
+                        listOf(Color.White.copy(alpha = 0.06f), VeilElevated.copy(alpha = 0.78f)),
                     ),
                 )
-                .border(1.dp, (if (danger) VeilDanger else Color.White).copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -245,22 +226,20 @@ private fun CallLogMessage(message: Message, peer: User?) {
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.10f)),
+                    .background(Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = VeilText, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
-                    title,
-                    color = if (danger) VeilDanger else VeilText,
+                    "Call Ended",
+                    color = VeilText,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = VeilMuted, fontSize = 11.sp)
-                }
+                Text(subtitle, color = VeilMuted, fontSize = 11.sp)
             }
             if (peer != null) {
                 Spacer(Modifier.width(12.dp))
@@ -288,9 +267,14 @@ fun MessageBubble(
     val text = message.body.text?.takeIf { it.isNotBlank() }
     val caption = message.body.caption?.takeIf { it.isNotBlank() }
     val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
-    val replyLeading = model.replyDirection == "leading"
-    var swipe by remember(message.id, model.replyDirection) { mutableStateOf(0f) }
+    var swipe by remember(message.id) { mutableStateOf(0f) }
+    val swipeOffset by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = -swipe,
+        animationSpec = androidx.compose.animation.core.tween(120),
+        label = "reply-swipe",
+    )
     var galleryRequest by remember(message.id) { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
+    var confirmDelete by remember(message.id) { mutableStateOf(false) }
     val swipeLimit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
     val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
     val highlightColor = VeilViolet.copy(alpha = 0.22f)
@@ -319,7 +303,7 @@ fun MessageBubble(
         if (swipe > 0f) {
             Box(
                 modifier = Modifier
-                    .align(if (replyLeading) Alignment.CenterStart else Alignment.CenterEnd)
+                    .align(Alignment.CenterEnd)
                     .padding(horizontal = 16.dp)
                     .size(26.dp)
                     .clip(CircleShape)
@@ -337,8 +321,8 @@ fun MessageBubble(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset((if (replyLeading) swipe else -swipe).toInt(), 0) }
-                .pointerInput(message.id, model.replyDirection) {
+                .offset { androidx.compose.ui.unit.IntOffset(swipeOffset.toInt(), 0) }
+                .pointerInput(message.id) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             if (swipe >= swipeTrigger) model.reply(message)
@@ -346,13 +330,10 @@ fun MessageBubble(
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, amount ->
-                        // The Gestures setting picks which direction reveals
-                        // the reply arrow; only that direction consumes drags.
-                        val next = if (replyLeading) {
-                            (swipe + amount).coerceIn(0f, swipeLimit)
-                        } else {
-                            (swipe - amount).coerceIn(0f, swipeLimit)
-                        }
+                        // Discord's fixed gesture: swipe left to reply. The
+                        // setting and the right-swipe branch are intentionally
+                        // gone; a right swipe is reserved for leaving the DM.
+                        val next = (swipe - amount).coerceIn(0f, swipeLimit)
                         if (next > 0f) {
                             swipe = next
                             change.consume()
@@ -360,7 +341,7 @@ fun MessageBubble(
                     }
                 }
                 .padding(vertical = 3.dp),
-            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+            horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.Top,
         ) {
         if (!mine) {
@@ -429,7 +410,7 @@ fun MessageBubble(
                                 onReply = { target -> model.reply(message, target) },
                                 onOpen = { index -> galleryRequest = visual to index },
                                 onDelete = if (mine) {
-                                    { model.deleteMessage(message) }
+                                    { confirmDelete = true }
                                 } else null,
                             )
                         } else {
@@ -452,7 +433,7 @@ fun MessageBubble(
                                 message.clientId,
                                 onReply = { model.reply(message, attachment) },
                                 onDelete = if (mine) {
-                                    { model.deleteMessage(message) }
+                                    { confirmDelete = true }
                                 } else null,
                             )
                         }
@@ -539,7 +520,7 @@ fun MessageBubble(
                             text = { Text("Delete message", fontSize = 12.sp, color = app.veil.mobile.ui.theme.VeilDanger) },
                             leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = app.veil.mobile.ui.theme.VeilDanger, modifier = Modifier.size(16.dp)) },
                             onClick = {
-                                model.deleteMessage(message)
+                                confirmDelete = true
                                 menu = false
                             },
                         )
@@ -559,8 +540,114 @@ fun MessageBubble(
         }
     }
     }
+    if (confirmDelete) {
+        DeleteMessageDialog(
+            message = message,
+            sender = sender,
+            onCancel = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                model.deleteMessage(message)
+            },
+        )
+    }
     galleryRequest?.let { (items, start) ->
         MediaGalleryDialog(items, start) { galleryRequest = null }
+    }
+}
+
+@Composable
+private fun DeleteMessageDialog(
+    message: Message,
+    sender: User?,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(360.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF2B2D31))
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "Delete Message",
+                color = Color(0xFFF2F3F5),
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Are you sure you want to delete this message?",
+                color = Color(0xFFEAECEF),
+                fontSize = 14.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = 10.dp, bottom = 16.dp),
+            )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Avatar(
+                    sender?.displayName ?: "You",
+                    sender?.avatarUrl,
+                    42.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            sender?.displayName ?: "You",
+                            color = Color(0xFFF2F3F5),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            VeilFormat.clock(message.createdAt),
+                            color = Color(0xFFB5BAC1),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Text(
+                        message.body.text?.takeIf { it.isNotBlank() }
+                            ?: message.body.caption?.takeIf { it.isNotBlank() }
+                            ?: message.attachments.firstOrNull()?.filename
+                            ?: "Message",
+                        color = Color(0xFFF2F3F5),
+                        fontSize = 14.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF5865F2))
+                    .clickable(onClick = onConfirm),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Yes", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(9.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF4E5058))
+                    .clickable(onClick = onCancel),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("No", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 
@@ -1632,7 +1719,11 @@ private fun FileCard(
     var opening by remember(attachment.id) { mutableStateOf(false) }
     fun open() {
         if (opening) return
-        val direct = path.startsWith("content://") || path.startsWith("file://") || File(path).exists()
+        val direct = when {
+            path.startsWith("content://") -> true
+            path.startsWith("file://") -> Uri.parse(path).path?.let { File(it).exists() } == true
+            else -> File(path).exists()
+        }
         if (direct) {
             openLocalFile(context, path, attachment.mime)
             return

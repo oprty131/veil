@@ -64,6 +64,9 @@ fun VeilRoot(model: AppModel) {
             Phase.SignedOut -> AuthScreen(model)
             Phase.Ready -> ChatScreen(model)
         }
+        if (model.phase == Phase.Ready) {
+            InAppBannerHost(model, Modifier.align(Alignment.TopCenter))
+        }
     }
 
     if (model.phase == Phase.Ready) CallOverlay(model)

@@ -38,17 +38,17 @@ struct ChatShellView: View {
                 DragGesture(minimumDistance: 10)
                     .updating($backDrag) { value, state, _ in
                         guard model.selectedConversation != nil,
-                              value.startLocation.x < 60,
                               value.translation.width > 0,
-                              abs(value.translation.height) < 160 else { return }
+                              abs(value.translation.height) < 220 else { return }
                         state = min(max(value.translation.width, value.predictedEndTranslation.width * 0.35), 320)
                     }
                     .onEnded { value in
                         guard model.selectedConversation != nil,
-                              value.startLocation.x < 60,
-                              value.translation.width > 50 || value.predictedEndTranslation.width > 120,
-                              abs(value.translation.height) < 160 else { return }
-                        model.closeConversation()
+                              value.translation.width > 60 || value.predictedEndTranslation.width > 120,
+                              abs(value.translation.height) < 220 else { return }
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            model.closeConversation()
+                        }
                     }
             )
             #else

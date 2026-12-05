@@ -7,6 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,14 +101,24 @@ fun ChatScreen(model: AppModel) {
     BackHandler(enabled = selected != null) { model.clearSelection() }
 
     Box(Modifier.fillMaxSize().background(VeilBackdrop)) {
-        if (selected == null) {
-            ConversationListScreen(
-                model = model,
-                onSearch = { showSearch = true },
-                onSettings = { showSettings = true },
-            )
-        } else {
-            ConversationScreen(model = model, conversation = selected)
+        AnimatedContent(
+            targetState = selected,
+            transitionSpec = {
+                val enteringDetail = targetState != null
+                (slideInHorizontally { width -> if (enteringDetail) width else -width / 3 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { width -> if (enteringDetail) -width / 3 else width } + fadeOut())
+            },
+            label = "dm-navigation",
+        ) { conversation ->
+            if (conversation == null) {
+                ConversationListScreen(
+                    model = model,
+                    onSearch = { showSearch = true },
+                    onSettings = { showSettings = true },
+                )
+            } else {
+                ConversationScreen(model = model, conversation = conversation)
+            }
         }
     }
 
@@ -320,6 +337,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     }
     val messages = model.messages[conversation.id].orEmpty()
     val listState = rememberLazyListState()
+    var backDrag by remember(conversation.id) { mutableFloatStateOf(0f) }
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
 
@@ -351,31 +369,25 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     }
 
     val density = LocalDensity.current
-    var edgeStart by remember { mutableStateOf(-1f) }
-    var edgeDrag by remember { mutableStateOf(0f) }
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .imePadding()
             .pointerInput(conversation.id) {
-                val edgeWidth = with(density) { 36.dp.toPx() }
-                val trigger = with(density) { 80.dp.toPx() }
+                val trigger = with(density) { 96.dp.toPx() }
                 detectHorizontalDragGestures(
-                    onDragStart = { offset -> edgeStart = offset.x; edgeDrag = 0f },
-                    onDragCancel = { edgeStart = -1f; edgeDrag = 0f },
+                    onDragStart = { backDrag = 0f },
+                    onDragCancel = { backDrag = 0f },
                     onDragEnd = {
-                        if (edgeStart in 0f..edgeWidth && edgeDrag > trigger) {
-                            model.clearSelection()
-                        }
-                        edgeStart = -1f
-                        edgeDrag = 0f
+                        if (backDrag > trigger) model.clearSelection()
+                        backDrag = 0f
                     },
                 ) { change, amount ->
-                    if (edgeStart in 0f..edgeWidth) {
-                        edgeDrag += amount
-                        if (edgeDrag > 0f) change.consume()
-                    }
+                    // Right swipe anywhere leaves the DM; left swipes stay
+                    // with the message row so they can open Reply.
+                    backDrag = (backDrag + amount).coerceAtLeast(0f)
+                    if (amount > 0f) change.consume()
                 }
             },
     ) {

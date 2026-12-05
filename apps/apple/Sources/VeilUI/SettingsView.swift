@@ -25,8 +25,7 @@ struct SettingsView: View {
     @AppStorage(VeilNotifications.callsKey) private var notifyCalls = false
     @AppStorage(VeilNotifications.soundKey) private var notifySound = false
     @AppStorage("veil.phone.calls") private var phoneCalls = true
-    @AppStorage("veil.reply.direction") private var replyDirection = "trailing"
-    @AppStorage("veil.push.relay") private var pushRelay = ""
+        @AppStorage("veil.push.relay") private var pushRelay = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,8 +52,7 @@ struct SettingsView: View {
                     account
                     profileEditor
                     security
-                    gestures
-                    connection
+                                        connection
                     notifications
                     about
                 }
@@ -271,22 +269,6 @@ struct SettingsView: View {
                     .disabled(passwordBusy)
                 }
             }
-        }
-    }
-
-    private var gestures: some View {
-        settingsCard(title: "GESTURES", icon: "hand.draw") {
-            VStack(alignment: .leading, spacing: 8) {
-                Picker("Reply swipe", selection: $replyDirection) {
-                    Text("Swipe right").tag("leading")
-                    Text("Swipe left").tag("trailing")
-                }
-                .pickerStyle(.segmented)
-                Text("Choose which direction reveals the reply arrow. Swipe left is easier with one hand on large phones.")
-                    .font(.system(size: 9, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
-            }
-            .foregroundStyle(VeilTheme.text)
         }
     }
 

@@ -4,6 +4,7 @@ import VeilCore
 @MainActor
 public struct RootView: View {
     @StateObject private var model = AppModel.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     public init() {}
 
@@ -14,6 +15,10 @@ public struct RootView: View {
         }
         .environmentObject(model)
         .preferredColorScheme(.dark)
+        .onAppear { model.isAppActive = scenePhase == .active }
+        .onChange(of: scenePhase) { phase in
+            model.isAppActive = phase == .active
+        }
         .tint(VeilTheme.violet)
         .alert("Veil", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -34,10 +39,21 @@ public struct RootView: View {
         case .ready:
             ZStack {
                 ChatShellView()
-                if model.callStatus != "idle" || model.activeCall != nil {
-                    CallView()
+                if let banner = model.inAppBanner {
+                    InAppBannerView(banner: banner)
                         .environmentObject(model)
-                        .zIndex(2)
+                        .zIndex(1)
+                }
+                if model.callStatus != "idle" || model.activeCall != nil {
+                    if model.callMinimized {
+                        OngoingCallBar()
+                            .environmentObject(model)
+                            .zIndex(2)
+                    } else {
+                        CallView()
+                            .environmentObject(model)
+                            .zIndex(2)
+                    }
                 }
                 if model.incomingCall != nil {
                     IncomingCallView()
@@ -92,5 +108,55 @@ struct VeilLoadingDots: View {
         }
         .onAppear { animate = true }
         .accessibilityLabel("Opening Veil")
+    }
+}
+
+struct InAppBannerView: View {
+    @EnvironmentObject private var model: AppModel
+    let banner: InAppBanner
+
+    var body: some View {
+        VStack {
+            HStack(spacing: 10) {
+                AvatarView(name: banner.senderName, url: banner.avatarUrl, size: 40)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(banner.senderName)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0xF2F3F5))
+                        .lineLimit(1)
+                    if let reply = banner.replyTo {
+                        Text("↪ \(reply)")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(Color(hex: 0xAAB4FF))
+                            .lineLimit(1)
+                    }
+                    Text(banner.body)
+                        .font(.system(size: 12, design: .rounded))
+                        .foregroundStyle(Color(hex: 0xD5D8DC))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Button { model.dismissInAppBanner() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xB5BAC1))
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .onTapGesture { model.openInAppBanner() }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            Spacer()
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: banner.id)
     }
 }
