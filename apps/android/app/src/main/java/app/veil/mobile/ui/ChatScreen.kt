@@ -511,7 +511,7 @@ fun StartCallDemoScreen() {
         Modifier.fillMaxSize().background(Color(0xFF101114)),
         contentAlignment = Alignment.Center,
     ) {
-        StartCallDialog(mode = "audio", onStart = {}, onDismiss = {})
+        StartCallCard(onStart = {}, onDismiss = {})
     }
 }
 
@@ -521,46 +521,51 @@ private fun StartCallDialog(mode: String, onStart: () -> Unit, onDismiss: () -> 
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            modifier = Modifier
-                .width(320.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF2B2D31))
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        StartCallCard(onStart = onStart, onDismiss = onDismiss)
+    }
+}
+
+@Composable
+private fun StartCallCard(onStart: () -> Unit, onDismiss: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(320.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF2B2D31))
+            .padding(horizontal = 20.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Ready to start a call?",
+            color = Color(0xFFF2F3F5),
+            fontSize = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Text(
+            "Enjoy this moment. Then jump in when you're ready.",
+            color = Color(0xFFD5D8DC),
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
+        )
+        Button(
+            onClick = onStart,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(9.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF248E4C)),
         ) {
-            Text(
-                "Ready to start a call?",
-                color = Color(0xFFF2F3F5),
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Text(
-                "Enjoy this moment. Then jump in when you're ready.",
-                color = Color(0xFFD5D8DC),
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
-            )
-            Button(
-                onClick = onStart,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(9.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF248E4C)),
-            ) {
-                Text("Start Call", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(9.dp))
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(9.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4E5058)),
-            ) {
-                Text("Cancel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            }
+            Text("Start Call", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(9.dp))
+        Button(
+            onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(9.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4E5058)),
+        ) {
+            Text("Cancel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

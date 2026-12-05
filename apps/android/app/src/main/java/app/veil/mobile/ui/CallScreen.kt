@@ -341,6 +341,11 @@ private fun CallStageLayout(
         label = "call-dock-height",
     )
     val stageInteraction = remember { MutableInteractionSource() }
+    val stageAlpha by animateFloatAsState(
+        targetValue = if (sheetExpanded) 0f else 1f,
+        animationSpec = tween(180),
+        label = "call-stage-alpha",
+    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -577,6 +582,7 @@ private fun CallStageLayout(
             Column(
                 Modifier
                     .fillMaxSize()
+                    .alpha(stageAlpha)
                     .padding(bottom = padding.calculateBottomPadding())
                     .statusBarsPadding(),
             ) {

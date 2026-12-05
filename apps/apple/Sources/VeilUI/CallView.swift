@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import Combine
 import LiveKitWebRTC
@@ -88,8 +89,6 @@ struct CallView: View {
             .environmentObject(model)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
-            .presentationCornerRadius(26)
-            .presentationBackground(Color(red: 0.118, green: 0.122, blue: 0.133))
             .onDisappear { showDock = true }
         }
     }
@@ -644,8 +643,6 @@ private struct CallMenuSheet: View {
                 .environmentObject(model)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-                .presentationCornerRadius(26)
-                .presentationBackground(Color(hex: 0x1E1F22))
         }
     }
 
