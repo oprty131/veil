@@ -98,21 +98,31 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Test Peer"].waitForExistence(timeout: 10))
         attach(app.screenshot(), name: "04-call-ringing")
 
+        let minimize = app.buttons["call-minimize-button"]
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5), "call minimize button missing")
+        minimize.tap()
+        XCTAssertTrue(app.staticTexts["Ongoing Call"].waitForExistence(timeout: 6), "ongoing call bar missing")
+        attach(app.screenshot(), name: "05-ongoing-call")
+
+        app.staticTexts["Ongoing Call"].tap()
         let menu = app.buttons["call-menu-button"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "call menu button missing")
+        XCTAssertTrue(menu.waitForExistence(timeout: 6), "call menu button missing after restore")
         menu.tap()
         XCTAssertTrue(app.staticTexts["Activities"].waitForExistence(timeout: 6), "call menu did not open")
-        attach(app.screenshot(), name: "05-call-menu")
+        attach(app.screenshot(), name: "06-call-menu")
+        app.swipeUp()
+        app.swipeUp()
+        attach(app.screenshot(), name: "07-call-menu-scrolled")
         app.terminate()
 
         let joined = launchCall(joined: true)
         XCTAssertTrue(joined.staticTexts["Test Peer"].waitForExistence(timeout: 10))
-        attach(joined.screenshot(), name: "06-call-connected")
+        attach(joined.screenshot(), name: "08-call-connected")
         joined.terminate()
 
         let alone = launchCall(alone: true)
         XCTAssertTrue(alone.staticTexts["You're alone in this call."].waitForExistence(timeout: 10))
-        attach(alone.screenshot(), name: "07-call-alone")
+        attach(alone.screenshot(), name: "09-call-alone")
     }
 
     func testStartCallPromptScreenshot() {
@@ -122,7 +132,7 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(voice.waitForExistence(timeout: 6), "voice call button missing")
         voice.tap()
         XCTAssertTrue(app.staticTexts["Ready to start a call?"].waitForExistence(timeout: 5))
-        attach(app.screenshot(), name: "08-start-call-prompt")
+        attach(app.screenshot(), name: "10-start-call-prompt")
         let cancel = app.buttons["start-call-cancel"]
         if cancel.exists { cancel.tap() }
     }

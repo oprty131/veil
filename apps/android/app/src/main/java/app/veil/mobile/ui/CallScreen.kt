@@ -1885,6 +1885,7 @@ fun CallDemoScreen(
         onToggleScreenShare = {},
         onEndCall = {},
         remoteJoined = remoteJoined,
+        remoteState = if (connected && !remoteJoined) "invited" else null,
         participantCount = 2,
         initialExpanded = expanded,
         initialVoicePage = voicePage,

@@ -162,6 +162,7 @@ struct CallView: View {
                     model.callMinimized = true
                 }
             }
+            .accessibilityIdentifier("call-minimize-button")
             Button {
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { showCallMenu = true }
             } label: {
@@ -206,6 +207,7 @@ struct CallView: View {
                     Task { await model.openConversation(id: id) }
                 }
             }
+            .accessibilityIdentifier("call-chat-button")
         }
         .padding(.horizontal, 14)
         .padding(.top, 4)
@@ -729,7 +731,6 @@ private struct CallMenuSheet: View {
                     onToggleScreenShare: { model.toggleScreenShare() },
                     onEndCall: { Task { await model.endCall() } }
                 )
-                .padding(.horizontal, 8)
                 .padding(.top, 2)
                 .padding(.bottom, 10)
 
@@ -842,8 +843,8 @@ private struct CallMenuSheet: View {
                     callToggleRow("Show Activity Debug Overlay", icon: "wrench.and.screwdriver.fill", isOn: $debugOverlay)
                 }
                 .padding(.bottom, 30)
-                .padding(.horizontal, 16)
             }
+            .padding(.horizontal, 16)
             .scrollIndicators(.hidden)
         }
         .background(Color(hex: 0x1E1F22))
