@@ -357,29 +357,41 @@ private struct ShakingAvatar: View {
     let url: String?
     let size: CGFloat
 
+    private var uiTest: Bool { ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)
-            let active = t > 0.6 && t < 1.06
-            let phase = active ? (t - 0.6) / 0.46 : 0
-            let x = active ? Foundation.sin(phase * .pi * 5) * 5 : 0
-            let tilt = active ? Foundation.sin(phase * .pi * 4) * 2.2 : 0
-            AvatarView(name: name, url: url, size: size)
-                .saturation(0)
-                .offset(x: x)
-                .rotationEffect(.degrees(tilt))
+        if uiTest {
+            AvatarView(name: name, url: url, size: size).saturation(0)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)
+                let active = t > 0.6 && t < 1.06
+                let phase = active ? (t - 0.6) / 0.46 : 0
+                let x = active ? Foundation.sin(phase * .pi * 5) * 5 : 0
+                let tilt = active ? Foundation.sin(phase * .pi * 4) * 2.2 : 0
+                AvatarView(name: name, url: url, size: size)
+                    .saturation(0)
+                    .offset(x: x)
+                    .rotationEffect(.degrees(tilt))
+            }
         }
     }
 }
 
 private struct PulsingCallRing: View {
+    private var uiTest: Bool { ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let pulse = 0.92 + 0.12 * (0.5 + 0.5 * Foundation.sin(t * 2.2))
-            Circle()
-                .stroke(Color.white.opacity(0.10 + 0.10 * (0.5 + 0.5 * Foundation.sin(t * 2.2))), lineWidth: 2)
-                .scaleEffect(pulse)
+        if uiTest {
+            Circle().stroke(Color.white.opacity(0.14), lineWidth: 2)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                let pulse = 0.92 + 0.12 * (0.5 + 0.5 * Foundation.sin(t * 2.2))
+                Circle()
+                    .stroke(Color.white.opacity(0.10 + 0.10 * (0.5 + 0.5 * Foundation.sin(t * 2.2))), lineWidth: 2)
+                    .scaleEffect(pulse)
+            }
         }
     }
 }
