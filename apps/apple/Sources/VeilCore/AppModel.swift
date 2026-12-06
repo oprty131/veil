@@ -67,6 +67,9 @@ public final class AppModel: ObservableObject {
     private var reconnectAttempts = 0
     private var callRefreshFailures = 0
     private var restoringCall = false
+    /// Calls the user dismissed locally. Late `call.ring`/`call.state` frames
+    /// must not put the call screen back after a hang-up or decline.
+    private var dismissedCallIds = Set<String>()
     @Published public private(set) var incomingCall: CallSummary?
     @Published public private(set) var callStatus = "idle"
     @Published public private(set) var callError: String?
@@ -1210,6 +1213,7 @@ public final class AppModel: ObservableObject {
                 "conversationId": conversation.id,
                 "mode": mode,
             ])
+            dismissedCallIds.remove(call.id)
             activeCall = call
             incomingCall = nil
             micEnabled = true
@@ -1245,6 +1249,7 @@ public final class AppModel: ObservableObject {
         callStatus = "connecting"
         do {
             let accepted = try await core.sendDecodable(CallSummary.self, command: "call.accept", ["id": call.id])
+            dismissedCallIds.remove(call.id)
             incomingCall = nil
             activeCall = accepted
             micEnabled = true
@@ -1259,6 +1264,7 @@ public final class AppModel: ObservableObject {
     public func declineCall() async {
         incomingRingTask?.cancel()
         guard let call = incomingCall else { return }
+        dismissedCallIds.insert(call.id)
         incomingCall = nil
         activeCall = nil
         callStatus = "idle"
@@ -1270,6 +1276,7 @@ public final class AppModel: ObservableObject {
 
     public func endCall() async {
         let call = activeCall
+        if let call { dismissedCallIds.insert(call.id) }
         if screenSharing { stopScreenShare() }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -1564,6 +1571,7 @@ public final class AppModel: ObservableObject {
         reconnectTask = nil
         reconnectAttempts = 0
         callRefreshFailures = 0
+        dismissedCallIds.removeAll()
         callMinimized = false
         activeCall = nil
         incomingCall = nil
@@ -1597,6 +1605,7 @@ public final class AppModel: ObservableObject {
             }
             return state == "joined" || (call.status == "ringing" && call.initiatorId == me)
         }) else { return }
+        guard !dismissedCallIds.contains(call.id) else { return }
         if call.status == "ringing", call.initiatorId != me {
             presentIncoming(call)
             return
@@ -1626,6 +1635,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func presentIncoming(_ call: CallSummary) {
+        guard !dismissedCallIds.contains(call.id) else { return }
         if incomingCall?.id == call.id {
             incomingCall = call
             return
@@ -1664,6 +1674,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func applyCallState(_ call: CallSummary) {
+        guard !dismissedCallIds.contains(call.id) else { return }
         let mineState = call.participants.first(where: { $0.userId == me })?.state
         let departed = mineState == "left" || mineState == "declined"
         switch call.status {

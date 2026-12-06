@@ -755,7 +755,11 @@ struct OngoingCallBubble: View {
                                 .foregroundStyle(Color(hex: 0xF2F3F5))
                                 .lineLimit(1)
                             HStack(spacing: 4) {
-                                if peerLeft {
+                                if model.callStatus == "reconnecting" {
+                                    Text("Reconnecting…")
+                                } else if model.callStatus == "failed" {
+                                    Text("Tap to retry")
+                                } else if peerLeft {
                                     Text("You're alone")
                                 } else {
                                     Text(clock(elapsed))
