@@ -206,8 +206,12 @@ func (s *Server) handlePeerSignal(callID, userID string, data signalData) error 
 
 func (s *Server) join(callID, userID string) error {
 	room := s.rooms.getOrCreate(callID)
+	// A mobile client can reconnect after an ICE failure without leaving the
+	// backend call. Replace its stale peer instead of returning early: the old
+	// path replied with no `joined` signal, so the client waited until its
+	// join timeout even though the SFU still held a dead peer connection.
 	if existing := room.getPeer(userID); existing != nil {
-		return nil
+		existing.close()
 	}
 	p, err := s.newPeer(room, userID)
 	if err != nil {

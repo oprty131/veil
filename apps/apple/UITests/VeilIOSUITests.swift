@@ -61,6 +61,28 @@ final class VeilIOSUITests: XCTestCase {
                        "left-edge swipe did not return to the conversation list")
     }
 
+    func testSwipeLeftRepliesWithoutLeavingTheChat() {
+        let app = launch()
+        openConversation(app)
+
+        let newest = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest message")
+        ).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10))
+        newest.swipeLeft()
+
+        let reply = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Replying to")
+        ).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 4), "swipe-left did not open the reply composer")
+        XCTAssertTrue(app.buttons["call-voice-button"].exists, "reply swipe accidentally left the conversation")
+
+        // Vertical scrolling must keep the DM open and must not trigger the
+        // horizontal back gesture.
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertTrue(app.buttons["call-voice-button"].exists, "vertical scroll triggered DM navigation")
+    }
+
     func testLinkOpensInAppBrowser() {
         let app = launch()
         openConversation(app)
@@ -101,17 +123,24 @@ final class VeilIOSUITests: XCTestCase {
         let minimize = app.buttons["call-minimize-button"]
         XCTAssertTrue(minimize.waitForExistence(timeout: 5), "call minimize button missing")
         minimize.tap()
-        XCTAssertTrue(app.staticTexts["Ongoing Call"].waitForExistence(timeout: 6), "ongoing call bar missing")
+        let bubble = app.buttons["ongoing-call-bubble"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 6), "floating ongoing-call bubble missing")
         attach(app.screenshot(), name: "05-ongoing-call")
 
-        app.staticTexts["Ongoing Call"].tap()
+        bubble.tap()
         let menu = app.buttons["call-menu-button"]
         XCTAssertTrue(menu.waitForExistence(timeout: 6), "call menu button missing after restore")
         menu.tap()
         XCTAssertTrue(app.staticTexts["Activities"].waitForExistence(timeout: 6), "call menu did not open")
         attach(app.screenshot(), name: "06-call-menu")
-        app.swipeUp()
-        app.swipeUp()
+        let scroll = app.scrollViews["call-menu-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 4), "call menu is not a scroll view")
+        scroll.swipeUp()
+        scroll.swipeUp()
+        XCTAssertTrue(
+            app.staticTexts["For Developers"].waitForExistence(timeout: 4),
+            "call menu did not scroll to its later sections"
+        )
         attach(app.screenshot(), name: "07-call-menu-scrolled")
         app.terminate()
 

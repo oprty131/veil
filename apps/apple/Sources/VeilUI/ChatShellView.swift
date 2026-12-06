@@ -9,7 +9,9 @@ struct ChatShellView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showSearch = false
     @State private var showSettings = false
-    @GestureState private var backDrag: CGFloat = 0
+    @State private var backOffset: CGFloat = 0
+    @State private var backArmed = false
+    @State private var closingConversation = false
 
     var body: some View {
         Group {
@@ -28,26 +30,49 @@ struct ChatShellView: View {
                 if let conversation = model.selectedConversation {
                     ConversationView(conversation: conversation)
                         .id(conversation.id)
-                        .offset(x: backDrag)
-                        .animation(.interactiveSpring(response: 0.3, dampingFraction: 0.86), value: backDrag)
-                        .transition(.move(edge: .trailing))
+                        .offset(x: backOffset)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: model.selectedId)
+            .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.selectedId)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 10)
-                    .updating($backDrag) { value, state, _ in
-                        guard model.selectedConversation != nil,
-                              value.translation.width > 0,
-                              abs(value.translation.height) < 220 else { return }
-                        state = min(max(value.translation.width, value.predictedEndTranslation.width * 0.35), 320)
+                // Direction lock: only a clearly horizontal drag moves the
+                // conversation. Vertical scrolling is never interpreted as a
+                // back gesture, no matter how far the finger travels.
+                DragGesture(minimumDistance: 14)
+                    .onChanged { value in
+                        guard model.selectedConversation != nil, !closingConversation else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard dx > 6, abs(dx) > abs(dy) * 1.35 else {
+                            if backOffset != 0 {
+                                backOffset = 0
+                                backArmed = false
+                            }
+                            return
+                        }
+                        // A little resistance near the end keeps the gesture
+                        // from feeling like a hard stop on wide screens.
+                        backOffset = dx < 260 ? dx : 260 + (dx - 260) * 0.28
+                        if backOffset >= 62, !backArmed {
+                            backArmed = true
+                            BackHaptics.tap()
+                        } else if backOffset < 52 {
+                            backArmed = false
+                        }
                     }
                     .onEnded { value in
-                        guard model.selectedConversation != nil,
-                              value.translation.width > 60 || value.predictedEndTranslation.width > 120,
-                              abs(value.translation.height) < 220 else { return }
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                            model.closeConversation()
+                        guard model.selectedConversation != nil, !closingConversation else { return }
+                        let dx = value.translation.width
+                        let projected = max(dx, value.predictedEndTranslation.width * 0.72)
+                        let horizontal = dx > 0 && abs(dx) > abs(value.translation.height) * 1.2
+                        if horizontal, projected > 78 || dx > 62 {
+                            leaveConversation()
+                        } else {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                backOffset = 0
+                            }
+                            backArmed = false
                         }
                     }
             )
@@ -90,5 +115,35 @@ struct ChatShellView: View {
             model.browserURL = nil
             #endif
         }
+        .onChange(of: model.selectedId) { id in
+            if id == nil {
+                backOffset = 0
+                backArmed = false
+                closingConversation = false
+            }
+        }
+    }
+
+    private func leaveConversation() {
+        guard !closingConversation else { return }
+        closingConversation = true
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) {
+            backOffset = 420
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 170_000_000)
+            model.closeConversation()
+            backOffset = 0
+            backArmed = false
+            closingConversation = false
+        }
     }
 }
+
+#if os(iOS)
+private enum BackHaptics {
+    static func tap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+}
+#endif

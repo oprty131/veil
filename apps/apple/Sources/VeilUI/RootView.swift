@@ -17,7 +17,9 @@ public struct RootView: View {
         .preferredColorScheme(.dark)
         .onAppear { model.isAppActive = scenePhase == .active }
         .onChange(of: scenePhase) { phase in
+            let wasInactive = !model.isAppActive
             model.isAppActive = phase == .active
+            if phase == .active, wasInactive { model.appBecameActive() }
         }
         .tint(VeilTheme.violet)
         .alert("Veil", isPresented: Binding(
@@ -44,23 +46,33 @@ public struct RootView: View {
                         .environmentObject(model)
                         .zIndex(1)
                 }
-                if model.callStatus != "idle" || model.activeCall != nil {
-                    if model.callMinimized {
-                        OngoingCallBar()
-                            .environmentObject(model)
-                            .zIndex(2)
-                    } else {
-                        CallView()
-                            .environmentObject(model)
-                            .zIndex(2)
+                if let call = model.activeCall {
+                    Group {
+                        if model.callMinimized {
+                            OngoingCallBubble()
+                                .transition(.scale(scale: 0.86, anchor: .bottomTrailing)
+                                    .combined(with: .opacity))
+                        } else {
+                            CallView()
+                                .id(call.id)
+                                .transition(.asymmetric(
+                                    insertion: .opacity.combined(with: .scale(scale: 0.97)),
+                                    removal: .opacity.combined(with: .move(edge: .bottom))
+                                ))
+                        }
                     }
+                    .environmentObject(model)
+                    .zIndex(2)
                 }
                 if model.incomingCall != nil {
                     IncomingCallView()
-                        .environmentObject(model)
+                        .transition(.opacity.combined(with: .scale(scale: 1.03)))
                         .zIndex(3)
                 }
             }
+            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: model.activeCall?.id)
+            .animation(.spring(response: 0.38, dampingFraction: 0.84), value: model.callMinimized)
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.incomingCall?.id)
             .animation(.spring(response: 0.35, dampingFraction: 0.86), value: model.inAppBanner?.id)
         case .failed(let message):
             VStack(spacing: 16) {

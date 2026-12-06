@@ -24,18 +24,25 @@ struct MessageRow: View {
         !message.attachments.isEmpty
             && (message.body.text?.isEmpty ?? true)
             && (message.body.caption?.isEmpty ?? true)
+            && message.replyTo == nil
     }
+
+    private var alignment: HorizontalAlignment { mine ? .trailing : .leading }
 
     var body: some View {
         if message.type == "call" && !deleted {
             callLog
         } else {
         HStack(alignment: .bottom, spacing: 8) {
-            AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
-            VStack(alignment: .leading, spacing: 3) {
+            if mine {
+                Spacer(minLength: 44)
+            } else {
+                AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
+            }
+            VStack(alignment: alignment, spacing: 3) {
                 Text(sender?.displayName ?? name)
                     .font(.system(.caption2, design: .rounded, weight: .semibold))
-                    .foregroundStyle(VeilTheme.violet)
+                    .foregroundStyle(mine ? VeilTheme.mint : VeilTheme.violet)
                     .padding(.horizontal, 4)
 
                 if deleted {
@@ -47,7 +54,7 @@ struct MessageRow: View {
                         .padding(.vertical, 8)
                         .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: alignment, spacing: 6) {
                         if let replyId = message.replyTo {
                             replyQuote(replyId)
                         }
@@ -58,7 +65,7 @@ struct MessageRow: View {
                         .background {
                             if !mediaOnly {
                                 if mine {
-                                    LinearGradient(colors: [VeilTheme.violet.opacity(0.30), VeilTheme.violet.opacity(0.16)],
+                                    LinearGradient(colors: [VeilTheme.violet.opacity(0.34), VeilTheme.violet.opacity(0.18)],
                                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                                 } else {
                                     VeilTheme.elevated.opacity(0.78)
@@ -67,7 +74,7 @@ struct MessageRow: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous)
-                            .stroke(mediaOnly ? Color.clear : (mine ? VeilTheme.violet.opacity(0.20) : VeilTheme.border), lineWidth: 1))
+                            .stroke(mediaOnly ? Color.clear : (mine ? VeilTheme.violet.opacity(0.24) : VeilTheme.border), lineWidth: 1))
                 }
 
                 HStack(spacing: 5) {
@@ -82,9 +89,13 @@ struct MessageRow: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if mine {
+                AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
+            } else {
+                Spacer(minLength: 44)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -237,7 +248,6 @@ struct MessageRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { onJump?(id) }
@@ -429,48 +439,98 @@ struct MessageRow: View {
 
 /// Swipe-to-reply that can also live on an individual grid cell, so swiping
 /// the 2nd/3rd photo replies to that photo instead of the first one.
+///
+/// The row follows the finger 1:1 (with a little rubber band after the
+/// threshold) instead of being spring-animated on every gesture update. The
+/// old implicit animation was what made the drag feel sticky and late.
 struct ReplySwipeModifier: ViewModifier {
     let enabled: Bool
     let onReply: () -> Void
 
-    @GestureState private var drag: CGFloat = 0
-
-    // Discord uses one fixed gesture: swipe left on a message to reply.
-    private var swipeRight: Bool { false }
+    @State private var drag: CGFloat = 0
+    @State private var armed = false
+    private let threshold: CGFloat = 54
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
             content
-                .offset(x: swipeRight ? drag : -drag)
-                .overlay(alignment: swipeRight ? .leading : .trailing) {
-                    if drag > 8 {
-                        Image(systemName: swipeRight ? "arrowshape.turn.up.left.fill" : "arrowshape.turn.up.right.fill")
+                .offset(x: -drag)
+                .overlay(alignment: .trailing) {
+                    ZStack {
+                        Circle()
+                            .fill(VeilTheme.violet.opacity(armed ? 0.22 : 0.12))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "arrowshape.turn.up.left.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(VeilTheme.violet)
-                            .opacity(Double(min(1, drag / 60)))
-                            .padding(.horizontal, 6)
+                            .scaleEffect(armed ? 1.08 : 0.86)
                     }
+                    .opacity(Double(min(1, max(0, drag - 4) / 38)))
+                    .padding(.trailing, 4)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.72), value: armed)
                 }
-                .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.8), value: drag)
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 20)
-                        .updating($drag) { value, state, _ in
-                            let dx = swipeRight ? value.translation.width : -value.translation.width
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            let dx = -value.translation.width
                             guard dx > 0,
-                                  abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                            state = min(dx, 80)
+                                  abs(value.translation.width) > abs(value.translation.height) * 1.25 else {
+                                if drag != 0 {
+                                    drag = 0
+                                    armed = false
+                                }
+                                return
+                            }
+                            // Rubber-band after the trigger point so the row
+                            // still answers the finger without sliding away.
+                            let eased = dx < 72 ? dx : 72 + (dx - 72) * 0.24
+                            drag = min(eased, 116)
+                            if drag >= threshold, !armed {
+                                armed = true
+                                ReplyHaptics.tap()
+                            } else if drag < threshold - 10 {
+                                armed = false
+                            }
                         }
                         .onEnded { value in
-                            let dx = swipeRight ? value.translation.width : -value.translation.width
-                            if dx > 60, abs(value.translation.width) > abs(value.translation.height) * 1.4 {
+                            let dx = -value.translation.width
+                            let projected = -value.predictedEndTranslation.width
+                            let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.2
+                            let shouldReply = horizontal && (dx > 48 || projected > 86)
+                            if shouldReply {
+                                if !armed { ReplyHaptics.tap() }
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {
+                                    drag = 66
+                                }
                                 onReply()
+                                ReplyHaptics.tap()
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 120_000_000)
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                                        drag = 0
+                                        armed = false
+                                    }
+                                }
+                            } else {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                                    drag = 0
+                                    armed = false
+                                }
                             }
                         }
                 )
         } else {
             content
         }
+    }
+}
+
+private enum ReplyHaptics {
+    static func tap() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
     }
 }
 

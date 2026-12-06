@@ -17,14 +17,6 @@ struct ConversationView: View {
             messageList
         }
         .background(VeilTheme.background.opacity(0.28))
-        #if os(iOS)
-        .background(
-            // Window-level edge gesture: the ScrollView can no longer steal it.
-            WindowEdgeBack { model.closeConversation() }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(false)
-        )
-        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerView(conversation: conversation)
                 .environmentObject(model)
@@ -87,7 +79,11 @@ struct ConversationView: View {
     private var header: some View {
         HStack(spacing: 11) {
             #if os(iOS)
-            Button { model.closeConversation() } label: {
+            Button {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                    model.closeConversation()
+                }
+            } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(VeilTheme.muted)

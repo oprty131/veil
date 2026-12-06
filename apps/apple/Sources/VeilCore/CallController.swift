@@ -38,6 +38,11 @@ public final class CallController {
     private var screenSource: LKRTCVideoSource?
     private var screenTrack: LKRTCVideoTrack?
     private var screenCapturer: LKRTCVideoCapturer?
+    /// Incremented for every connection teardown. Old peer callbacks must never
+    /// change the status of a newly rebuilt call.
+    private var epoch = 0
+    private var iceGraceTask: Task<Void, Never>?
+    private var lastIceState: [String: LKRTCIceConnectionState] = [:]
 
     public init() {}
 
@@ -76,11 +81,11 @@ public final class CallController {
             joinTimeout = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard let self, !self.joined, self.callId == callId else { return }
-                self.model?.failCall("The media server did not answer.")
+                self.model?.handleCallConnectionFailure("The media server did not answer.")
                 await self.disconnect()
             }
         } catch {
-            model.failCall(error.localizedDescription)
+            model.handleCallConnectionFailure(error.localizedDescription)
             await disconnect()
         }
     }
@@ -188,6 +193,10 @@ public final class CallController {
     }
 
     public func disconnect() async {
+        epoch += 1
+        lastIceState.removeAll()
+        iceGraceTask?.cancel()
+        iceGraceTask = nil
         joinTimeout?.cancel()
         joinTimeout = nil
         if let id = callId {
@@ -233,7 +242,7 @@ public final class CallController {
         config.sdpSemantics = .unifiedPlan
         config.bundlePolicy = .maxBundle
         let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
-        let delegate = PeerDelegate(controller: self, kind: kind)
+        let delegate = PeerDelegate(controller: self, kind: kind, epoch: epoch)
         guard let pc = factory.peerConnection(with: config, constraints: constraints, delegate: delegate) else {
             throw CallError.notConnected
         }
@@ -247,14 +256,14 @@ public final class CallController {
         pub.offer(for: constraints) { [weak self] sdp, error in
             Task { @MainActor in
                 guard let self, let sdp else {
-                    model.failCall(error?.localizedDescription ?? "Could not create the call offer.")
+                    model.handleCallConnectionFailure(error?.localizedDescription ?? "Could not create the call offer.")
                     return
                 }
                 pub.setLocalDescription(sdp) { [weak self] error in
                     Task { @MainActor in
                         guard let self else { return }
                         if let error {
-                            model.failCall(error.localizedDescription)
+                            model.handleCallConnectionFailure(error.localizedDescription)
                             return
                         }
                         self.send(["type": "offer", "pc": "pub", "sdp": sdp.sdp])
@@ -271,7 +280,7 @@ public final class CallController {
             Task { @MainActor in
                 guard let self else { return }
                 if let error {
-                    model.failCall(error.localizedDescription)
+                    model.handleCallConnectionFailure(error.localizedDescription)
                     return
                 }
                 self.subRemoteSet = true
@@ -280,14 +289,14 @@ public final class CallController {
                 sub.answer(for: constraints) { [weak self] answer, error in
                     Task { @MainActor in
                         guard let self, let answer else {
-                            model.failCall(error?.localizedDescription ?? "Could not create the call answer.")
+                            model.handleCallConnectionFailure(error?.localizedDescription ?? "Could not create the call answer.")
                             return
                         }
                         sub.setLocalDescription(answer) { [weak self] error in
                             Task { @MainActor in
                                 guard let self else { return }
                                 if let error {
-                                    model.failCall(error.localizedDescription)
+                                    model.handleCallConnectionFailure(error.localizedDescription)
                                 } else {
                                     self.send(["type": "answer", "pc": "sub", "sdp": answer.sdp])
                                 }
@@ -305,7 +314,7 @@ public final class CallController {
             Task { @MainActor in
                 guard let self else { return }
                 if let error {
-                    self.model?.failCall(error.localizedDescription)
+                    self.model?.handleCallConnectionFailure(error.localizedDescription)
                 } else {
                     self.pubRemoteSet = true
                     self.flushCandidates("pub")
@@ -329,7 +338,8 @@ public final class CallController {
         pc.add(LKRTCIceCandidate(sdp: sdp, sdpMLineIndex: index, sdpMid: mid)) { _ in }
     }
 
-    fileprivate func sendCandidate(kind: String, _ candidate: LKRTCIceCandidate) {
+    fileprivate func sendCandidate(kind: String, _ candidate: LKRTCIceCandidate, epoch: Int) {
+        guard epoch == self.epoch else { return }
         send([
             "type": "candidate",
             "pc": kind,
@@ -346,13 +356,15 @@ public final class CallController {
         model?.sendCallSignal(data, callId: id)
     }
 
-    fileprivate func addRemote(_ track: LKRTCVideoTrack) {
+    fileprivate func addRemote(_ track: LKRTCVideoTrack, epoch: Int) {
+        guard epoch == self.epoch else { return }
         if remoteVideoTracks.contains(where: { $0.1.trackId == track.trackId }) { return }
         remoteVideoTracks.append(("Guest", track))
         model?.bumpCallRevision()
     }
 
-    fileprivate func removeRemote(_ track: LKRTCVideoTrack) {
+    fileprivate func removeRemote(_ track: LKRTCVideoTrack, epoch: Int) {
+        guard epoch == self.epoch else { return }
         remoteVideoTracks.removeAll { $0.1.trackId == track.trackId }
         model?.bumpCallRevision()
     }
@@ -438,17 +450,43 @@ public final class CallController {
         #endif
     }
 
-    fileprivate func iceStateChanged(_ kind: String, _ state: LKRTCIceConnectionState) {
-        guard kind == "pub" else { return }
+    fileprivate func iceStateChanged(_ kind: String, _ state: LKRTCIceConnectionState, epoch: Int) {
+        guard epoch == self.epoch, self.callId != nil else { return }
+        lastIceState[kind] = state
         switch state {
         case .connected, .completed:
-            model?.updateCallStatus("connected")
+            // Only the publisher connection proves that our media is flowing.
+            // The subscriber can come up a moment earlier.
+            if kind == "pub" {
+                iceGraceTask?.cancel()
+                iceGraceTask = nil
+                model?.updateCallStatus("connected")
+            }
         case .disconnected:
+            guard kind == "pub" else { return }
             model?.updateCallStatus("reconnecting")
+            scheduleIceGrace(kind: kind)
         case .failed:
-            model?.failCall("The media connection failed.")
+            // Pion closes a failed peer. Rebuild both connections while keeping
+            // the server-side participant alive so the other side stays in the
+            // room and a reconnect is possible without a new call.
+            model?.handleCallConnectionFailure("The media connection dropped. Reconnecting…")
+            scheduleIceGrace(kind: kind, delay: 0.4)
         default:
             break
+        }
+    }
+
+    private func scheduleIceGrace(kind: String, delay: Double = 4) {
+        iceGraceTask?.cancel()
+        let expectedEpoch = epoch
+        iceGraceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.epoch == expectedEpoch, self.callId != nil else { return }
+            let state = self.lastIceState[kind]
+            guard state == .disconnected || state == .failed else { return }
+            self.model?.handleCallConnectionFailure("The media connection dropped. Reconnecting…")
+            await self.disconnect()
         }
     }
 }
@@ -472,17 +510,19 @@ private enum CallError: LocalizedError {
 private final class PeerDelegate: NSObject, LKRTCPeerConnectionDelegate, @unchecked Sendable {
     private weak var controller: CallController?
     private let kind: String
+    private let epoch: Int
 
-    init(controller: CallController, kind: String) {
+    init(controller: CallController, kind: String, epoch: Int) {
         self.controller = controller
         self.kind = kind
+        self.epoch = epoch
     }
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange stateChanged: LKRTCSignalingState) {}
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd stream: LKRTCMediaStream) {
         for track in stream.videoTracks {
-            Task { @MainActor [weak controller] in controller?.addRemote(track) }
+            Task { @MainActor [weak controller] in controller?.addRemote(track, epoch: self.epoch) }
         }
     }
 
@@ -491,13 +531,15 @@ private final class PeerDelegate: NSObject, LKRTCPeerConnectionDelegate, @unchec
     func peerConnectionShouldNegotiate(_ peerConnection: LKRTCPeerConnection) {}
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceConnectionState) {
-        Task { @MainActor [weak controller] in controller?.iceStateChanged(kind, newState) }
+        Task { @MainActor [weak controller] in controller?.iceStateChanged(kind, newState, epoch: self.epoch) }
     }
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceGatheringState) {}
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didGenerate candidate: LKRTCIceCandidate) {
-        Task { @MainActor [weak controller] in controller?.sendCandidate(kind: self.kind, candidate) }
+        Task { @MainActor [weak controller] in
+            controller?.sendCandidate(kind: self.kind, candidate, epoch: self.epoch)
+        }
     }
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove candidates: [LKRTCIceCandidate]) {}
@@ -506,11 +548,11 @@ private final class PeerDelegate: NSObject, LKRTCPeerConnectionDelegate, @unchec
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd receiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
         guard let track = receiver.track as? LKRTCVideoTrack else { return }
-        Task { @MainActor [weak controller] in controller?.addRemote(track) }
+        Task { @MainActor [weak controller] in controller?.addRemote(track, epoch: self.epoch) }
     }
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove receiver: LKRTCRtpReceiver) {
         guard let track = receiver.track as? LKRTCVideoTrack else { return }
-        Task { @MainActor [weak controller] in controller?.removeRemote(track) }
+        Task { @MainActor [weak controller] in controller?.removeRemote(track, epoch: self.epoch) }
     }
 }

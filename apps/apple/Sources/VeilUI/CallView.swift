@@ -23,19 +23,30 @@ struct CallView: View {
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var title: String { model.selectedConversation?.displayTitle(me: model.me) ?? "Veil call" }
-    private var peer: User? { model.selectedConversation?.peer(me: model.me) }
+    /// Always resolve the call's own conversation. The user may have opened a
+    /// different DM after minimizing; using `selectedConversation` showed the
+    /// wrong avatar/name (or an empty screen) when they came back.
+    private var callConversation: Conversation? {
+        guard let id = model.activeCall?.conversationId else { return model.selectedConversation }
+        return model.conversations.first { $0.id == id }
+    }
+    private var title: String { callConversation?.displayTitle(me: model.me) ?? "Veil call" }
+    private var peer: User? { callConversation?.peer(me: model.me) }
     private var connected: Bool { model.callStatus == "connected" }
     private var remoteState: String? {
         guard let me = model.me, let call = model.activeCall else { return nil }
         return call.participants.first(where: { $0.userId != me })?.state
     }
     private var remoteJoined: Bool {
-        if !model.callController.remoteVideoTracks.isEmpty { return true }
-        return remoteState == "joined"
+        if let state = remoteState { return state == "joined" }
+        return connected && !model.callController.remoteVideoTracks.isEmpty
+    }
+    private var remoteLeft: Bool {
+        remoteState == "left" || remoteState == "declined"
     }
     private var participantCount: Int {
-        max(2, model.activeCall?.participants.count ?? model.selectedConversation?.members.count ?? 2)
+        guard let call = model.activeCall else { return 1 }
+        return max(1, call.participants.filter { $0.state == "joined" }.count)
     }
 
     private var started: Date? {
@@ -47,8 +58,13 @@ struct CallView: View {
         guard let started else { return 0 }
         return max(0, Int(now.timeIntervalSince(started)))
     }
-    private var waitingLong: Bool {
-        connected && !remoteJoined && remoteState != nil && elapsed >= 12
+    /// A departed participant is reflected immediately. Someone who is still
+    /// invited gets the ring treatment for a few seconds before the "alone"
+    /// state, so a late join is never contradicted by a premature message.
+    private var alone: Bool {
+        guard connected, !remoteJoined else { return false }
+        if remoteLeft { return true }
+        return remoteState != nil && elapsed >= 10
     }
 
     var body: some View {
@@ -58,6 +74,7 @@ struct CallView: View {
             Color(red: 0.055, green: 0.059, blue: 0.071).ignoresSafeArea()
             VStack(spacing: 0) {
                 header
+                connectionBanner
                 if model.screenSharing {
                     Text("Sharing screen")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -92,9 +109,12 @@ struct CallView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: showDock)
         .animation(.easeInOut(duration: 0.18), value: model.screenSharing)
+        .animation(.spring(response: 0.5, dampingFraction: 0.84), value: remoteJoined)
+        .animation(.spring(response: 0.5, dampingFraction: 0.86), value: alone)
+        .animation(.easeInOut(duration: 0.22), value: model.callStatus)
         .onReceive(ticker) { value in
             now = value
-            if connected, value.timeIntervalSince(lastCallRefresh) >= 4 {
+            if value.timeIntervalSince(lastCallRefresh) >= 4 {
                 lastCallRefresh = value
                 model.refreshCallSummary()
             }
@@ -112,28 +132,45 @@ struct CallView: View {
                 .onTapGesture(perform: dismissMenu)
             GeometryReader { proxy in
                 VStack(spacing: 0) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.38))
-                        .frame(width: 34, height: 4)
-                        .padding(.top, 9)
-                        .padding(.bottom, 4)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    menuDrag = max(0, value.translation.height)
-                                }
-                                .onEnded { value in
-                                    if value.translation.height > 80 {
-                                        dismissMenu()
-                                    } else {
-                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                            menuDrag = 0
+                    ZStack {
+                        Capsule()
+                            .fill(Color.white.opacity(0.38))
+                            .frame(width: 34, height: 4)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 9)
+                            .padding(.bottom, 4)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        menuDrag = max(0, value.translation.height)
+                                    }
+                                    .onEnded { value in
+                                        if value.translation.height > 80 {
+                                            dismissMenu()
+                                        } else {
+                                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                                menuDrag = 0
+                                            }
                                         }
                                     }
-                                }
-                        )
+                            )
+                        HStack {
+                            Spacer()
+                            Button(action: dismissMenu) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Color(hex: 0xB5BAC1))
+                                    .frame(width: 28, height: 28)
+                                    .background(Color.white.opacity(0.06), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close call menu")
+                            .accessibilityIdentifier("call-menu-close")
+                            .padding(.trailing, 14)
+                            .padding(.top, 6)
+                        }
+                    }
                     CallMenuSheet(
                         deafened: $deafened,
                         showNonVideo: $showNonVideo,
@@ -158,6 +195,85 @@ struct CallView: View {
         showDock = true
     }
 
+    @ViewBuilder
+    private var connectionBanner: some View {
+        if model.callStatus == "failed" {
+            HStack(spacing: 9) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0xFF9AA2))
+                Text(model.callError ?? "The call dropped.")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xF2F3F5))
+                    .lineLimit(2)
+                Spacer(minLength: 6)
+                Button("Reconnect") { Task { await model.retryCall() } }
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xAAB4FF))
+                    .accessibilityIdentifier("call-reconnect-button")
+                Button("Leave") { Task { await model.endCall() } }
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xFF9AA2))
+                    .accessibilityIdentifier("call-leave-button")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(hex: 0xF23F43).opacity(0.13), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color(hex: 0xF23F43).opacity(0.25), lineWidth: 1))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        } else if model.callStatus == "reconnecting" {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini).tint(Color(hex: 0xAAB4FF))
+                Text(model.callError ?? "Reconnecting…")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xD5D8DC))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color(hex: 0x5865F2).opacity(0.14), in: Capsule())
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        } else if model.callStatus == "connecting" || model.callStatus == "starting" {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini).tint(Color(hex: 0xAAB4FF))
+                Text("Connecting…")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xB5BAC1))
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 4)
+        } else if let error = model.callError {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: 0xFFB35C))
+                Text(error)
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(Color(hex: 0xD5D8DC))
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                Button { model.clearCallError() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color(hex: 0xB5BAC1))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color(hex: 0xFFB35C).opacity(0.10), in: Capsule())
+            .padding(.horizontal, 14)
+            .padding(.bottom, 5)
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
             callCircleButton("chevron.down", label: "Minimize call") {
@@ -171,8 +287,17 @@ struct CallView: View {
             } label: {
                 HStack(spacing: 7) {
                     ZStack(alignment: .leading) {
-                        AvatarView(name: peer?.displayName ?? title, url: peer?.avatarUrl, size: 23)
-                            .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
+                        ZStack(alignment: .bottomTrailing) {
+                            AvatarView(name: peer?.displayName ?? title, url: peer?.avatarUrl, size: 23)
+                                .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
+                                .saturation(remoteJoined ? 1 : 0)
+                            if remoteJoined {
+                                Circle()
+                                    .fill(Color(hex: 0x23A55A))
+                                    .frame(width: 7, height: 7)
+                                    .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1.5))
+                            }
+                        }
                         if let me = model.currentUser {
                             AvatarView(name: me.displayName, url: me.avatarUrl, size: 23)
                                 .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
@@ -223,8 +348,9 @@ struct CallView: View {
 
     @ViewBuilder
     private func stage(remote: [(String, LKRTCVideoTrack)]) -> some View {
-        if waitingLong {
+        if alone {
             aloneStage
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
         } else {
             let screen = remote.first(where: { isScreenTrack($0.1) })
             let camera = remote.first(where: { !isScreenTrack($0.1) })
@@ -254,13 +380,15 @@ struct CallView: View {
                     CallTile(
                         name: peer?.displayName ?? title,
                         avatarURL: peer?.avatarUrl,
-                        video: camera?.1,
-                        joined: remoteJoined || !remote.isEmpty,
+                        video: remoteJoined ? camera?.1 : nil,
+                        joined: remoteJoined,
                         isSelf: false,
                         micMuted: false,
-                        subtitle: nil,
+                        subtitle: remoteJoined ? "In call" : nil,
                         onTap: toggleDock
                     )
+                    .id("remote-\(remoteJoined ? "joined" : "waiting")")
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     CallTile(
                         name: model.currentUser?.displayName ?? "You",
@@ -573,7 +701,10 @@ private struct CallDock: View {
     }
 }
 
-struct OngoingCallBar: View {
+/// The minimized call is not another full-width bar. It is Discord's floating
+/// self avatar: tap the avatar to return to the room, or use the adjacent red
+/// end-call button without restoring the whole call UI first.
+struct OngoingCallBubble: View {
     @EnvironmentObject private var model: AppModel
     @State private var now = Date()
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -583,6 +714,7 @@ struct OngoingCallBar: View {
         model.conversations.first { $0.id == call?.conversationId }
     }
     private var peer: User? { conversation?.peer(me: model.me) }
+    private var meUser: User? { model.currentUser }
     private var started: Date? {
         let value = call?.startedAt ?? call?.createdAt
         guard let value else { return nil }
@@ -592,51 +724,81 @@ struct OngoingCallBar: View {
         guard let started else { return 0 }
         return max(0, Int(now.timeIntervalSince(started)))
     }
+    private var peerLeft: Bool {
+        guard let peer else { return false }
+        return call?.participants.first(where: { $0.userId == peer.id })?.state != "joined"
+    }
 
     var body: some View {
         VStack {
             Spacer()
-            HStack(spacing: 11) {
-                Image(systemName: "phone.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x23A55A))
-                    .frame(width: 40, height: 40)
-                    .background(Color(hex: 0x23A55A).opacity(0.14), in: Circle())
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Ongoing Call")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color(hex: 0xF2F3F5))
-                    Text(clock(elapsed))
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(Color(hex: 0xB5BAC1))
-                        .monospacedDigit()
+            HStack(spacing: 9) {
+                Button {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                        model.callMinimized = false
+                    }
+                } label: {
+                    HStack(spacing: 9) {
+                        ZStack(alignment: .bottomTrailing) {
+                            AvatarView(name: meUser?.displayName ?? "You", url: meUser?.avatarUrl, size: 44)
+                                .overlay(Circle().stroke(Color(hex: 0x23A55A), lineWidth: 2.5))
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 17, height: 17)
+                                .background(Color(hex: 0x23A55A), in: Circle())
+                                .overlay(Circle().stroke(Color(hex: 0x1E1F22), lineWidth: 1.5))
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Ongoing Call")
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: 0xF2F3F5))
+                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                if peerLeft {
+                                    Text("You're alone")
+                                } else {
+                                    Text(clock(elapsed))
+                                        .monospacedDigit()
+                                }
+                                Text("·")
+                                Text("Tap to return")
+                            }
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(Color(hex: 0xB5BAC1))
+                            .lineLimit(1)
+                        }
+                    }
+                    .padding(.leading, 6)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 8)
-                if let peer {
-                    AvatarView(name: peer.displayName, url: peer.avatarUrl, size: 34)
-                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ongoing-call-bubble")
+
                 Button {
                     Task { await model.endCall() }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0xB5BAC1))
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.06), in: Circle())
+                    Image(systemName: "phone.down.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Color(hex: 0xF23F43), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ScaleButtonStyle())
+                .accessibilityLabel("End call")
+                .accessibilityIdentifier("ongoing-call-end")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.06), lineWidth: 1))
-            .padding(.horizontal, 12)
+            .padding(.trailing, 7)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+            .padding(.trailing, 14)
             .padding(.bottom, 86)
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .onTapGesture { model.callMinimized = false }
         }
         .onReceive(ticker) { now = $0 }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
     }
 
     private func clock(_ seconds: Int) -> String {
@@ -850,7 +1012,9 @@ private struct CallMenuSheet: View {
             .padding(.horizontal, 16)
             .scrollIndicators(.hidden)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: 0x1E1F22))
+        .accessibilityIdentifier("call-menu-scroll")
         .sheet(isPresented: $showVoiceSettings) {
             VoiceSettingsView()
                 .environmentObject(model)
@@ -1186,9 +1350,14 @@ struct IncomingCallView: View {
         if let call = model.incomingCall {
             let peer = model.conversations.first { $0.id == call.conversationId }?.peer(me: model.me)
             ZStack {
-                Color.black.opacity(0.55).ignoresSafeArea()
+                Color.black.opacity(0.60).ignoresSafeArea()
                 VStack(spacing: 16) {
-                    AvatarView(name: peer?.displayName ?? "Someone", url: peer?.avatarUrl, size: 84)
+                    ZStack {
+                        IncomingPulse()
+                            .frame(width: 168, height: 168)
+                        AvatarView(name: peer?.displayName ?? "Someone", url: peer?.avatarUrl, size: 92)
+                            .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                    }
                     VStack(spacing: 4) {
                         Text(call.mode == "video" ? "Incoming video call" : "Incoming voice call")
                             .font(.system(.title3, design: .rounded, weight: .semibold))
@@ -1201,31 +1370,77 @@ struct IncomingCallView: View {
                             .foregroundStyle(VeilTheme.muted.opacity(0.85))
                             .padding(.top, 3)
                     }
-                    HStack(spacing: 36) {
-                        Button { Task { await model.declineCall() } } label: {
-                            Image(systemName: "phone.down.fill")
-                                .font(.system(size: 24, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 62, height: 62)
-                                .background(Color(red: 1, green: 0.37, blue: 0.42), in: Circle())
+                    HStack(spacing: 40) {
+                        VStack(spacing: 5) {
+                            Button { Task { await model.declineCall() } } label: {
+                                Image(systemName: "phone.down.fill")
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 62, height: 62)
+                                    .background(Color(red: 1, green: 0.32, blue: 0.38), in: Circle())
+                                    .shadow(color: Color(red: 1, green: 0.32, blue: 0.38).opacity(0.35), radius: 14)
+                            }
+                            .buttonStyle(ScaleButtonStyle())
+                            .accessibilityLabel("Decline call")
+                            Text("Decline")
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
                         }
-                        .buttonStyle(.plain)
-                        Button { Task { await model.acceptCall() } } label: {
-                            Image(systemName: "phone.fill")
-                                .font(.system(size: 24, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 62, height: 62)
-                                .background(VeilTheme.mint, in: Circle())
+                        VStack(spacing: 5) {
+                            Button { Task { await model.acceptCall() } } label: {
+                                Image(systemName: "phone.fill")
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 62, height: 62)
+                                    .background(VeilTheme.mint, in: Circle())
+                                    .shadow(color: VeilTheme.mint.opacity(0.35), radius: 14)
+                            }
+                            .buttonStyle(ScaleButtonStyle())
+                            .accessibilityLabel("Accept call")
+                            Text("Answer")
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted)
                         }
-                        .buttonStyle(.plain)
                     }
                     .padding(.top, 8)
                 }
                 .padding(28)
                 .frame(maxWidth: 340)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(VeilTheme.border, lineWidth: 1))
+                .background(
+                    LinearGradient(
+                        colors: [Color(hex: 0x2B2D31), Color(hex: 0x202225)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+                )
+                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 32, y: 16)
                 .padding(24)
+            }
+        }
+    }
+}
+
+private struct IncomingPulse: View {
+    private var uiTest: Bool { ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" }
+
+    var body: some View {
+        if uiTest {
+            Circle().stroke(VeilTheme.mint.opacity(0.25), lineWidth: 2)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                let phase = (t * 0.75).truncatingRemainder(dividingBy: 1)
+                ZStack {
+                    Circle()
+                        .stroke(VeilTheme.mint.opacity(0.28 * (1 - phase)), lineWidth: 2)
+                        .scaleEffect(0.55 + 0.55 * phase)
+                    Circle()
+                        .stroke(VeilTheme.mint.opacity(0.20), lineWidth: 1.5)
+                        .scaleEffect(0.55 + 0.55 * ((phase + 0.5).truncatingRemainder(dividingBy: 1)))
+                }
             }
         }
     }

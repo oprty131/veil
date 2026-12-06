@@ -530,7 +530,24 @@ test("calls: start, accept, SFU signaling, end", async () => {
     assert.equal(unknown.status, 404);
   }
 
-  const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
+  // Hanging up is per-participant. Alice leaving must not tear down Bob's
+  // side of the room, and no call log is written until the last person leaves.
+  const aliceLeft = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
+  assert.equal(aliceLeft.status, "active", "one participant leaving keeps the call open");
+  assert.equal(
+    aliceLeft.participants.find((p: any) => p.userId === alice.user.id)?.state,
+    "left",
+  );
+  const aliceActive = await api("/v1/calls/" + call.id, { token: alice.accessToken });
+  assert.equal(aliceActive.status, "active");
+  const beforeBobLeaves = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  assert.equal(
+    beforeBobLeaves.messages.filter((m: any) => m.type === "call" && m.body.callId === call.id).length,
+    0,
+    "a call log waits for the last participant",
+  );
+
+  const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: bob.accessToken });
   assert.equal(ended.status, "ended");
   const history = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
   const callLog = history.messages.find((m: any) => m.type === "call" && m.body.callId === call.id);
@@ -563,6 +580,23 @@ test("calls: start, accept, SFU signaling, end", async () => {
   assert.equal(declinedLogs.length, 1, "a declined call writes one log, not Declined + Missed");
   assert.match(declinedLogs[0].body.text, /^Call Ended · /);
   assert.doesNotMatch(declinedLogs[0].body.text, /Missed|Declined/);
+
+  // A caller cancelling a still-ringing call is the last joined participant;
+  // that does finish the room and writes one ordinary Call Ended log.
+  const cancelled = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  const cancelledEnd = await api("/v1/calls/" + cancelled.id + "/end", {
+    method: "POST",
+    token: alice.accessToken,
+  });
+  assert.equal(cancelledEnd.status, "ended");
+  const cancelHistory = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  assert.equal(
+    cancelHistory.messages.filter((m: any) => m.type === "call" && m.body.callId === cancelled.id).length,
+    1,
+  );
 });
 
 test("archive: messages move to Telegram and hydrate transparently", async () => {

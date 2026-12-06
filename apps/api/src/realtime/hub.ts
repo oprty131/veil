@@ -156,8 +156,9 @@ export class Hub {
         this.disconnectTimers.delete(key);
         void (async () => {
           if (this.socketsFor(client.userId).length > 0) return;
-          const updated = await leaveCall(call.id, client.userId).catch(() => null);
-          if (!updated) return;
+          const result = await leaveCall(call.id, client.userId).catch(() => null);
+          if (!result) return;
+          const updated = result.call;
           const ids = await cachedMemberIds(this.cache, call.conversation_id).catch(() => []);
           if (ids.length) await this.deliver(ids, { t: "call.state", call: updated }).catch(() => {});
           if (updated.status === "ended") {

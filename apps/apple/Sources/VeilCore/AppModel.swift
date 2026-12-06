@@ -63,6 +63,10 @@ public final class AppModel: ObservableObject {
     public var isAppActive = true
     private var bannerTask: Task<Void, Never>?
     private var incomingRingTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempts = 0
+    private var callRefreshFailures = 0
+    private var restoringCall = false
     @Published public private(set) var incomingCall: CallSummary?
     @Published public private(set) var callStatus = "idle"
     @Published public private(set) var callError: String?
@@ -336,6 +340,9 @@ public final class AppModel: ObservableObject {
             Task { await loadConversation(selectedId) }
         }
         #endif
+        // A relaunch during a call should return to that room rather than
+        // leaving the user with no way to clear or rejoin it.
+        Task { await restoreActiveCall() }
     }
 
     /// Register a user-supplied ntfy/Bark relay so notifications still arrive
@@ -1168,6 +1175,12 @@ public final class AppModel: ObservableObject {
 
     public func startCall(mode: String) async {
         guard let core, let conversation = selectedConversation else { return }
+        // The room may still be alive even when the UI was minimized. Bring it
+        // back instead of creating a second call record.
+        if activeCall != nil {
+            callMinimized = false
+            return
+        }
         let phoneCalls = UserDefaults.standard.object(forKey: "veil.phone.calls") as? Bool ?? true
         if mode == "audio", phoneCalls {
             let number = conversation.peer(me: me)?.username.trimmingCharacters(in: .whitespaces) ?? ""
@@ -1188,6 +1201,9 @@ public final class AppModel: ObservableObject {
             return
         }
         callError = nil
+        callRefreshFailures = 0
+        reconnectAttempts = 0
+        callMinimized = false
         callStatus = "starting"
         do {
             let call = try await core.sendDecodable(CallSummary.self, command: "call.start", [
@@ -1223,6 +1239,9 @@ public final class AppModel: ObservableObject {
         CallKitManager.shared.answeredInApp(callId: call.id)
         #endif
         callError = nil
+        callRefreshFailures = 0
+        reconnectAttempts = 0
+        callMinimized = false
         callStatus = "connecting"
         do {
             let accepted = try await core.sendDecodable(CallSummary.self, command: "call.accept", ["id": call.id])
@@ -1252,10 +1271,15 @@ public final class AppModel: ObservableObject {
     public func endCall() async {
         let call = activeCall
         if screenSharing { stopScreenShare() }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectAttempts = 0
+        callRefreshFailures = 0
         activeCall = nil
         incomingCall = nil
         callStatus = "idle"
         callError = nil
+        callMinimized = false
         micEnabled = true
         cameraEnabled = false
         screenSharing = false
@@ -1263,20 +1287,44 @@ public final class AppModel: ObservableObject {
         #if os(iOS)
         if let call { CallKitManager.shared.end(callId: call.id) }
         #endif
+        // `call.end` is per-participant on the server now: the other side keeps
+        // the room while they are still connected.
         if let core, let call { _ = try? await core.send("call.end", ["id": call.id]) }
     }
 
     private func connect(_ call: CallSummary, core: VeilCoreClient) async {
         guard call.provider == "sfu" else {
-            failCall("This server has no media server configured, so native calls cannot connect.")
-            if let coreCall = activeCall { _ = try? await core.send("call.end", ["id": coreCall.id]) }
+            await endCall()
+            errorMessage = "This server has no media server configured, so native calls cannot connect."
             return
         }
         do {
             let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": call.id])
             await callController.connect(model: self, callId: call.id, mode: call.mode, iceServers: token.iceServers ?? [])
         } catch {
-            failCall(error.localizedDescription)
+            handleCallConnectionFailure(error.localizedDescription)
+        }
+    }
+
+    /// Retry media without leaving the backend room. CallKit and the server
+    /// participant row stay untouched, so the other side never sees a phantom
+    /// hang-up during a brief network or ICE interruption.
+    public func reconnectCall(auto: Bool = false) async {
+        guard let core, let call = activeCall else { return }
+        if auto, reconnectAttempts >= 3 {
+            callStatus = "failed"
+            callError = callError ?? "The call could not reconnect."
+            return
+        }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        callStatus = "reconnecting"
+        callError = nil
+        do {
+            let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": call.id])
+            await callController.connect(model: self, callId: call.id, mode: call.mode, iceServers: token.iceServers ?? [])
+        } catch {
+            handleCallConnectionFailure(error.localizedDescription)
         }
     }
 
@@ -1299,7 +1347,7 @@ public final class AppModel: ObservableObject {
         micEnabled = next
         Task {
             do { try await callController.setMicrophone(next) }
-            catch { failCall(error.localizedDescription) }
+            catch { reportCallError(error.localizedDescription) }
         }
     }
 
@@ -1308,14 +1356,14 @@ public final class AppModel: ObservableObject {
         let next = !cameraEnabled
         Task {
             if next, !(await ensureCameraPermission()) {
-                failCall("Camera access is off. Enable Camera for Veil in Settings and try again.")
+                reportCallError("Camera access is off. Enable Camera for Veil in Settings and try again.")
                 return
             }
             cameraEnabled = next
             do { try await callController.setCamera(next) }
             catch {
                 cameraEnabled = !next
-                failCall(error.localizedDescription)
+                reportCallError(error.localizedDescription)
             }
         }
     }
@@ -1390,23 +1438,55 @@ public final class AppModel: ObservableObject {
     }
 
     /// Refresh participant states so a missed `call.state` frame cannot make
-    /// the caller think the other person never joined.
+    /// the caller think the other person never joined (or never left).
     public func refreshCallSummary() {
         guard let core, let id = activeCall?.id else { return }
         Task {
-            if let call = try? await core.sendDecodable(CallSummary.self, command: "call.get", ["id": id]) {
+            do {
+                let call = try await core.sendDecodable(CallSummary.self, command: "call.get", ["id": id])
                 await MainActor.run {
-                    if self.activeCall?.id == id {
-                        self.activeCall = call
-                        self.bumpCallRevision()
-                    }
+                    guard self.activeCall?.id == id else { return }
+                    self.callRefreshFailures = 0
+                    self.applyCallState(call)
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.activeCall?.id == id else { return }
+                    self.callRefreshFailures += 1
+                    guard self.callRefreshFailures >= 3 else { return }
+                    self.callRefreshFailures = 0
+                    Task { await self.reconcileActiveCall() }
                 }
             }
         }
     }
 
+    /// If `call.get` keeps failing, ask the live-call endpoint whether the room
+    /// still exists. This is the final guard against a call screen living on
+    /// after the backend forgot the room (expired token, server restart, ...).
+    private func reconcileActiveCall() async {
+        guard let core, let id = activeCall?.id else { return }
+        guard let calls = try? await core.sendDecodable([CallSummary].self, command: "call.active") else { return }
+        if let call = calls.first(where: { $0.id == id }) {
+            applyCallState(call)
+        } else if activeCall?.id == id {
+            await endCall()
+            errorMessage = "This call has ended."
+        }
+    }
+
     public func updateCallStatus(_ status: String) {
-        guard callStatus != "idle" || status == "connected" else { return }
+        guard activeCall != nil else { return }
+        if status == "connected" {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectAttempts = 0
+            callRefreshFailures = 0
+            callError = nil
+        } else if callStatus == "failed" {
+            // A stale ICE callback must not replace an explicit failure panel.
+            return
+        }
         callStatus = status
     }
 
@@ -1417,13 +1497,61 @@ public final class AppModel: ObservableObject {
         bumpCallRevision()
     }
 
+    public func clearCallError() {
+        callError = nil
+        bumpCallRevision()
+    }
+
+    public func retryCall() async {
+        reconnectAttempts = 0
+        callStatus = "reconnecting"
+        await reconnectCall()
+    }
+
+    /// Media failed (ICE, SFU, network). Keep the participant in the backend
+    /// room and retry a few times before showing the manual retry/leave panel.
+    public func handleCallConnectionFailure(_ message: String) {
+        callError = message
+        guard activeCall != nil else {
+            callStatus = "idle"
+            errorMessage = message
+            return
+        }
+        callStatus = "reconnecting"
+        scheduleCallReconnect()
+    }
+
+    private func scheduleCallReconnect() {
+        guard activeCall != nil, reconnectTask == nil else { return }
+        guard reconnectAttempts < 3 else {
+            callStatus = "failed"
+            return
+        }
+        let delay = reconnectAttempts == 0 ? 1.2 : 1.2 * Double(reconnectAttempts + 1)
+        reconnectAttempts += 1
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard let self, self.activeCall != nil else { return }
+            self.reconnectTask = nil
+            await self.reconnectCall(auto: true)
+        }
+    }
+
     public func failCall(_ message: String) {
         callError = message
+        guard activeCall != nil || incomingCall != nil else {
+            // Permission / validation failures happen before a call exists.
+            // Leaving `callStatus` non-idle used to present an empty call screen
+            // that could only be dismissed by force-quitting the app.
+            callStatus = "idle"
+            errorMessage = message
+            return
+        }
         callStatus = "failed"
         #if os(iOS)
         if let id = activeCall?.id ?? incomingCall?.id { CallKitManager.shared.end(callId: id) }
         #endif
-        Task { await callController.disconnect() }
     }
 
     public func bumpCallRevision() { callRevision += 1 }
@@ -1431,6 +1559,10 @@ public final class AppModel: ObservableObject {
     public func resetCallState() {
         if screenSharing { stopScreenShare() }
         incomingRingTask?.cancel()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectAttempts = 0
+        callRefreshFailures = 0
         callMinimized = false
         activeCall = nil
         incomingCall = nil
@@ -1445,49 +1577,138 @@ public final class AppModel: ObservableObject {
         Task { await callController.disconnect() }
     }
 
-    private func applyCallState(_ call: CallSummary) {
-        switch call.status {
-        case "ringing":
-            if call.initiatorId != me, activeCall == nil {
-                incomingCall = call
+    /// Pull a live room back after the process was suspended, force-quit, or
+    /// relaunched. This is what makes "reconnect" possible without placing a
+    /// brand new call.
+    public func restoreActiveCall() async {
+        guard phase == .ready, session != nil, activeCall == nil, incomingCall == nil,
+              !restoringCall, let core else { return }
+        restoringCall = true
+        defer { restoringCall = false }
+        guard let calls = try? await core.sendDecodable([CallSummary].self, command: "call.active") else { return }
+        // The user may have started a call while the REST request was in
+        // flight; never overwrite it with a stale room.
+        guard activeCall == nil, incomingCall == nil else { return }
+        guard let call = calls.first(where: { call in
+            let state = call.participants.first(where: { $0.userId == me })?.state
+            return state == "joined" || (call.status == "ringing" && call.initiatorId == me)
+        }) else { return }
+        if call.status == "ringing", call.initiatorId != me {
+            presentIncoming(call)
+            return
+        }
+        activeCall = call
+        callMinimized = false
+        callStatus = "connecting"
+        callError = nil
+        callRefreshFailures = 0
+        reconnectAttempts = 0
+        await connect(call, core: core)
+    }
+
+    /// Called when the app becomes active again. A suspended socket/ICE session
+    /// can come back to a stale UI; reconcile first, then revive media.
+    public func appBecameActive() {
+        guard phase == .ready, session != nil else { return }
+        if activeCall != nil {
+            refreshCallSummary()
+            if callStatus == "reconnecting" || callStatus == "failed" {
+                reconnectAttempts = 0
+                Task { await reconnectCall() }
+            }
+        } else if incomingCall == nil {
+            Task { await restoreActiveCall() }
+        }
+    }
+
+    private func presentIncoming(_ call: CallSummary) {
+        if incomingCall?.id == call.id {
+            incomingCall = call
+            return
+        }
+        incomingCall = call
+        callMinimized = false
+        callStatus = "ringing"
+        bumpCallRevision()
+        #if os(iOS)
+        let caller = conversations.first(where: { $0.id == call.conversationId })?
+            .members.first(where: { $0.id == call.initiatorId })?.displayName
+            ?? "Incoming call"
+        CallKitManager.shared.reportIncoming(
+            callId: call.id,
+            handle: caller,
+            video: call.mode == "video"
+        )
+        #endif
+        incomingRingTask?.cancel()
+        incomingRingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 35_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.incomingCall?.id == call.id else { return }
+                self.incomingCall = nil
+                if self.activeCall == nil { self.callStatus = "idle" }
                 #if os(iOS)
-                let caller = conversations.first(where: { $0.id == call.conversationId })?
-                    .members.first(where: { $0.id == call.initiatorId })?.displayName
-                    ?? "Incoming call"
-                CallKitManager.shared.reportIncoming(
-                    callId: call.id,
-                    handle: caller,
-                    video: call.mode == "video"
-                )
-                incomingRingTask?.cancel()
-                incomingRingTask = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 35_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        guard let self, self.incomingCall?.id == call.id else { return }
-                        self.incomingCall = nil
-                        if self.activeCall == nil { self.callStatus = "idle" }
-                        CallKitManager.shared.end(callId: call.id)
-                    }
-                }
+                CallKitManager.shared.end(callId: call.id)
                 #endif
             }
-        case "active":
-            if activeCall?.id != call.id {
-                activeCall = call
-                incomingCall = nil
-            } else {
-                activeCall = call
+        }
+    }
+
+    private func applyCallState(_ call: CallSummary) {
+        let mineState = call.participants.first(where: { $0.userId == me })?.state
+        let departed = mineState == "left" || mineState == "declined"
+        switch call.status {
+        case "ringing":
+            guard !departed else { return }
+            if call.initiatorId == me {
+                if activeCall?.id == call.id || activeCall == nil {
+                    activeCall = call
+                    if callStatus == "idle" || callStatus == "starting" {
+                        callStatus = "connecting"
+                    }
+                    bumpCallRevision()
+                }
+            } else if activeCall == nil {
+                presentIncoming(call)
             }
-            if callStatus == "idle" || callStatus == "starting" { callStatus = "connecting" }
+        case "active":
+            // The hang-up state arrives at every member, including the person
+            // who just left. Never let that frame resurrect their call screen.
+            guard !departed, mineState == "joined" || mineState == nil else { return }
+            incomingRingTask?.cancel()
+            let isNewRoom = activeCall?.id != call.id
+            activeCall = call
+            if isNewRoom || incomingCall?.id == call.id {
+                incomingCall = nil
+                if callStatus == "idle" || callStatus == "starting" { callStatus = "connecting" }
+            }
+            callRefreshFailures = 0
+            bumpCallRevision()
         case "ended", "declined", "missed", "cancelled":
             incomingRingTask?.cancel()
-            if activeCall?.id == call.id { activeCall = nil; callMinimized = false }
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectAttempts = 0
+            callRefreshFailures = 0
+            if activeCall?.id == call.id {
+                if screenSharing { stopScreenShare() }
+                activeCall = nil
+                callMinimized = false
+                micEnabled = true
+                cameraEnabled = false
+                screenSharing = false
+                Task { await callController.disconnect() }
+            }
             if incomingCall?.id == call.id { incomingCall = nil }
-            if activeCall == nil && incomingCall == nil { callStatus = "idle" }
+            if activeCall == nil && incomingCall == nil {
+                callStatus = "idle"
+                callError = nil
+            }
             #if os(iOS)
             CallKitManager.shared.end(callId: call.id)
             #endif
+            bumpCallRevision()
         default:
             break
         }
@@ -1640,7 +1861,11 @@ public final class AppModel: ObservableObject {
             errorMessage = "Your session expired. Sign in again."
         case .realtimeConnected:
             realtimeConnected = true
-            Task { await refreshConversations() }
+            Task {
+                await refreshConversations()
+                if activeCall != nil { refreshCallSummary() }
+                else if incomingCall == nil { await restoreActiveCall() }
+            }
         case .realtimeDisconnected:
             onlineUserIds = []
             realtimeConnected = false

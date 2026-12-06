@@ -107,6 +107,18 @@ export async function startCall(userId: string, conversationId: string, mode: "a
       invalidateCallRouting(open.id);
       return dto;
     }
+    // The room deliberately survives when one side leaves. Starting a call
+    // again should rejoin that same room instead of returning a participant
+    // row that still says `left` (which made the client connect to a call the
+    // backend considered them absent from).
+    await q(
+      "update call_participants set state = 'joined', left_at = null, " +
+        "joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2",
+      [open.id, userId],
+    );
+    invalidateCallRouting(open.id);
+    const rejoined = await fetchCall(open.id);
+    if (rejoined) return callDto(rejoined);
   }
 
   const callId = randomUUID();
@@ -142,7 +154,8 @@ export async function activeCalls(userId: string): Promise<CallDto[]> {
   const rows = await q<CallRow>(
     CALL_SELECT +
       "where c.status in ('ringing','active') and exists (" +
-      "  select 1 from call_participants p where p.call_id = c.id and p.user_id = $1" +
+      "  select 1 from call_participants p where p.call_id = c.id and p.user_id = $1 " +
+      "  and p.state in ('joined','invited')" +
       ") order by c.created_at desc limit 5",
     [userId],
   );
@@ -228,25 +241,15 @@ export async function expireRingingCalls(maxAgeSeconds = 35): Promise<CallDto[]>
   return expired;
 }
 
+/**
+ * Hanging up is a per-participant action, not "destroy the room". If someone
+ * leaves a 1:1 call the other person stays connected and keeps the call open;
+ * it only becomes `ended` once nobody is still joined. The client sends the
+ * same `call.end` command it always did, so every platform gets the fixed
+ * behavior without a protocol change.
+ */
 export async function endCall(callId: string, userId: string): Promise<{ call: CallDto; transitioned: boolean }> {
-  const row = await fetchCall(callId);
-  if (!row) throw notFound("Call not found");
-  if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
-  const ended = await one<CallRow>(
-    "with left_participants as (" +
-      "  update call_participants set state = 'left', left_at = now()" +
-      "  where call_id = $1 and state = 'joined' returning 1" +
-      "), finished as (" +
-      "  update calls set status = 'ended', ended_at = now()" +
-      "  where id = $1 and status <> 'ended' returning *" +
-      ")" + CALL_PARTICIPANTS_SELECT + " from finished c",
-    [callId],
-  );
-  invalidateCallRouting(callId);
-  return {
-    call: ended ? callDto(ended) : await getCall(callId, userId),
-    transitioned: Boolean(ended),
-  };
+  return leaveCall(callId, userId);
 }
 
 async function maybeFinish(callId: string): Promise<boolean> {
@@ -258,11 +261,14 @@ async function maybeFinish(callId: string): Promise<boolean> {
   );
   const joined = Number(rows.find((r) => r.state === "joined")?.count ?? 0);
   const invited = Number(rows.find((r) => r.state === "invited")?.count ?? 0);
-  // The initiator is stored as `joined` while the call is still ringing, so a
-  // 1:1 decline leaves joined=1 and the old check never finalized the call.
-  // Once no invitee is still ringing, a rejected call is over.
+  // Ringing calls store their initiator as `joined` (they have not accepted
+  // anything yet). No joined participants covers a caller cancelling before an
+  // answer, the last person leaving an active room, and a closed app whose
+  // disconnect grace expired. A decline leaves the caller joined but nobody
+  // invited, which also finishes the ring. Invited rows alone must never keep
+  // a dead room alive.
   const doneRinging = call.status === "ringing" && invited === 0;
-  if (doneRinging || (joined === 0 && invited === 0)) {
+  if (joined === 0 || doneRinging) {
     const ended = await q<{ id: string }>(
       "update calls set status = 'ended', ended_at = now() where id = $1 and status <> 'ended' returning id",
       [callId],
@@ -272,12 +278,18 @@ async function maybeFinish(callId: string): Promise<boolean> {
   return false;
 }
 
-export async function leaveCall(callId: string, userId: string): Promise<CallDto> {
+export async function leaveCall(
+  callId: string,
+  userId: string,
+): Promise<{ call: CallDto; transitioned: boolean }> {
+  const row = await fetchCall(callId);
+  if (!row) throw notFound("Call not found");
+  if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
   await q(
     "update call_participants set state = 'left', left_at = now() where call_id = $1 and user_id = $2 and state = 'joined'",
     [callId, userId],
   );
-  await maybeFinish(callId);
+  const transitioned = await maybeFinish(callId);
   invalidateCallRouting(callId);
-  return getCall(callId, userId);
+  return { call: await getCall(callId, userId), transitioned };
 }
