@@ -105,12 +105,13 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(appeared, "in-app browser did not appear")
     }
 
-    private func launchCall(alone: Bool = false, joined: Bool = false) -> XCUIApplication {
+    private func launchCall(alone: Bool = false, joined: Bool = false, failed: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["VEIL_UITEST"] = "1"
         app.launchEnvironment["VEIL_UITEST_CALL"] = "1"
         if alone { app.launchEnvironment["VEIL_UITEST_CALL_ALONE"] = "1" }
         if joined { app.launchEnvironment["VEIL_UITEST_CALL_JOINED"] = "1" }
+        if failed { app.launchEnvironment["VEIL_UITEST_CALL_FAILED"] = "1" }
         app.launch()
         return app
     }
@@ -153,6 +154,14 @@ final class VeilIOSUITests: XCTestCase {
         let alone = launchCall(alone: true)
         XCTAssertTrue(alone.staticTexts["You're alone in this call."].waitForExistence(timeout: 10))
         attach(alone.screenshot(), name: "09-call-alone")
+        alone.terminate()
+
+        let failed = launchCall(failed: true)
+        XCTAssertTrue(failed.buttons["call-reconnect-button"].waitForExistence(timeout: 10),
+                      "failed call must offer a way to reconnect or leave")
+        XCTAssertTrue(failed.buttons["call-leave-button"].exists)
+        attach(failed.screenshot(), name: "11-call-reconnect")
+        failed.terminate()
     }
 
     func testStartCallPromptScreenshot() {

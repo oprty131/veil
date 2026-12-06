@@ -134,12 +134,13 @@ struct ChatShellView: View {
     private func leaveConversation() {
         guard !closingConversation else { return }
         closingConversation = true
+        let closingId = model.selectedId
         withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) {
             backOffset = 420
         }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 170_000_000)
-            model.closeConversation()
+            if model.selectedId == closingId { model.closeConversation() }
             backOffset = 0
             backArmed = false
             backAxis = nil

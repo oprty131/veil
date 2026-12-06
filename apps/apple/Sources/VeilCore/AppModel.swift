@@ -313,6 +313,10 @@ public final class AppModel: ObservableObject {
             micEnabled = false
             cameraEnabled = false
             screenSharing = false
+            if environment["VEIL_UITEST_CALL_FAILED"] == "1" {
+                callStatus = "failed"
+                callError = "The media connection dropped. Reconnecting…"
+            }
         }
     }
     #endif
