@@ -151,6 +151,7 @@ final class VeilIOSUITests: XCTestCase {
         start.press(forDuration: 0.12, thenDragTo: destination,
                     withVelocity: .slow, thenHoldForDuration: 0.08)
         XCTAssertTrue(bubble.waitForExistence(timeout: 3), "dragging dismissed the floating call")
+        Thread.sleep(forTimeInterval: 0.35)
         bubble.tap()
         let menu = app.buttons["call-menu-button"]
         XCTAssertTrue(menu.waitForExistence(timeout: 6), "call menu button missing after restore")

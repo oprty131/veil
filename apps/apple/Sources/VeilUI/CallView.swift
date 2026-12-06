@@ -721,6 +721,7 @@ struct OngoingCallBubble: View {
     @State private var center: CGPoint?
     @State private var dragOrigin: CGPoint?
     @State private var didDrag = false
+    @State private var suppressTap = false
     @State private var pulse = false
     @State private var lastRefresh = Date.distantPast
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -736,40 +737,50 @@ struct OngoingCallBubble: View {
             let bounds = screenBounds(proxy)
             let current = clamped(center ?? defaultCenter(proxy), bounds, proxy)
             HStack(spacing: 4) {
-                ZStack {
-                    Circle()
-                        .stroke(Color(hex: 0x23A55A).opacity(0.35), lineWidth: 2)
-                        .frame(width: avatarSize + 10, height: avatarSize + 10)
-                        .scaleEffect(pulse ? 1.05 : 0.98)
-                        .opacity(pulse ? 0.45 : 0.95)
-                    AvatarView(name: meUser?.displayName ?? "You", url: meUser?.avatarUrl, size: avatarSize)
-                        .overlay(Circle().stroke(Color(hex: 0x23A55A), lineWidth: 2.5))
-                        .shadow(color: .black.opacity(0.38), radius: 14, y: 5)
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Image(systemName: model.callStatus == "reconnecting" ? "wifi" : "phone.fill")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 18, height: 18)
-                                .background(
-                                    model.callStatus == "reconnecting"
-                                        ? Color(hex: 0xE0A340)
-                                        : Color(hex: 0x23A55A),
-                                    in: Circle()
-                                )
-                                .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1.5))
-                                .offset(x: 2, y: 2)
+                Button {
+                    if !suppressTap {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                            model.callMinimized = false
                         }
                     }
-                    .frame(width: avatarSize + 4, height: avatarSize + 4)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .stroke(Color(hex: 0x23A55A).opacity(0.35), lineWidth: 2)
+                            .frame(width: avatarSize + 10, height: avatarSize + 10)
+                            .scaleEffect(pulse ? 1.05 : 0.98)
+                            .opacity(pulse ? 0.45 : 0.95)
+                        AvatarView(name: meUser?.displayName ?? "You", url: meUser?.avatarUrl, size: avatarSize)
+                            .overlay(Circle().stroke(Color(hex: 0x23A55A), lineWidth: 2.5))
+                            .shadow(color: .black.opacity(0.38), radius: 14, y: 5)
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                Image(systemName: model.callStatus == "reconnecting" ? "wifi" : "phone.fill")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 18, height: 18)
+                                    .background(
+                                        model.callStatus == "reconnecting"
+                                            ? Color(hex: 0xE0A340)
+                                            : Color(hex: 0x23A55A),
+                                        in: Circle()
+                                    )
+                                    .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1.5))
+                                    .offset(x: 2, y: 2)
+                            }
+                        }
+                        .frame(width: avatarSize + 4, height: avatarSize + 4)
+                    }
+                    .frame(width: avatarSize + 8, height: avatarSize + 8)
+                    .contentShape(Circle())
                 }
-                .frame(width: avatarSize + 8, height: avatarSize + 8)
-                .contentShape(Circle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
+                .buttonStyle(.plain)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 2)
                         .onChanged { value in
+                            suppressTap = true
                             if dragOrigin == nil {
                                 dragOrigin = current
                                 didDrag = false
@@ -789,27 +800,24 @@ struct OngoingCallBubble: View {
                             let moved = didDrag
                             dragOrigin = nil
                             didDrag = false
-                            guard moved else {
+                            if moved, let point = center {
+                                let target = snapped(point, bounds, proxy)
+                                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                                    center = target
+                                }
+                            } else if !moved {
                                 withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
                                     model.callMinimized = false
                                 }
-                                return
                             }
-                            guard let point = center else { return }
-                            let target = snapped(point, bounds, proxy)
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
-                                center = target
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 180_000_000)
+                                suppressTap = false
                             }
                         }
                 )
-                .accessibilityRepresentation {
-                    Button("Return to ongoing call") {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
-                            model.callMinimized = false
-                        }
-                    }
-                    .accessibilityIdentifier("ongoing-call-bubble")
-                }
+                .accessibilityIdentifier("ongoing-call-bubble")
+                .accessibilityLabel("Return to ongoing call")
 
                 Button {
                     Task { await model.endCall() }
@@ -841,7 +849,6 @@ struct OngoingCallBubble: View {
                     model.refreshCallSummary()
                 }
             }
-            .accessibilityIdentifier("ongoing-call-cluster")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
