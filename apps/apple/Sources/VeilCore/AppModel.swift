@@ -1290,7 +1290,7 @@ public final class AppModel: ObservableObject {
         micEnabled = true
         cameraEnabled = false
         screenSharing = false
-        await callController.disconnect()
+        await callController.disconnect(notifyServer: true)
         #if os(iOS)
         if let call { CallKitManager.shared.end(callId: call.id) }
         #endif
@@ -1583,7 +1583,7 @@ public final class AppModel: ObservableObject {
         #if os(iOS)
         CallKitManager.shared.endAll()
         #endif
-        Task { await callController.disconnect() }
+        Task { await callController.disconnect(notifyServer: true) }
     }
 
     /// Pull a live room back after the process was suspended, force-quit, or
@@ -1717,7 +1717,7 @@ public final class AppModel: ObservableObject {
                 micEnabled = true
                 cameraEnabled = false
                 screenSharing = false
-                Task { await callController.disconnect() }
+                Task { await callController.disconnect(notifyServer: true) }
             }
             if incomingCall?.id == call.id { incomingCall = nil }
             if activeCall == nil && incomingCall == nil {

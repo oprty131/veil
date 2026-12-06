@@ -133,14 +133,15 @@ final class VeilIOSUITests: XCTestCase {
         menu.tap()
         XCTAssertTrue(app.staticTexts["Activities"].waitForExistence(timeout: 6), "call menu did not open")
         attach(app.screenshot(), name: "06-call-menu")
-        let scroll = app.scrollViews["call-menu-scroll"]
+        let scroll = app.descendants(matching: .any)
+            .matching(identifier: "call-menu-scroll")
+            .firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 4), "call menu is not a scroll view")
         scroll.swipeUp()
         scroll.swipeUp()
-        XCTAssertTrue(
-            app.staticTexts["For Developers"].waitForExistence(timeout: 4),
-            "call menu did not scroll to its later sections"
-        )
+        let developers = app.staticTexts["For Developers"]
+        XCTAssertTrue(developers.waitForExistence(timeout: 4), "later call-menu sections missing")
+        XCTAssertTrue(developers.isHittable, "call menu did not scroll to its later sections")
         attach(app.screenshot(), name: "07-call-menu-scrolled")
         app.terminate()
 

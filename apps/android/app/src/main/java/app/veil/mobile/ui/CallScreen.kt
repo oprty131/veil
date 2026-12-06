@@ -873,6 +873,14 @@ private fun OngoingCallBar(
             delay(1_000)
         }
     }
+    LaunchedEffect(call?.id) {
+        // Reconcile while minimized too; otherwise a missed call.state frame
+        // can leave the floating bubble on screen after the room ended.
+        while (true) {
+            delay(4_000)
+            model.refreshCallSummary()
+        }
+    }
     val peerLeft = peer != null &&
         call?.participants?.firstOrNull { it.userId == peer.id }?.state != "joined"
     Box(

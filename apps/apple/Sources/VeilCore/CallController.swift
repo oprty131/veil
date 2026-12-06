@@ -47,7 +47,10 @@ public final class CallController {
     public init() {}
 
     public func connect(model: AppModel, callId: String, mode: String, iceServers: [IceServer] = []) async {
-        await disconnect()
+        // Do not signal `leave` before `join`: those requests travel over
+        // separate tasks and a late `leave` could close the peer connection we
+        // just rebuilt. The SFU replaces an existing peer on `join`.
+        await disconnect(notifyServer: false)
         self.model = model
         self.callId = callId
         videoMode = mode == "video"
@@ -192,14 +195,14 @@ public final class CallController {
         await startCapture()
     }
 
-    public func disconnect() async {
+    public func disconnect(notifyServer: Bool = false) async {
         epoch += 1
         lastIceState.removeAll()
         iceGraceTask?.cancel()
         iceGraceTask = nil
         joinTimeout?.cancel()
         joinTimeout = nil
-        if let id = callId {
+        if notifyServer, let id = callId {
             send(["type": "leave"], callId: id)
         }
         callId = nil

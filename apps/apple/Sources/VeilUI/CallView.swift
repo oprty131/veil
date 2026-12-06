@@ -707,6 +707,7 @@ private struct CallDock: View {
 struct OngoingCallBubble: View {
     @EnvironmentObject private var model: AppModel
     @State private var now = Date()
+    @State private var lastRefresh = Date.distantPast
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var call: CallSummary? { model.activeCall }
@@ -726,7 +727,11 @@ struct OngoingCallBubble: View {
     }
     private var peerLeft: Bool {
         guard let peer else { return false }
-        return call?.participants.first(where: { $0.userId == peer.id })?.state != "joined"
+        let state = call?.participants.first(where: { $0.userId == peer.id })?.state
+        if state == "left" || state == "declined" { return true }
+        // Someone still being invited is not "gone" for the first few seconds;
+        // match the full call screen's grace period.
+        return state != "joined" && elapsed >= 10
     }
 
     var body: some View {
@@ -800,7 +805,16 @@ struct OngoingCallBubble: View {
             .padding(.trailing, 14)
             .padding(.bottom, 86)
         }
-        .onReceive(ticker) { now = $0 }
+        .onReceive(ticker) { value in
+            now = value
+            // The full call screen has its own four-second reconciliation
+            // loop; the floating bubble must keep doing that work too so a
+            // missed socket frame cannot leave it on screen forever.
+            if value.timeIntervalSince(lastRefresh) >= 4 {
+                lastRefresh = value
+                model.refreshCallSummary()
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
     }
