@@ -1412,6 +1412,7 @@ public final class AppModel: ObservableObject {
             screenSharing = true
         } catch {
             callError = error.localizedDescription
+            bumpCallRevision()
         }
     }
 

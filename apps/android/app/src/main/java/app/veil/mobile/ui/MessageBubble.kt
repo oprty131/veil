@@ -344,7 +344,9 @@ fun MessageBubble(
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.Top,
         ) {
-        if (!mine) {
+        if (mine) {
+            Spacer(Modifier.weight(1f))
+        } else {
             Avatar(sender?.displayName ?: "Member", sender?.avatarUrl, 31.dp)
             Spacer(Modifier.width(8.dp))
         }
@@ -537,6 +539,10 @@ fun MessageBubble(
                     Text(stamp, color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
                 }
             }
+        }
+        if (mine) {
+            Spacer(Modifier.width(8.dp))
+            Avatar(sender?.displayName ?: "You", sender?.avatarUrl, 31.dp)
         }
     }
     }

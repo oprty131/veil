@@ -12,6 +12,9 @@ struct ChatShellView: View {
     @State private var backOffset: CGFloat = 0
     @State private var backArmed = false
     @State private var closingConversation = false
+    /// 1 = horizontal back swipe, -1 = vertical scroll. Locked once per touch
+    /// so a later sideways drift during scrolling can never open the DM list.
+    @State private var backAxis: Int?
 
     var body: some View {
         Group {
@@ -44,16 +47,15 @@ struct ChatShellView: View {
                         guard model.selectedConversation != nil, !closingConversation else { return }
                         let dx = value.translation.width
                         let dy = value.translation.height
-                        guard dx > 6, abs(dx) > abs(dy) * 1.35 else {
-                            if backOffset != 0 {
-                                backOffset = 0
-                                backArmed = false
-                            }
-                            return
+                        if backAxis == nil, abs(dx) + abs(dy) > 13 {
+                            backAxis = dx > 0 && abs(dx) > abs(dy) * 1.3 ? 1 : -1
                         }
+                        // Vertical scroll is now permanently excluded from this
+                        // touch, even if the finger later drifts sideways.
+                        guard backAxis == 1 else { return }
                         // A little resistance near the end keeps the gesture
                         // from feeling like a hard stop on wide screens.
-                        backOffset = dx < 260 ? dx : 260 + (dx - 260) * 0.28
+                        backOffset = dx < 260 ? max(0, dx) : 260 + (dx - 260) * 0.28
                         if backOffset >= 62, !backArmed {
                             backArmed = true
                             BackHaptics.tap()
@@ -62,10 +64,14 @@ struct ChatShellView: View {
                         }
                     }
                     .onEnded { value in
-                        guard model.selectedConversation != nil, !closingConversation else { return }
+                        guard model.selectedConversation != nil, !closingConversation else {
+                            backAxis = nil
+                            return
+                        }
                         let dx = value.translation.width
                         let projected = max(dx, value.predictedEndTranslation.width * 0.72)
-                        let horizontal = dx > 0 && abs(dx) > abs(value.translation.height) * 1.2
+                        let horizontal = backAxis == 1
+                        backAxis = nil
                         if horizontal, projected > 78 || dx > 62 {
                             leaveConversation()
                         } else {
@@ -119,6 +125,7 @@ struct ChatShellView: View {
             if id == nil {
                 backOffset = 0
                 backArmed = false
+                backAxis = nil
                 closingConversation = false
             }
         }
@@ -135,6 +142,7 @@ struct ChatShellView: View {
             model.closeConversation()
             backOffset = 0
             backArmed = false
+            backAxis = nil
             closingConversation = false
         }
     }

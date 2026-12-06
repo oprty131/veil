@@ -236,8 +236,12 @@ private fun CallStage(
     val tracks = model.videoTracks()
     val revision = model.callRevision
     val call = model.activeCall
-    val peer = model.selectedConversation?.peer(model.me)
-    val title = peer?.displayName ?: "Veil call"
+    // The user may have opened another DM after minimizing; the call UI must
+    // keep using the room's own conversation.
+    val conversation = model.conversations.firstOrNull { it.id == call?.conversationId }
+        ?: model.selectedConversation
+    val peer = conversation?.peer(model.me)
+    val title = conversation?.displayTitle(model.me) ?: "Veil call"
     val connected = model.callStatus == "connected"
     var elapsed by remember(call?.id) { mutableStateOf(0L) }
     val myId = model.me
@@ -245,7 +249,7 @@ private fun CallStage(
     val remoteJoined = remote?.state == "joined"
     val participantCount = call?.participants?.count { it.state == "joined" }
         ?.takeIf { it > 0 }
-        ?: (model.selectedConversation?.members?.size ?: 2)
+        ?: (conversation?.members?.size ?: 2)
     LaunchedEffect(call?.id, connected) {
         if (call != null && connected) {
             while (true) {
@@ -371,7 +375,10 @@ private fun CallStageLayout(
     // the invite has sat unanswered for a few seconds the room becomes the
     // calmer "you're alone in this call" surface, but the call stays open so
     // the other person can still walk in.
-    val waitingLong = connected && !remoteJoined && remoteState != null && elapsedSeconds >= 12
+    val waitingLong = connected && !remoteJoined && (
+        remoteState == "left" || remoteState == "declined" ||
+            (remoteState != null && elapsedSeconds >= 12)
+        )
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(0.dp)
     // Never animate the scaffold peek to zero: Material3 can briefly produce
     // negative content padding while collapsing a bottom sheet, which crashed
@@ -866,50 +873,56 @@ private fun OngoingCallBar(
             delay(1_000)
         }
     }
+    val peerLeft = peer != null &&
+        call?.participants?.firstOrNull { it.userId == peer.id }?.state != "joined"
     Box(
         modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding(),
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = Alignment.BottomEnd,
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 70.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp)
+                .padding(bottom = 82.dp)
+                .clip(RoundedCornerShape(50))
                 .background(DiscordCard)
                 .clickable(onClick = onRestore)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(DiscordGreen.copy(alpha = 0.14f)),
+                Modifier
+                    .size(46.dp)
+                    .border(2.dp, DiscordGreen, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.Outlined.Call,
-                    contentDescription = null,
-                    tint = DiscordGreen,
-                    modifier = Modifier.size(21.dp),
+                Avatar(
+                    model.currentUser?.displayName ?: "You",
+                    model.currentUser?.avatarUrl,
+                    42.dp,
                 )
             }
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Ongoing Call", color = DiscordText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(formatCallDuration(elapsed), color = DiscordMuted, fontSize = 11.sp)
+            Spacer(Modifier.width(9.dp))
+            Column {
+                Text("Ongoing Call", color = DiscordText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        peerLeft -> "You're alone · Tap to return"
+                        else -> formatCallDuration(elapsed) + " · Tap to return"
+                    },
+                    color = DiscordMuted,
+                    fontSize = 10.sp,
+                )
             }
-            if (peer != null) {
-                Avatar(peer.displayName, peer.avatarUrl, 34.dp)
-                Spacer(Modifier.width(8.dp))
-            }
+            Spacer(Modifier.width(9.dp))
             Box(
                 Modifier
-                    .size(34.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(DiscordRed)
                     .clickable(onClick = onEnd),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Close, contentDescription = "End call", tint = DiscordMuted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(19.dp))
             }
         }
     }

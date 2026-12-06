@@ -449,6 +449,8 @@ struct ReplySwipeModifier: ViewModifier {
 
     @State private var drag: CGFloat = 0
     @State private var armed = false
+    /// 1 = horizontal reply swipe, -1 = vertical scroll. Locked per touch.
+    @State private var axis: Int?
     private let threshold: CGFloat = 54
 
     @ViewBuilder
@@ -474,8 +476,11 @@ struct ReplySwipeModifier: ViewModifier {
                     DragGesture(minimumDistance: 12)
                         .onChanged { value in
                             let dx = -value.translation.width
-                            guard dx > 0,
-                                  abs(value.translation.width) > abs(value.translation.height) * 1.25 else {
+                            let dy = abs(value.translation.height)
+                            if axis == nil, abs(dx) + dy > 10 {
+                                axis = dx > 0 && dx > dy * 1.25 ? 1 : -1
+                            }
+                            guard axis == 1 else {
                                 if drag != 0 {
                                     drag = 0
                                     armed = false
@@ -496,8 +501,8 @@ struct ReplySwipeModifier: ViewModifier {
                         .onEnded { value in
                             let dx = -value.translation.width
                             let projected = -value.predictedEndTranslation.width
-                            let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.2
-                            let shouldReply = horizontal && (dx > 48 || projected > 86)
+                            let shouldReply = axis == 1 && (dx > 48 || projected > 86)
+                            axis = nil
                             if shouldReply {
                                 if !armed { ReplyHaptics.tap() }
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {

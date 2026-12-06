@@ -547,6 +547,21 @@ test("calls: start, accept, SFU signaling, end", async () => {
     "a call log waits for the last participant",
   );
 
+  // Starting again while the other person is still in the room rejoins the
+  // same call instead of creating a duplicate or connecting as `left`.
+  const rejoined = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "video" },
+  });
+  assert.equal(rejoined.id, call.id, "starting again rejoins the open room");
+  assert.equal(rejoined.status, "active");
+  assert.equal(
+    rejoined.participants.find((p: any) => p.userId === alice.user.id)?.state,
+    "joined",
+  );
+  const leftAgain = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
+  assert.equal(leftAgain.status, "active");
+
   const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: bob.accessToken });
   assert.equal(ended.status, "ended");
   const history = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
