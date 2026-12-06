@@ -28,6 +28,9 @@ struct MessageRow: View {
     }
 
     private var alignment: HorizontalAlignment { mine ? .trailing : .leading }
+    /// Media cards have a fixed Discord-like width; leave them enough room on
+    /// a phone instead of squeezing the 306 pt card behind a 44 pt spacer.
+    private var minSpacer: CGFloat { message.attachments.isEmpty ? 44 : 8 }
 
     var body: some View {
         if message.type == "call" && !deleted {
@@ -35,7 +38,7 @@ struct MessageRow: View {
         } else {
         HStack(alignment: .bottom, spacing: 8) {
             if mine {
-                Spacer(minLength: 44)
+                Spacer(minLength: minSpacer)
             } else {
                 AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
             }
@@ -92,7 +95,7 @@ struct MessageRow: View {
             if mine {
                 AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
             } else {
-                Spacer(minLength: 44)
+                Spacer(minLength: minSpacer)
             }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)

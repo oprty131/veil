@@ -1592,6 +1592,9 @@ public final class AppModel: ObservableObject {
         guard activeCall == nil, incomingCall == nil else { return }
         guard let call = calls.first(where: { call in
             let state = call.participants.first(where: { $0.userId == me })?.state
+            if call.status == "ringing", call.initiatorId != me {
+                return state == "invited"
+            }
             return state == "joined" || (call.status == "ringing" && call.initiatorId == me)
         }) else { return }
         if call.status == "ringing", call.initiatorId != me {
@@ -1642,8 +1645,12 @@ public final class AppModel: ObservableObject {
         )
         #endif
         incomingRingTask?.cancel()
+        // A call restored from a relaunch may already be most of the way
+        // through its 35-second ring window. Only wait the remainder.
+        let created = ISO8601DateFormatter().date(from: call.createdAt) ?? Date()
+        let remaining = max(0, 35 - Date().timeIntervalSince(created))
         incomingRingTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 35_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.incomingCall?.id == call.id else { return }
