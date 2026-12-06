@@ -775,6 +775,7 @@ private fun CallStageLayout(
                                     joined = remoteJoined || remoteTracks.isNotEmpty(),
                                     isSelf = false,
                                     micEnabled = true,
+                                    subtitle = if (remoteJoined) "In call" else null,
                                     onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                 )
@@ -1055,6 +1056,7 @@ private fun ParticipantTile(
     joined: Boolean,
     isSelf: Boolean,
     micEnabled: Boolean,
+    subtitle: String? = null,
     onTap: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -1119,6 +1121,15 @@ private fun ParticipantTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (subtitle != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    subtitle,
+                    color = DiscordMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

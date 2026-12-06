@@ -1452,6 +1452,9 @@ public final class AppModel: ObservableObject {
     /// Refresh participant states so a missed `call.state` frame cannot make
     /// the caller think the other person never joined (or never left).
     public func refreshCallSummary() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
+        #endif
         guard let core, let id = activeCall?.id else { return }
         Task {
             do {
@@ -1594,6 +1597,9 @@ public final class AppModel: ObservableObject {
     /// relaunched. This is what makes "reconnect" possible without placing a
     /// brand new call.
     public func restoreActiveCall() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
+        #endif
         guard phase == .ready, session != nil, activeCall == nil, incomingCall == nil,
               !restoringCall, let core else { return }
         restoringCall = true
@@ -1626,6 +1632,9 @@ public final class AppModel: ObservableObject {
     /// Called when the app becomes active again. A suspended socket/ICE session
     /// can come back to a stale UI; reconcile first, then revive media.
     public func appBecameActive() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
+        #endif
         guard phase == .ready, session != nil else { return }
         if activeCall != nil {
             refreshCallSummary()
