@@ -117,8 +117,12 @@ public final class CallKitManager: NSObject, CXProviderDelegate {
         // the fixture before the screenshot is taken.
         if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
         #endif
+        // A provider reset only invalidates CallKit's local UUID map. The
+        // backend call and WebRTC media may still be healthy, so reconcile
+        // instead of tearing the in-app call down. If the room really ended,
+        // refreshCallSummary/appBecameActive will dismiss it.
         Task { @MainActor [weak self] in
-            self?.model?.resetCallState()
+            self?.model?.appBecameActive()
         }
     }
 
