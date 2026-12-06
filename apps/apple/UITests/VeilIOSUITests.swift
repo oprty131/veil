@@ -136,11 +136,13 @@ final class VeilIOSUITests: XCTestCase {
         let minimize = app.buttons["call-minimize-button"]
         XCTAssertTrue(minimize.waitForExistence(timeout: 5), "call minimize button missing")
         minimize.tap()
-        let bubble = app.buttons["ongoing-call-bubble"]
-        XCTAssertTrue(bubble.waitForExistence(timeout: 6), "floating ongoing-call bubble missing")
         XCTAssertTrue(app.staticTexts["Call ongoing"].waitForExistence(timeout: 4),
                       "the conversation did not show a live call status")
         attach(app.screenshot(), name: "05-ongoing-call")
+        let bubble = app.descendants(matching: .any)
+            .matching(identifier: "ongoing-call-bubble")
+            .firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 6), "floating ongoing-call bubble missing")
 
         // Drag it across the screen; it must remain present, snap back inside
         // the safe area, and still restore the call on tap.
