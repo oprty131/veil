@@ -426,7 +426,6 @@ struct ReplySwipeModifier: ViewModifier {
 
     @State private var drag: CGFloat = 0
     @State private var armed = false
-    @State private var sounded = false
     /// 1 = horizontal reply swipe, -1 = vertical scroll. Locked per touch.
     @State private var axis: Int?
     private let threshold: CGFloat = 44
@@ -474,12 +473,8 @@ struct ReplySwipeModifier: ViewModifier {
                             // still answers the finger without sliding away.
                             let eased = dx < 64 ? dx : 64 + (dx - 64) * 0.24
                             drag = min(max(0, eased), 104)
-                            if drag >= threshold, !armed {
+                            if drag >= threshold {
                                 armed = true
-                                if !sounded {
-                                    sounded = true
-                                    InteractionSounds.replyActivated()
-                                }
                             } else if drag < threshold - 10 {
                                 armed = false
                             }
@@ -489,8 +484,8 @@ struct ReplySwipeModifier: ViewModifier {
                             let projected = value.predictedEndTranslation.width * sign
                             let shouldReply = axis == 1 && (dx > 38 || projected > 72)
                             axis = nil
-                            sounded = false
                             if shouldReply {
+                                InteractionSounds.replyActivated()
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {
                                     drag = 58
                                 }

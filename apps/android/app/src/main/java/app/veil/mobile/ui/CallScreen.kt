@@ -928,7 +928,7 @@ private fun OngoingCallBar(
         val maxH = with(density) { maxHeight.toPx() }
         val marginX = with(density) { 14.dp.toPx() }
         val topLimit = with(density) { 74.dp.toPx() } + clusterH / 2
-        val bottomLimit = maxH - with(density) { 84.dp.toPx() } - clusterH / 2
+        val bottomLimit = maxH - with(density) { 176.dp.toPx() } - clusterH / 2
         val defaultCenter = Offset(
             x = maxW - marginX - clusterW / 2,
             y = bottomLimit.coerceAtLeast(topLimit),

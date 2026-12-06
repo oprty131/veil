@@ -802,14 +802,13 @@ struct OngoingCallBubble: View {
                             }
                         }
                 )
-                .accessibilityElement()
-                .accessibilityLabel("Return to ongoing call")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("ongoing-call-bubble")
-                .accessibilityAction {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
-                        model.callMinimized = false
+                .accessibilityRepresentation {
+                    Button("Return to ongoing call") {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                            model.callMinimized = false
+                        }
                     }
+                    .accessibilityIdentifier("ongoing-call-bubble")
                 }
 
                 Button {
@@ -850,7 +849,7 @@ struct OngoingCallBubble: View {
     private func defaultCenter(_ proxy: GeometryProxy) -> CGPoint {
         CGPoint(
             x: proxy.size.width - clusterSize.width / 2 - 12 - proxy.safeAreaInsets.trailing,
-            y: proxy.size.height - clusterSize.height / 2 - proxy.safeAreaInsets.bottom - 88
+            y: proxy.size.height - clusterSize.height / 2 - proxy.safeAreaInsets.bottom - 170
         )
     }
 
@@ -858,7 +857,7 @@ struct OngoingCallBubble: View {
         // Keep the floating avatar clear of the status bar/header and the
         // composer, even when the user drags it to an extreme.
         let top = proxy.safeAreaInsets.top + 62
-        let bottom = proxy.size.height - proxy.safeAreaInsets.bottom - 88
+        let bottom = proxy.size.height - proxy.safeAreaInsets.bottom - 168
         let left = proxy.safeAreaInsets.leading + 10
         let right = proxy.size.width - proxy.safeAreaInsets.trailing - 10
         return CGRect(x: left, y: top, width: max(1, right - left), height: max(1, bottom - top))

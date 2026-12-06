@@ -305,7 +305,6 @@ fun MessageBubble(
     var swipe by remember(message.id) { mutableStateOf(0f) }
     var swipeDragging by remember(message.id) { mutableStateOf(false) }
     var swipeArmed by remember(message.id) { mutableStateOf(false) }
-    var swipeSounded by remember(message.id) { mutableStateOf(false) }
     val replyDirection = if (mine) -1f else 1f
     val swipeOffset by androidx.compose.animation.core.animateFloatAsState(
         targetValue = swipe * replyDirection,
@@ -369,19 +368,19 @@ fun MessageBubble(
                         onDragStart = {
                             swipeDragging = true
                             swipeArmed = false
-                            swipeSounded = false
                         },
                         onDragEnd = {
-                            if (swipe >= swipeTrigger) model.reply(message)
+                            if (swipe >= swipeTrigger) {
+                                runCatching { SoundEffects.replyActivated(context) }
+                                model.reply(message)
+                            }
                             swipeDragging = false
                             swipeArmed = false
-                            swipeSounded = false
                             swipe = 0f
                         },
                         onDragCancel = {
                             swipeDragging = false
                             swipeArmed = false
-                            swipeSounded = false
                             swipe = 0f
                         },
                     ) { change, amount ->
@@ -390,12 +389,8 @@ fun MessageBubble(
                         val next = (swipe + amount * replyDirection).coerceIn(0f, swipeLimit)
                         if (next > 0f) {
                             swipe = next
-                            if (next >= swipeTrigger && !swipeArmed) {
+                            if (next >= swipeTrigger) {
                                 swipeArmed = true
-                                if (!swipeSounded) {
-                                    swipeSounded = true
-                                    runCatching { SoundEffects.replyActivated(context) }
-                                }
                             } else if (next < swipeTrigger - 8f) {
                                 swipeArmed = false
                             }
