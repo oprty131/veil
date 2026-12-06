@@ -134,9 +134,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", true))
         private set
-    /** "trailing" = swipe left to reply, "leading" = swipe right. */
-    var replyDirection by mutableStateOf(settings.getString("reply.direction", "trailing") ?: "trailing")
-        private set
     /** Optional ntfy/Bark URL that works even when Android kills the process. */
     var pushRelay by mutableStateOf(settings.getString("push.relay", "").orEmpty())
         private set
@@ -183,10 +180,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var callRevision by mutableStateOf(0)
         private set
+    var callMinimized by mutableStateOf(false)
     var inAppBanner by mutableStateOf<InAppBanner?>(null)
         private set
     private var bannerJob: Job? = null
     private var incomingTimeoutJob: Job? = null
+    private var callReconnectJob: Job? = null
+    private var callReconnectAttempts = 0
+    private var soundCallId: String? = null
+    private var knownJoinedCallUsers: Set<String> = emptySet()
     val callEglContext: EglBase.Context? get() = callManager?.eglContext
 
     val currentUser: User? get() = session?.user
@@ -198,7 +200,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // Create the high-importance channels before Android/FCM needs them,
         // otherwise FCM falls back to a low-importance channel and the first
         // message never produces a heads-up banner.
-        runCatching { MessageSounds.preload(getApplication<Application>()) }
+        runCatching { SoundEffects.preload(getApplication<Application>()) }
         runCatching {
             ensureChannel("messages-v2", "Messages", true)
             ensureChannel("messages-v2-silent", "Messages", false)
@@ -237,15 +239,25 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             },
             onStatus = { status, message ->
                 if (activeCall != null) {
-                    callStatus = status
-                    if (message != null) callError = message
-                    callRevision++
-                    if (status == "disconnected") {
-                        viewModelScope.launch {
-                            delay(1600)
-                            if (callStatus == "disconnected") clearCallState()
+                    when (status) {
+                        "connected" -> {
+                            callReconnectJob?.cancel()
+                            callReconnectJob = null
+                            callReconnectAttempts = 0
+                            callError = null
+                            callStatus = "connected"
+                        }
+                        "reconnecting", "disconnected", "failed" -> {
+                            callStatus = "reconnecting"
+                            if (message != null) callError = message
+                            scheduleCallReconnect()
+                        }
+                        else -> {
+                            callStatus = status
+                            if (message != null) callError = message
                         }
                     }
+                    callRevision++
                 }
             },
             // WebRTC calls this from its signaling thread; Compose state
@@ -383,10 +395,42 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (phase != Phase.Ready || session == null || activeCall != null || incomingCall != null) return
         viewModelScope.launch {
             val calls = runCatching { call<List<Call>>("call.active") }.getOrNull() ?: return@launch
+            val myId = me ?: return@launch
+            val ongoing = calls.firstOrNull { candidate ->
+                candidate.participants.any { it.userId == myId && it.state == "joined" } &&
+                    (candidate.status == "active" || candidate.initiatorId == myId)
+            }
+            if (ongoing != null) {
+                if (activeCall == null && incomingCall == null && callStatus == "idle") {
+                    activeCall = ongoing
+                    callMinimized = false
+                    callStatus = "connecting"
+                    callRevision++
+                    maybePlayJoinSound(ongoing)
+                    CallService.start(
+                        getApplication(),
+                        conversations.firstOrNull { it.id == ongoing.conversationId }?.displayTitle(myId) ?: "Veil call",
+                        ongoing.mode == "video",
+                    )
+                    runCatching {
+                        val servers = iceServersFor(ongoing.id)
+                        val manager = ensureCallManager()
+                        manager.prepare()
+                        withContext(manager.dispatcher) {
+                            manager.connect(ongoing.id, ongoing.mode == "video", servers, notifyServer = false)
+                        }
+                    }.onFailure {
+                        callError = messageOf(it)
+                        callStatus = "reconnecting"
+                        scheduleCallReconnect()
+                    }
+                }
+                return@launch
+            }
             val mine = calls.firstOrNull { candidate ->
                 candidate.status == "ringing" &&
-                    candidate.initiatorId != me &&
-                    candidate.participants.any { it.userId == me && it.state == "invited" }
+                    candidate.initiatorId != myId &&
+                    candidate.participants.any { it.userId == myId && it.state == "invited" }
             } ?: return@launch
             if (activeCall == null && incomingCall == null && callStatus == "idle") {
                 incomingCall = mine
@@ -455,6 +499,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             runCatching { call<Call>("call.get", mapOf("id" to id)) }.onSuccess { updated ->
                 if (activeCall?.id == id) {
                     activeCall = updated
+                    maybePlayJoinSound(updated)
                     callRevision++
                 }
             }
@@ -567,7 +612,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         )
         draft = ""
         insert(optimistic)
-        runCatching { MessageSounds.sent(getApplication<Application>()) }
         viewModelScope.launch {
             sendText(text, id, clientId, optimistic, target?.id, attachmentTarget)
         }
@@ -685,7 +729,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         this.replyingTo = null
         this.replyingAttachmentId = null
         insert(optimistic)
-        runCatching { MessageSounds.sent(getApplication<Application>()) }
 
         val pending = PendingSend(clientId, conversationId, caption.trim(), replyTo?.id, attachmentTarget)
         pendingSends[clientId] = pending
@@ -944,8 +987,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             } ?: throw IllegalStateException("Upload timed out. Try again.")
             insert(message)
             markRead(conversationId)
-            runCatching { MessageSounds.sent(getApplication<Application>()) }
-            true
+                true
         } catch (failure: Throwable) {
             error = messageOf(failure)
             false
@@ -1048,12 +1090,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun changePhoneCalls(enabled: Boolean) {
         settings.edit().putBoolean("phone.calls", enabled).apply()
         phoneCalls = enabled
-    }
-
-    fun changeReplyDirection(value: String) {
-        val normalized = if (value == "leading") "leading" else "trailing"
-        settings.edit().putString("reply.direction", normalized).apply()
-        replyDirection = normalized
     }
 
     fun changePushRelay(value: String) {
@@ -1368,6 +1404,70 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun cancelVoiceRecording(): File? = stopVoiceRecording(false)
 
 
+    private fun scheduleCallReconnect() {
+        if (activeCall == null || callReconnectJob != null) return
+        if (callReconnectAttempts >= 3) {
+            callStatus = "failed"
+            return
+        }
+        val attempt = callReconnectAttempts
+        val delayMs = if (callStatus == "reconnecting" && attempt == 0) 3_500L else 1_200L * (attempt + 1)
+        callReconnectAttempts += 1
+        callReconnectJob = viewModelScope.launch {
+            delay(delayMs)
+            callReconnectJob = null
+            if (activeCall == null) return@launch
+            reconnectCall()
+        }
+    }
+
+    private fun reconnectCall() {
+        val call = activeCall ?: return
+        viewModelScope.launch {
+            try {
+                callStatus = "reconnecting"
+                callError = null
+                callRevision++
+                val servers = iceServersFor(call.id)
+                val manager = ensureCallManager()
+                manager.prepare()
+                withContext(manager.dispatcher) {
+                    manager.connect(call.id, call.mode == "video", servers, notifyServer = false)
+                }
+            } catch (failure: Throwable) {
+                callError = messageOf(failure)
+                callStatus = "reconnecting"
+                scheduleCallReconnect()
+            }
+        }
+    }
+
+    fun retryCall() {
+        callReconnectJob?.cancel()
+        callReconnectJob = null
+        callReconnectAttempts = 0
+        callStatus = "reconnecting"
+        reconnectCall()
+    }
+
+    private fun maybePlayJoinSound(call: Call?) {
+        if (call == null) {
+            soundCallId = null
+            knownJoinedCallUsers = emptySet()
+            return
+        }
+        if (soundCallId != call.id) {
+            soundCallId = call.id
+            knownJoinedCallUsers = emptySet()
+        }
+        val joined = call.participants.filter { it.state == "joined" }.map { it.userId }.toSet()
+        val newcomers = joined - knownJoinedCallUsers
+        knownJoinedCallUsers = joined
+        if (call.status == "active" && newcomers.isNotEmpty()) {
+            runCatching { SoundEffects.callJoined(getApplication<Application>()) }
+        }
+    }
+
     fun startCall(mode: String) {
         val conversation = selectedConversation ?: return
         if (activeCall != null || callStatus != "idle") return
@@ -1398,6 +1498,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     mapOf("conversationId" to conversation.id, "mode" to mode),
                 )
                 activeCall = call
+                callMinimized = false
+                maybePlayJoinSound(call)
                 callRevision++
                 CallService.start(
                     getApplication(),
@@ -1423,13 +1525,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     manager.connect(call.id, call.mode == "video", servers)
                 }
             }.onFailure { failure ->
-                callError = messageOf(failure)
-                callStatus = "failed"
-                activeCall?.let { current ->
-                    viewModelScope.launch { runCatching { call<Call>("call.end", mapOf("id" to current.id)) } }
+                val message = messageOf(failure)
+                callError = message
+                if (activeCall != null) {
+                    callStatus = "reconnecting"
+                    scheduleCallReconnect()
+                } else {
+                    callStatus = "idle"
+                    error = message
+                    callManager?.disconnect(notifyServer = false)
+                    CallService.stop(getApplication())
                 }
-                callManager?.disconnect()
-                CallService.stop(getApplication())
             }
         }
     }
@@ -1457,6 +1563,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val accepted = call<Call>("call.accept", mapOf("id" to call.id))
                 incomingCall = null
                 activeCall = accepted
+                callMinimized = false
+                maybePlayJoinSound(accepted)
                 callRevision++
                 CallService.start(
                     getApplication(),
@@ -1473,9 +1581,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     manager.connect(accepted.id, accepted.mode == "video", servers)
                 }
             }.onFailure { failure ->
-                callError = messageOf(failure)
-                callStatus = "failed"
-                incomingCall = null
+                val message = messageOf(failure)
+                callError = message
+                if (activeCall != null) {
+                    callStatus = "reconnecting"
+                    scheduleCallReconnect()
+                } else {
+                    callStatus = "idle"
+                    incomingCall = null
+                    error = message
+                }
             }
         }
     }
@@ -1588,6 +1703,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun videoTracks(): List<CallManager.RemoteVideo> = callManager?.remoteVideos ?: emptyList()
 
+    fun hasRemoteAudio(): Boolean = callManager?.hasRemoteAudio == true
+
     fun localCameraTrack(): VideoTrack? = callManager?.localVideo
 
     private fun cancelCallNotification(callId: String) {
@@ -1596,6 +1713,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun clearCallState() {
         incomingTimeoutJob?.cancel()
+        callReconnectJob?.cancel()
+        callReconnectJob = null
+        callReconnectAttempts = 0
+        maybePlayJoinSound(null)
         activeCall?.let { cancelCallNotification(it.id) }
         incomingCall?.let { cancelCallNotification(it.id) }
         CallService.stop(getApplication())
@@ -1604,6 +1725,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         incomingCall = null
         callStatus = "idle"
         callError = null
+        callMinimized = false
         micEnabled = true
         cameraEnabled = false
         screenSharing = false
@@ -1689,10 +1811,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (user != null) applyProfile(user)
             }
             "call.ring" -> decode<CallFrame>(data)?.call?.let { call ->
+                // A deliberate re-invite into the same still-running room must
+                // ring even if this device declined that room earlier.
+                if (call.status == "ringing" &&
+                    call.participants.firstOrNull { it.userId == me }?.state == "invited"
+                ) {
+                    ignoredCallIds.remove(call.id)
+                }
                 if (call.id in ignoredCallIds) return@let
                 if (call.initiatorId != me && call.status == "ringing" && activeCall == null) {
                     incomingCall = call
                     callStatus = "ringing"
+                    callMinimized = false
                     callRevision++
                     scheduleIncomingTimeout(call.id)
                 }
@@ -1704,6 +1834,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     if (call.status == "ended" || call.status == "declined" || call.status == "missed") {
                         clearCallState()
                     } else {
+                        maybePlayJoinSound(call)
                         callRevision++
                     }
                 } else if (incomingCall?.id == call.id) {
@@ -1768,6 +1899,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             "realtime.connected" -> {
                 realtimeConnected = true
                 refreshConversations()
+                if (activeCall != null) {
+                    refreshCallSummary()
+                    if (callStatus == "reconnecting" || callStatus == "failed") retryCall()
+                } else if (incomingCall == null) {
+                    refreshActiveCall()
+                }
             }
             "realtime.disconnected" -> {
                 onlineUserIds = emptySet()

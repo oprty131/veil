@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -25,6 +26,15 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +66,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
@@ -73,6 +84,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.StopScreenShare
@@ -160,9 +172,14 @@ fun CallOverlay(model: AppModel) {
         if (result.resultCode == Activity.RESULT_OK) model.toggleScreenShare(result.data)
     }
     var pendingAccept by remember { mutableStateOf<app.veil.mobile.core.Call?>(null) }
-    var minimized by remember { mutableStateOf(false) }
+    var bubbleCenter by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     val openCall = model.activeCall
-    LaunchedEffect(openCall?.id) { if (openCall == null) minimized = false }
+    LaunchedEffect(openCall?.id) {
+        if (openCall == null) {
+            model.callMinimized = false
+            bubbleCenter = null
+        }
+    }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val target = pendingAccept
         pendingAccept = null
@@ -191,17 +208,17 @@ fun CallOverlay(model: AppModel) {
         activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
         onDispose { activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE }
     }
-    if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "disconnected", "failed", "ending")) {
-        if (minimized) {
+    if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "failed", "ending")) {
+        if (model.callMinimized && call != null) {
             OngoingCallBar(
                 model = model,
-                onRestore = { minimized = false },
-                onEnd = {
-                    minimized = false
-                    model.endCall()
-                },
+                initialCenter = bubbleCenter,
+                onCenterChanged = { bubbleCenter = it },
+                onRestore = { model.callMinimized = false },
+                onEnd = { model.endCall() },
             )
         } else {
+            BackHandler(enabled = call != null) { model.callMinimized = true }
             Box(Modifier.fillMaxSize().background(Color(0xFF07060B))) {
                 CallStage(
                     model = model,
@@ -209,9 +226,9 @@ fun CallOverlay(model: AppModel) {
                         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                         projection.launch(manager.createScreenCaptureIntent())
                     },
-                    onMinimize = { minimized = true },
+                    onMinimize = { model.callMinimized = true },
                     onOpenChat = {
-                        minimized = true
+                        model.callMinimized = true
                         model.activeCall?.conversationId?.let { model.openConversation(it) }
                     },
                 )
@@ -247,6 +264,7 @@ private fun CallStage(
     val myId = model.me
     val remote = call?.participants?.firstOrNull { it.userId != myId }
     val remoteJoined = remote?.state == "joined"
+    val remoteMediaJoined = remoteJoined && (tracks.isNotEmpty() || model.hasRemoteAudio())
     val participantCount = call?.participants?.count { it.state == "joined" }
         ?.takeIf { it > 0 }
         ?: (conversation?.members?.size ?: 2)
@@ -306,9 +324,11 @@ private fun CallStage(
             if (model.screenSharing) model.toggleScreenShare(null) else onProjection()
         },
         onEndCall = { model.endCall() },
+        onRetry = { model.retryCall() },
         onMinimize = onMinimize,
         onOpenChat = onOpenChat,
         remoteJoined = remoteJoined,
+        remoteMediaJoined = remoteMediaJoined,
         remoteState = remote?.state,
         participantCount = participantCount,
     )
@@ -340,9 +360,11 @@ private fun CallStageLayout(
     onSwitchCamera: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onEndCall: () -> Unit,
+    onRetry: () -> Unit = {},
     onMinimize: () -> Unit = {},
     onOpenChat: () -> Unit = {},
     remoteJoined: Boolean = false,
+    remoteMediaJoined: Boolean = remoteJoined,
     remoteState: String? = null,
     participantCount: Int = 2,
     initialExpanded: Boolean = false,
@@ -376,7 +398,7 @@ private fun CallStageLayout(
     // calmer "you're alone in this call" surface, but the call stays open so
     // the other person can still walk in.
     val waitingLong = connected && !remoteJoined && (
-        remoteState == "left" || remoteState == "declined" ||
+        remoteState == "left" || remoteState == "declined" || remoteState == "missed" ||
             (remoteState != null && elapsedSeconds >= 12)
         )
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(0.dp)
@@ -657,6 +679,34 @@ private fun CallStageLayout(
                         else onMinimize()
                     },
                 )
+                if (callStatus == "reconnecting" || callStatus == "failed") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (callStatus == "failed") Color(0xFFF23F43).copy(alpha = 0.14f)
+                                else Color(0xFF5865F2).copy(alpha = 0.14f),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            callError ?: "Reconnecting…",
+                            color = if (callStatus == "failed") Color(0xFFFF9AA6) else DiscordMuted,
+                            fontSize = 10.sp,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRetry) {
+                            Text("Retry", color = Color(0xFFAAB4FF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        TextButton(onClick = onEndCall) {
+                            Text("Leave", color = Color(0xFFFF9AA6), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 AnimatedVisibility(visible = screenSharing) {
                     Box(
                         Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -772,10 +822,9 @@ private fun CallStageLayout(
                                     videoTrack = remoteCamera?.track,
                                     eglContext = eglContext,
                                     revision = revision,
-                                    joined = remoteJoined || remoteTracks.isNotEmpty(),
+                                    joined = remoteMediaJoined || remoteTracks.isNotEmpty(),
                                     isSelf = false,
                                     micEnabled = true,
-                                    subtitle = if (remoteJoined) "In call" else null,
                                     onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                 )
@@ -808,7 +857,7 @@ private fun CallStageLayout(
                         )
                     }
                 }
-                if (callError != null) {
+                if (callError != null && callStatus != "reconnecting" && callStatus != "failed") {
                     Text(
                         callError,
                         color = Color(0xFFFF9AA6),
@@ -857,81 +906,137 @@ private val CallBackdrop = Color(0xFF0E0F12)
 @Composable
 private fun OngoingCallBar(
     model: AppModel,
+    initialCenter: Offset?,
+    onCenterChanged: (Offset) -> Unit,
     onRestore: () -> Unit,
     onEnd: () -> Unit,
 ) {
-    val call = model.activeCall
-    val conversation = model.conversations.firstOrNull { it.id == call?.conversationId }
-    val peer = conversation?.peer(model.me)
-    var elapsed by remember(call?.id) { mutableStateOf(0L) }
-    LaunchedEffect(call?.id, call?.startedAt, call?.createdAt) {
-        val stamp = call?.startedAt ?: call?.createdAt ?: return@LaunchedEffect
-        while (true) {
-            elapsed = runCatching {
-                java.time.Duration.between(java.time.Instant.parse(stamp), java.time.Instant.now()).seconds
-                    .coerceAtLeast(0L)
-            }.getOrDefault(0L)
-            delay(1_000)
-        }
-    }
-    LaunchedEffect(call?.id) {
-        // Reconcile while minimized too; otherwise a missed call.state frame
-        // can leave the floating bubble on screen after the room ended.
+    val call = model.activeCall ?: return
+    val density = LocalDensity.current
+    LaunchedEffect(call.id) {
         while (true) {
             delay(4_000)
             model.refreshCallSummary()
         }
     }
-    val peerLeft = peer != null &&
-        call?.participants?.firstOrNull { it.userId == peer.id }?.state != "joined"
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding(),
-        contentAlignment = Alignment.BottomEnd,
     ) {
-        Row(
+        val clusterW = with(density) { 96.dp.toPx() }
+        val clusterH = with(density) { 60.dp.toPx() }
+        val maxW = with(density) { maxWidth.toPx() }
+        val maxH = with(density) { maxHeight.toPx() }
+        val marginX = with(density) { 14.dp.toPx() }
+        val topLimit = with(density) { 74.dp.toPx() } + clusterH / 2
+        val bottomLimit = maxH - with(density) { 84.dp.toPx() } - clusterH / 2
+        val defaultCenter = Offset(
+            x = maxW - marginX - clusterW / 2,
+            y = bottomLimit.coerceAtLeast(topLimit),
+        )
+        fun clamp(value: Offset): Offset = Offset(
+            x = value.x.coerceIn(marginX + clusterW / 2, (maxW - marginX - clusterW / 2).coerceAtLeast(marginX + clusterW / 2)),
+            y = value.y.coerceIn(topLimit, bottomLimit.coerceAtLeast(topLimit)),
+        )
+        var center by remember(call.id) { mutableStateOf(clamp(initialCenter ?: defaultCenter)) }
+        var dragging by remember { mutableStateOf(false) }
+        var dragDistance by remember { mutableStateOf(0f) }
+        LaunchedEffect(maxW, maxH) {
+            center = clamp(center)
+            onCenterChanged(center)
+        }
+        val rendered by animateOffsetAsState(
+            targetValue = center,
+            animationSpec = if (dragging) snap() else spring(dampingRatio = 0.82f, stiffness = 420f),
+            label = "floating-call-position",
+        )
+        Box(
             modifier = Modifier
-                .padding(horizontal = 14.dp)
-                .padding(bottom = 82.dp)
-                .clip(RoundedCornerShape(50))
-                .background(DiscordCard)
-                .clickable(onClick = onRestore)
-                .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .offset {
+                    IntOffset(
+                        (rendered.x - clusterW / 2).roundToInt(),
+                        (rendered.y - clusterH / 2).roundToInt(),
+                    )
+                }
+                .width(96.dp)
+                .height(60.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Box(
-                Modifier
-                    .size(46.dp)
-                    .border(2.dp, DiscordGreen, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Avatar(
-                    model.currentUser?.displayName ?: "You",
-                    model.currentUser?.avatarUrl,
-                    42.dp,
-                )
-            }
-            Spacer(Modifier.width(9.dp))
-            Column {
-                Text("Ongoing Call", color = DiscordText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    when {
-                        peerLeft -> "You're alone · Tap to return"
-                        else -> formatCallDuration(elapsed) + " · Tap to return"
-                    },
-                    color = DiscordMuted,
-                    fontSize = 10.sp,
-                )
-            }
-            Spacer(Modifier.width(9.dp))
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(DiscordRed)
-                    .clickable(onClick = onEnd),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(19.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clickable(onClick = onRestore)
+                        .pointerInput(call.id) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragging = true
+                                    dragDistance = 0f
+                                    center = clamp(center)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragDistance += amount.getDistance()
+                                    center = clamp(center + amount)
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    val targetX = if (center.x < maxW / 2) {
+                                        marginX + clusterW / 2
+                                    } else {
+                                        maxW - marginX - clusterW / 2
+                                    }
+                                    center = clamp(Offset(targetX, center.y))
+                                    onCenterChanged(center)
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                },
+                            )
+                        },
+                ) {
+                    Avatar(
+                        name = model.currentUser?.displayName ?: "You",
+                        url = model.currentUser?.avatarUrl,
+                        size = 54.dp,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .border(2.5.dp, DiscordGreen, CircleShape),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (model.callStatus == "reconnecting") Color(0xFFE0A340) else DiscordGreen,
+                            )
+                            .border(1.5.dp, Color(0xFF17181C), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (model.callStatus == "reconnecting") Icons.Filled.Refresh else Icons.Filled.Call,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(9.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(5.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(DiscordRed)
+                        .clickable(onClick = onEnd),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.CallEnd,
+                        contentDescription = "End call",
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
         }
     }
@@ -1106,13 +1211,15 @@ private fun ParticipantTile(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                if (micEnabled) Icons.Filled.Mic else Icons.Filled.MicOff,
-                contentDescription = null,
-                tint = if (micEnabled) DiscordMuted else Color(0xFFFF7A85),
-                modifier = Modifier.size(13.dp),
-            )
-            Spacer(Modifier.width(6.dp))
+            if (!micEnabled) {
+                Icon(
+                    Icons.Filled.MicOff,
+                    contentDescription = "Muted",
+                    tint = Color(0xFFFF7A85),
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 name,
                 color = Color(0xFFEDEEF0),

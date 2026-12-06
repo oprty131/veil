@@ -337,7 +337,6 @@ struct ComposerView: View {
             return
         }
         showAttachments = false
-        MessageSounds.sent()
         if !pending.isEmpty {
             let outgoing = pending.map {
                 AppModel.OutgoingAttachment(url: $0.url, kind: $0.kind, filename: $0.name, size: $0.size.map(Int.init))

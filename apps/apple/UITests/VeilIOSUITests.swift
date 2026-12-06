@@ -61,21 +61,33 @@ final class VeilIOSUITests: XCTestCase {
                        "left-edge swipe did not return to the conversation list")
     }
 
-    func testSwipeLeftRepliesWithoutLeavingTheChat() {
+    func testDirectionalReplyGesturesWithoutLeavingTheChat() {
         let app = launch()
         openConversation(app)
 
-        let newest = app.staticTexts.matching(
+        let incoming = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Newest message")
         ).firstMatch
-        XCTAssertTrue(newest.waitForExistence(timeout: 10))
-        newest.swipeLeft()
+        XCTAssertTrue(incoming.waitForExistence(timeout: 10))
+        // Left-aligned messages reply by dragging right.
+        incoming.swipeRight()
 
-        let reply = app.staticTexts.matching(
-            NSPredicate(format: "label BEGINSWITH %@", "Replying to")
+        let replyingToPeer = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Replying to Test Peer")
         ).firstMatch
-        XCTAssertTrue(reply.waitForExistence(timeout: 4), "swipe-left did not open the reply composer")
-        XCTAssertTrue(app.buttons["call-voice-button"].exists, "reply swipe accidentally left the conversation")
+        XCTAssertTrue(replyingToPeer.waitForExistence(timeout: 4), "right swipe on an incoming message did not open Reply")
+        XCTAssertTrue(app.buttons["call-voice-button"].exists, "incoming reply swipe accidentally left the conversation")
+
+        // Right-aligned messages reply by dragging left.
+        let outgoing = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Message 57")
+        ).firstMatch
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 4))
+        outgoing.swipeLeft()
+        let replyingToSelf = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Replying to yourself")
+        ).firstMatch
+        XCTAssertTrue(replyingToSelf.waitForExistence(timeout: 4), "left swipe on an outgoing message did not open Reply")
 
         // Vertical scrolling must keep the DM open and must not trigger the
         // horizontal back gesture.
@@ -126,8 +138,17 @@ final class VeilIOSUITests: XCTestCase {
         minimize.tap()
         let bubble = app.buttons["ongoing-call-bubble"]
         XCTAssertTrue(bubble.waitForExistence(timeout: 6), "floating ongoing-call bubble missing")
+        XCTAssertTrue(app.staticTexts["Call ongoing"].waitForExistence(timeout: 4),
+                      "the conversation did not show a live call status")
         attach(app.screenshot(), name: "05-ongoing-call")
 
+        // Drag it across the screen; it must remain present, snap back inside
+        // the safe area, and still restore the call on tap.
+        let start = bubble.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.42))
+        start.press(forDuration: 0.12, thenDragTo: destination,
+                    withVelocity: .slow, thenHoldForDuration: 0.08)
+        XCTAssertTrue(bubble.waitForExistence(timeout: 3), "dragging dismissed the floating call")
         bubble.tap()
         let menu = app.buttons["call-menu-button"]
         XCTAssertTrue(menu.waitForExistence(timeout: 6), "call menu button missing after restore")

@@ -114,11 +114,20 @@ class CallManager(
         private set
     @Volatile var remoteVideos: List<RemoteVideo> = emptyList()
         private set
+    @Volatile var hasRemoteAudio = false
+        private set
     val eglContext: EglBase.Context? get() = eglBase?.eglBaseContext
     val currentCallId: String? get() = callId
 
-    fun connect(id: String, video: Boolean, iceServers: List<PeerConnection.IceServer> = emptyList()) {
-        disconnect()
+    fun connect(
+        id: String,
+        video: Boolean,
+        iceServers: List<PeerConnection.IceServer> = emptyList(),
+        notifyServer: Boolean = true,
+    ) {
+        // Reconnects must not race a `leave` against the new `join`; the SFU
+        // replaces an existing peer on join.
+        disconnect(notifyServer)
         callId = id
         videoMode = video
         this.iceServers = iceServers
@@ -136,12 +145,12 @@ class CallManager(
                 delay(20_000)
                 if (!joined && callId == id) {
                     status("failed", "The media server did not answer.")
-                    disconnect()
+                    disconnect(notifyServer = false)
                 }
             }
         } catch (error: Throwable) {
             status("failed", error.message ?: "WebRTC could not start.")
-            disconnect()
+            disconnect(notifyServer = false)
         }
     }
 
@@ -281,15 +290,15 @@ class CallManager(
         return true
     }
 
-    fun disconnect() {
+    fun disconnect(notifyServer: Boolean = true) {
         if (Looper.myLooper() != webRTCHandler.looper) {
-            webRTCHandler.post { disconnect() }
+            webRTCHandler.post { disconnect(notifyServer) }
             return
         }
         joinTimeout?.cancel()
         joinTimeout = null
         val id = callId
-        if (id != null) {
+        if (id != null && notifyServer) {
             runCatching {
                 sendFrame(
                     JSONObject()
@@ -334,6 +343,7 @@ class CallManager(
         runCatching { sub?.dispose() }
         sub = null
         remoteVideos = emptyList()
+        hasRemoteAudio = false
         runCatching { audioModule?.release() }
         audioModule = null
         runCatching { factory?.dispose() }
@@ -631,23 +641,44 @@ class CallManager(
         }
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
         override fun onAddStream(stream: MediaStream?) = collect(stream)
-        override fun onRemoveStream(stream: MediaStream?) = onTracksChanged()
+        override fun onRemoveStream(stream: MediaStream?) {
+            if (stream?.audioTracks?.isNotEmpty() == true) hasRemoteAudio = false
+            onTracksChanged()
+        }
         override fun onDataChannel(channel: DataChannel?) = Unit
         override fun onRenegotiationNeeded() = Unit
         override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
-            streams?.forEach { collect(it) }
+            streams?.forEach { stream ->
+                collect(stream)
+                if (stream.audioTracks.isNotEmpty()) {
+                    hasRemoteAudio = true
+                    onTracksChanged()
+                }
+            }
         }
         override fun onTrack(transceiver: RtpTransceiver?) {
-            val track = transceiver?.receiver?.track() as? VideoTrack ?: return
-            addRemote(track)
+            when (val track = transceiver?.receiver?.track()) {
+                is VideoTrack -> addRemote(track)
+                null -> Unit
+                else -> {
+                    hasRemoteAudio = true
+                    onTracksChanged()
+                }
+            }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
             when (state) {
                 PeerConnection.PeerConnectionState.CONNECTED -> {
                     if (kind == "pub") status("connected", null)
                 }
-                PeerConnection.PeerConnectionState.DISCONNECTED -> status("reconnecting", null)
-                PeerConnection.PeerConnectionState.FAILED -> fail("The media connection failed.")
+                PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                    if (kind == "sub") hasRemoteAudio = false
+                    status("reconnecting", null)
+                }
+                PeerConnection.PeerConnectionState.FAILED -> {
+                    if (kind == "sub") hasRemoteAudio = false
+                    fail("The media connection failed.")
+                }
                 else -> Unit
             }
         }

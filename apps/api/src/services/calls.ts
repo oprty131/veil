@@ -103,18 +103,30 @@ export async function startCall(userId: string, conversationId: string, mode: "a
   if (open) {
     const dto = callDto(open);
     const mine = dto.participants.find((p) => p.userId === userId);
-    if (mine && mine.state !== "declined" && mine.state !== "left") {
+    if (mine && mine.state === "joined") {
       invalidateCallRouting(open.id);
       return dto;
     }
-    // The room deliberately survives when one side leaves. Starting a call
-    // again should rejoin that same room instead of returning a participant
-    // row that still says `left` (which made the client connect to a call the
-    // backend considered them absent from).
+    // The room deliberately survives when one side leaves or misses. Starting
+    // again rejoins that same room and re-invites everyone who is no longer in
+    // it. This is how a caller can keep a session open, and how someone can
+    // join the still-running room instead of creating a duplicate call.
     await q(
-      "update call_participants set state = 'joined', left_at = null, " +
-        "joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2",
+      "update call_participants set " +
+        "state = case when user_id = $2 then 'joined' else 'invited' end, " +
+        "left_at = null, " +
+        "joined_at = case when user_id = $2 then coalesce(joined_at, now()) else joined_at end " +
+        "where call_id = $1 and (user_id = $2 or state in ('left','declined','missed'))",
       [open.id, userId],
+    );
+    await q(
+      "update calls set " +
+        "status = case when exists (" +
+        "  select 1 from call_participants p where p.call_id = $1 and p.state = 'invited'" +
+        ") then 'ringing' else 'active' end, " +
+        "started_at = coalesce(started_at, created_at) " +
+        "where id = $1 and status <> 'ended'",
+      [open.id],
     );
     invalidateCallRouting(open.id);
     const rejoined = await fetchCall(open.id);
@@ -172,28 +184,34 @@ export async function getCall(callId: string, userId: string): Promise<CallDto> 
 export async function acceptCall(callId: string, userId: string): Promise<CallDto> {
   const row = await fetchCall(callId);
   if (!row) throw notFound("Call not found");
-  if (row.status === "ended" || row.status === "declined") throw badRequest("Call has already ended");
+  if (row.status === "ended") throw badRequest("Call has already ended");
   if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
-  const active = await one<CallRow>(
-    "with joined as (" +
-      "  update call_participants set state = 'joined', joined_at = coalesce(joined_at, now())" +
-      "  where call_id = $1 and user_id = $2 returning 1" +
-      "), activated as (" +
-      "  update calls set status = 'active', started_at = coalesce(started_at, now())" +
-      "  where id = $1 and status = 'ringing' and exists (select 1 from joined) returning *" +
-      ")" + CALL_PARTICIPANTS_SELECT + " from activated c",
+  await q(
+    "update call_participants set state = 'joined', left_at = null, " +
+      "joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2",
     [callId, userId],
   );
+  await q(
+    "update calls set status = 'active', started_at = coalesce(started_at, created_at) " +
+      "where id = $1 and status in ('ringing','active')",
+    [callId],
+  );
   invalidateCallRouting(callId);
-  return active ? callDto(active) : getCall(callId, userId);
+  return getCall(callId, userId);
 }
 
 export async function rejectCall(
   callId: string,
   userId: string,
 ): Promise<{ call: CallDto; transitioned: boolean }> {
-  await q("update call_participants set state = 'declined' where call_id = $1 and user_id = $2", [callId, userId]);
-  const transitioned = await maybeFinish(callId);
+  // A decline is an invitation outcome, not a call termination. The caller's
+  // room stays alive and can still be joined by anyone who changes their mind.
+  await q(
+    "update call_participants set state = 'declined', left_at = now() " +
+      "where call_id = $1 and user_id = $2",
+    [callId, userId],
+  );
+  const transitioned = await settleCall(callId);
   invalidateCallRouting(callId);
   return { call: await getCall(callId, userId), transitioned };
 }
@@ -212,33 +230,30 @@ export function callSummary(call: CallDto): string {
 }
 
 /**
- * Ringing calls used to stay open forever if nobody answered. That kept the
- * callee's CallKit/notification ringing indefinitely. Expire them after the
- * ring window and hand each one back so the route can persist a single
- * "Call Ended" log.
+ * Stop an unanswered invitation from ringing forever, but do not end the
+ * caller's session. The invitation becomes `missed`; the caller remains in an
+ * ongoing call until they explicitly leave or disconnect. This is the crucial
+ * difference between a missed invitation and a finished call.
  */
-export async function expireRingingCalls(maxAgeSeconds = 35): Promise<CallDto[]> {
+export async function expireRingingInvites(maxAgeSeconds = 35): Promise<CallDto[]> {
   const rows = await q<CallRow>(
     CALL_SELECT +
       "where c.status = 'ringing' and c.created_at < now() - ($1::text || ' seconds')::interval",
     [String(maxAgeSeconds)],
   );
-  const expired: CallDto[] = [];
+  const updated: CallDto[] = [];
   for (const row of rows) {
-    const ended = await q<{ id: string }>(
-      "update calls set status = 'ended', ended_at = now() where id = $1 and status = 'ringing' returning id",
-      [row.id],
-    );
-    if (!ended.length) continue;
     await q(
-      "update call_participants set state = 'left', left_at = coalesce(left_at, now()) where call_id = $1 and state in ('joined','invited')",
+      "update call_participants set state = 'missed', left_at = coalesce(left_at, now()) " +
+        "where call_id = $1 and state = 'invited'",
       [row.id],
     );
+    await settleCall(row.id);
     invalidateCallRouting(row.id);
     const fresh = await fetchCall(row.id);
-    if (fresh) expired.push(callDto(fresh));
+    if (fresh) updated.push(callDto(fresh));
   }
-  return expired;
+  return updated;
 }
 
 /**
@@ -252,7 +267,15 @@ export async function endCall(callId: string, userId: string): Promise<{ call: C
   return leaveCall(callId, userId);
 }
 
-async function maybeFinish(callId: string): Promise<boolean> {
+/**
+ * Apply the two settlement rules that are independent of why an invitation
+ * changed:
+ *   1. If nobody is joined, the call is genuinely over.
+ *   2. If a ringing call resolves every invitation and the caller is still
+ *      there, it becomes an active solo room instead of ending.
+ * A `missed` or `declined` invitation never triggers rule 1 by itself.
+ */
+async function settleCall(callId: string): Promise<boolean> {
   const call = await one<{ status: string }>("select status from calls where id = $1", [callId]);
   if (!call || call.status === "ended") return false;
   const rows = await q<{ state: string; count: string }>(
@@ -260,20 +283,20 @@ async function maybeFinish(callId: string): Promise<boolean> {
     [callId],
   );
   const joined = Number(rows.find((r) => r.state === "joined")?.count ?? 0);
-  const invited = Number(rows.find((r) => r.state === "invited")?.count ?? 0);
-  // Ringing calls store their initiator as `joined` (they have not accepted
-  // anything yet). No joined participants covers a caller cancelling before an
-  // answer, the last person leaving an active room, and a closed app whose
-  // disconnect grace expired. A decline leaves the caller joined but nobody
-  // invited, which also finishes the ring. Invited rows alone must never keep
-  // a dead room alive.
-  const doneRinging = call.status === "ringing" && invited === 0;
-  if (joined === 0 || doneRinging) {
+  if (joined === 0) {
     const ended = await q<{ id: string }>(
       "update calls set status = 'ended', ended_at = now() where id = $1 and status <> 'ended' returning id",
       [callId],
     );
     return ended.length > 0;
+  }
+  const invited = Number(rows.find((r) => r.state === "invited")?.count ?? 0);
+  if (call.status === "ringing" && invited === 0) {
+    await q(
+      "update calls set status = 'active', started_at = coalesce(started_at, created_at) " +
+        "where id = $1 and status = 'ringing'",
+      [callId],
+    );
   }
   return false;
 }
@@ -289,7 +312,7 @@ export async function leaveCall(
     "update call_participants set state = 'left', left_at = now() where call_id = $1 and user_id = $2 and state = 'joined'",
     [callId, userId],
   );
-  const transitioned = await maybeFinish(callId);
+  const transitioned = await settleCall(callId);
   invalidateCallRouting(callId);
   return { call: await getCall(callId, userId), transitioned };
 }

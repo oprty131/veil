@@ -12,6 +12,10 @@ import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.graphics.graphicsLayer
+import app.veil.mobile.data.SoundEffects
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -199,13 +203,27 @@ private fun CallLogMessage(message: Message, peer: User?) {
     } else {
         "$mode — ${VeilFormat.callStamp(message.createdAt)}"
     }
-    val icon = if (video) Icons.Outlined.Videocam else Icons.Outlined.Call
+    CallEventCard(
+        title = "Call Ended",
+        subtitle = subtitle,
+        video = video,
+        peer = peer,
+    )
+}
 
+@Composable
+fun CallEventCard(
+    title: String,
+    subtitle: String,
+    video: Boolean,
+    peer: User?,
+    live: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val icon = if (video) Icons.Outlined.Videocam else Icons.Outlined.Call
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // Match iOS: nudge the card toward the sender's side rather than
-            // making it a perfectly centered system divider.
             .padding(start = 42.dp, top = 5.dp, bottom = 5.dp),
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -218,7 +236,14 @@ private fun CallLogMessage(message: Message, peer: User?) {
                         listOf(Color.White.copy(alpha = 0.06f), VeilElevated.copy(alpha = 0.78f)),
                     ),
                 )
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                .border(
+                    1.dp,
+                    if (live) VeilMint.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                    RoundedCornerShape(18.dp),
+                )
+                .then(
+                    if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+                )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -230,16 +255,26 @@ private fun CallLogMessage(message: Message, peer: User?) {
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, contentDescription = null, tint = VeilText, modifier = Modifier.size(20.dp))
+                if (live) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(VeilMint)
+                            .border(2.dp, Color(0xFF202225), CircleShape),
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
-                    "Call Ended",
+                    title,
                     color = VeilText,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(subtitle, color = VeilMuted, fontSize = 11.sp)
+                Text(subtitle, color = VeilMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (peer != null) {
                 Spacer(Modifier.width(12.dp))
@@ -268,15 +303,19 @@ fun MessageBubble(
     val caption = message.body.caption?.takeIf { it.isNotBlank() }
     val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
     var swipe by remember(message.id) { mutableStateOf(0f) }
+    var swipeDragging by remember(message.id) { mutableStateOf(false) }
+    var swipeArmed by remember(message.id) { mutableStateOf(false) }
+    var swipeSounded by remember(message.id) { mutableStateOf(false) }
+    val replyDirection = if (mine) -1f else 1f
     val swipeOffset by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = -swipe,
-        animationSpec = androidx.compose.animation.core.tween(120),
+        targetValue = swipe * replyDirection,
+        animationSpec = if (swipeDragging) snap() else spring(dampingRatio = 0.8f, stiffness = 520f),
         label = "reply-swipe",
     )
     var galleryRequest by remember(message.id) { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
     var confirmDelete by remember(message.id) { mutableStateOf(false) }
     val swipeLimit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
-    val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    val swipeTrigger = with(androidx.compose.ui.platform.LocalDensity.current) { 46.dp.toPx() }
     val highlightColor = VeilViolet.copy(alpha = 0.22f)
 
     // Call logs are system events, not editable chat messages. They get their
@@ -298,12 +337,13 @@ fun MessageBubble(
     )
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        // Reply affordance behind the row while dragging. It always sits on the
-        // leading edge, like iOS: your own bubble slides right to reveal it too.
+        // Incoming (left) messages reply by dragging right; outgoing (right)
+        // messages reply by dragging left. The indicator follows that side and
+        // points in the gesture direction.
         if (swipe > 0f) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(if (mine) Alignment.CenterEnd else Alignment.CenterStart)
                     .padding(horizontal = 16.dp)
                     .size(26.dp)
                     .clip(CircleShape)
@@ -314,7 +354,9 @@ fun MessageBubble(
                     Icons.Outlined.Reply,
                     contentDescription = null,
                     tint = VeilText.copy(alpha = 0.85f),
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer { scaleX = if (mine) 1f else -1f },
                 )
             }
         }
@@ -322,20 +364,41 @@ fun MessageBubble(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { androidx.compose.ui.unit.IntOffset(swipeOffset.toInt(), 0) }
-                .pointerInput(message.id) {
+                .pointerInput(message.id, mine) {
                     detectHorizontalDragGestures(
+                        onDragStart = {
+                            swipeDragging = true
+                            swipeArmed = false
+                            swipeSounded = false
+                        },
                         onDragEnd = {
                             if (swipe >= swipeTrigger) model.reply(message)
+                            swipeDragging = false
+                            swipeArmed = false
+                            swipeSounded = false
                             swipe = 0f
                         },
-                        onDragCancel = { swipe = 0f },
+                        onDragCancel = {
+                            swipeDragging = false
+                            swipeArmed = false
+                            swipeSounded = false
+                            swipe = 0f
+                        },
                     ) { change, amount ->
-                        // Discord's fixed gesture: swipe left to reply. The
-                        // setting and the right-swipe branch are intentionally
-                        // gone; a right swipe is reserved for leaving the DM.
-                        val next = (swipe - amount).coerceIn(0f, swipeLimit)
+                        // The direction matches the message side: incoming
+                        // bubbles move right, outgoing bubbles move left.
+                        val next = (swipe + amount * replyDirection).coerceIn(0f, swipeLimit)
                         if (next > 0f) {
                             swipe = next
+                            if (next >= swipeTrigger && !swipeArmed) {
+                                swipeArmed = true
+                                if (!swipeSounded) {
+                                    swipeSounded = true
+                                    runCatching { SoundEffects.replyActivated(context) }
+                                }
+                            } else if (next < swipeTrigger - 8f) {
+                                swipeArmed = false
+                            }
                             change.consume()
                         }
                     }

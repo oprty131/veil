@@ -37,12 +37,23 @@ struct CallView: View {
         guard let me = model.me, let call = model.activeCall else { return nil }
         return call.participants.first(where: { $0.userId != me })?.state
     }
-    private var remoteJoined: Bool {
+    private var remoteParticipantJoined: Bool {
         if let state = remoteState { return state == "joined" }
         return connected && !model.callController.remoteVideoTracks.isEmpty
     }
+    /// Media presence, not the server's "accepted" flag, restores the PFP
+    /// colour. This avoids showing full colour while the peer's connection is
+    /// still being established.
+    private var remoteMediaConnected: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VEIL_UITEST_CALL_JOINED"] == "1" { return true }
+        #endif
+        guard remoteParticipantJoined else { return false }
+        if !model.callController.remoteVideoTracks.isEmpty { return true }
+        return model.callController.hasRemoteAudio
+    }
     private var remoteLeft: Bool {
-        remoteState == "left" || remoteState == "declined"
+        remoteState == "left" || remoteState == "declined" || remoteState == "missed"
     }
     private var participantCount: Int {
         guard let call = model.activeCall else { return 1 }
@@ -62,7 +73,7 @@ struct CallView: View {
     /// invited gets the ring treatment for a few seconds before the "alone"
     /// state, so a late join is never contradicted by a premature message.
     private var alone: Bool {
-        guard connected, !remoteJoined else { return false }
+        guard connected, !remoteParticipantJoined else { return false }
         if remoteLeft { return true }
         return remoteState != nil && elapsed >= 10
     }
@@ -109,7 +120,7 @@ struct CallView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: showDock)
         .animation(.easeInOut(duration: 0.18), value: model.screenSharing)
-        .animation(.spring(response: 0.5, dampingFraction: 0.84), value: remoteJoined)
+        .animation(.spring(response: 0.5, dampingFraction: 0.84), value: remoteMediaConnected)
         .animation(.spring(response: 0.5, dampingFraction: 0.86), value: alone)
         .animation(.easeInOut(duration: 0.22), value: model.callStatus)
         .onReceive(ticker) { value in
@@ -290,8 +301,9 @@ struct CallView: View {
                         ZStack(alignment: .bottomTrailing) {
                             AvatarView(name: peer?.displayName ?? title, url: peer?.avatarUrl, size: 23)
                                 .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
-                                .saturation(remoteJoined ? 1 : 0)
-                            if remoteJoined {
+                                .saturation(remoteMediaConnected ? 1 : 0)
+                                .animation(.easeInOut(duration: 0.45), value: remoteMediaConnected)
+                            if remoteMediaConnected {
                                 Circle()
                                     .fill(Color(hex: 0x23A55A))
                                     .frame(width: 7, height: 7)
@@ -380,14 +392,13 @@ struct CallView: View {
                     CallTile(
                         name: peer?.displayName ?? title,
                         avatarURL: peer?.avatarUrl,
-                        video: remoteJoined ? camera?.1 : nil,
-                        joined: remoteJoined,
+                        video: remoteMediaConnected ? camera?.1 : nil,
+                        joined: remoteMediaConnected,
                         isSelf: false,
                         micMuted: false,
-                        subtitle: remoteJoined ? "In call" : nil,
+                        subtitle: nil,
                         onTap: toggleDock
                     )
-                    .id("remote-\(remoteJoined ? "joined" : "waiting")")
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     CallTile(
@@ -590,21 +601,22 @@ private struct CallTile: View {
                 if !isSelf && !joined {
                     PulsingCallRing()
                         .frame(width: 126, height: 126)
+                        .transition(.opacity.combined(with: .scale(scale: 1.08)))
                 }
-                Group {
-                    if !isSelf && !joined {
-                        AvatarView(name: name, url: avatarURL, size: 104).saturation(0)
-                    } else {
-                        AvatarView(name: name, url: avatarURL, size: 104)
-                    }
-                }
+                AvatarView(name: name, url: avatarURL, size: 104)
+                    .saturation(isSelf || joined ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.45), value: joined)
+                    .animation(.easeInOut(duration: 0.45), value: isSelf)
+                    .animation(.easeInOut(duration: 0.35), value: video != nil)
             }
             VStack {
                 Spacer()
                 HStack(spacing: 6) {
-                    Image(systemName: micMuted ? "mic.slash.fill" : "mic.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(micMuted ? Color(hex: 0xFF7A85) : Color(hex: 0xB5BAC1))
+                    if micMuted {
+                        Image(systemName: "mic.slash.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(hex: 0xFF7A85))
+                    }
                     Text(name)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color(hex: 0xEDEEF0))
@@ -706,125 +718,167 @@ private struct CallDock: View {
 /// end-call button without restoring the whole call UI first.
 struct OngoingCallBubble: View {
     @EnvironmentObject private var model: AppModel
-    @State private var now = Date()
+    @State private var center: CGPoint?
+    @State private var dragOrigin: CGPoint?
+    @State private var didDrag = false
+    @State private var pulse = false
     @State private var lastRefresh = Date.distantPast
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var call: CallSummary? { model.activeCall }
-    private var conversation: Conversation? {
-        model.conversations.first { $0.id == call?.conversationId }
-    }
-    private var peer: User? { conversation?.peer(me: model.me) }
+    private let avatarSize: CGFloat = 58
+    private let endButtonSize: CGFloat = 32
+    private let clusterSize = CGSize(width: 100, height: 60)
+
     private var meUser: User? { model.currentUser }
-    private var started: Date? {
-        let value = call?.startedAt ?? call?.createdAt
-        guard let value else { return nil }
-        return ISO8601DateFormatter().date(from: value)
-    }
-    private var elapsed: Int {
-        guard let started else { return 0 }
-        return max(0, Int(now.timeIntervalSince(started)))
-    }
-    private var peerLeft: Bool {
-        guard let peer else { return false }
-        let state = call?.participants.first(where: { $0.userId == peer.id })?.state
-        if state == "left" || state == "declined" { return true }
-        // Someone still being invited is not "gone" for the first few seconds;
-        // match the full call screen's grace period.
-        return state != "joined" && elapsed >= 10
-    }
 
     var body: some View {
-        VStack {
-            Spacer()
-            HStack(spacing: 9) {
-                Button {
+        GeometryReader { proxy in
+            let bounds = screenBounds(proxy)
+            let current = clamped(center ?? defaultCenter(proxy), bounds, proxy)
+            HStack(spacing: 4) {
+                ZStack {
+                    Circle()
+                        .stroke(Color(hex: 0x23A55A).opacity(0.35), lineWidth: 2)
+                        .frame(width: avatarSize + 10, height: avatarSize + 10)
+                        .scaleEffect(pulse ? 1.05 : 0.98)
+                        .opacity(pulse ? 0.45 : 0.95)
+                    AvatarView(name: meUser?.displayName ?? "You", url: meUser?.avatarUrl, size: avatarSize)
+                        .overlay(Circle().stroke(Color(hex: 0x23A55A), lineWidth: 2.5))
+                        .shadow(color: .black.opacity(0.38), radius: 14, y: 5)
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Image(systemName: model.callStatus == "reconnecting" ? "wifi" : "phone.fill")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 18, height: 18)
+                                .background(
+                                    model.callStatus == "reconnecting"
+                                        ? Color(hex: 0xE0A340)
+                                        : Color(hex: 0x23A55A),
+                                    in: Circle()
+                                )
+                                .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1.5))
+                                .offset(x: 2, y: 2)
+                        }
+                    }
+                    .frame(width: avatarSize + 4, height: avatarSize + 4)
+                }
+                .frame(width: avatarSize + 8, height: avatarSize + 8)
+                .contentShape(Circle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if dragOrigin == nil {
+                                dragOrigin = current
+                                didDrag = false
+                            }
+                            let movement = abs(value.translation.width) + abs(value.translation.height)
+                            if movement > 4 { didDrag = true }
+                            center = clamped(
+                                CGPoint(
+                                    x: (dragOrigin?.x ?? current.x) + value.translation.width,
+                                    y: (dragOrigin?.y ?? current.y) + value.translation.height
+                                ),
+                                bounds,
+                                proxy
+                            )
+                        }
+                        .onEnded { _ in
+                            let moved = didDrag
+                            dragOrigin = nil
+                            didDrag = false
+                            guard moved else {
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                                    model.callMinimized = false
+                                }
+                                return
+                            }
+                            guard let point = center else { return }
+                            let target = snapped(point, bounds, proxy)
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                                center = target
+                            }
+                        }
+                )
+                .accessibilityElement()
+                .accessibilityLabel("Return to ongoing call")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("ongoing-call-bubble")
+                .accessibilityAction {
                     withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
                         model.callMinimized = false
                     }
-                } label: {
-                    HStack(spacing: 9) {
-                        ZStack(alignment: .bottomTrailing) {
-                            AvatarView(name: meUser?.displayName ?? "You", url: meUser?.avatarUrl, size: 44)
-                                .overlay(Circle().stroke(Color(hex: 0x23A55A), lineWidth: 2.5))
-                            Image(systemName: "phone.fill")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 17, height: 17)
-                                .background(Color(hex: 0x23A55A), in: Circle())
-                                .overlay(Circle().stroke(Color(hex: 0x1E1F22), lineWidth: 1.5))
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Ongoing Call")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: 0xF2F3F5))
-                                .lineLimit(1)
-                            HStack(spacing: 4) {
-                                if model.callStatus == "reconnecting" {
-                                    Text("Reconnecting…")
-                                } else if model.callStatus == "failed" {
-                                    Text("Tap to retry")
-                                } else if peerLeft {
-                                    Text("You're alone")
-                                } else {
-                                    Text(clock(elapsed))
-                                        .monospacedDigit()
-                                }
-                                Text("·")
-                                Text("Tap to return")
-                            }
-                            .font(.system(size: 10, design: .rounded))
-                            .foregroundStyle(Color(hex: 0xB5BAC1))
-                            .lineLimit(1)
-                        }
-                    }
-                    .padding(.leading, 6)
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ongoing-call-bubble")
 
                 Button {
                     Task { await model.endCall() }
                 } label: {
                     Image(systemName: "phone.down.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: endButtonSize, height: endButtonSize)
                         .background(Color(hex: 0xF23F43), in: Circle())
+                        .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
                 }
                 .buttonStyle(ScaleButtonStyle())
                 .accessibilityLabel("End call")
                 .accessibilityIdentifier("ongoing-call-end")
             }
-            .padding(.trailing, 7)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
-            .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
-            .padding(.trailing, 14)
-            .padding(.bottom, 86)
-        }
-        .onReceive(ticker) { value in
-            now = value
-            // The full call screen has its own four-second reconciliation
-            // loop; the floating bubble must keep doing that work too so a
-            // missed socket frame cannot leave it on screen forever.
-            if value.timeIntervalSince(lastRefresh) >= 4 {
-                lastRefresh = value
-                model.refreshCallSummary()
+            .position(current)
+            .onAppear {
+                if center == nil { center = defaultCenter(proxy) }
+                withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
             }
+            .onChange(of: proxy.size) { _ in
+                center = clamped(center ?? defaultCenter(proxy), bounds, proxy)
+            }
+            .onReceive(ticker) { value in
+                if value.timeIntervalSince(lastRefresh) >= 4 {
+                    lastRefresh = value
+                    model.refreshCallSummary()
+                }
+            }
+            .accessibilityIdentifier("ongoing-call-cluster")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
     }
 
-    private func clock(_ seconds: Int) -> String {
-        let total = max(0, seconds)
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    private func defaultCenter(_ proxy: GeometryProxy) -> CGPoint {
+        CGPoint(
+            x: proxy.size.width - clusterSize.width / 2 - 12 - proxy.safeAreaInsets.trailing,
+            y: proxy.size.height - clusterSize.height / 2 - proxy.safeAreaInsets.bottom - 88
+        )
+    }
+
+    private func screenBounds(_ proxy: GeometryProxy) -> CGRect {
+        // Keep the floating avatar clear of the status bar/header and the
+        // composer, even when the user drags it to an extreme.
+        let top = proxy.safeAreaInsets.top + 62
+        let bottom = proxy.size.height - proxy.safeAreaInsets.bottom - 88
+        let left = proxy.safeAreaInsets.leading + 10
+        let right = proxy.size.width - proxy.safeAreaInsets.trailing - 10
+        return CGRect(x: left, y: top, width: max(1, right - left), height: max(1, bottom - top))
+    }
+
+    private func clamped(_ point: CGPoint, _ bounds: CGRect, _ proxy: GeometryProxy) -> CGPoint {
+        let halfW = clusterSize.width / 2
+        let halfH = clusterSize.height / 2
+        return CGPoint(
+            x: min(max(point.x, bounds.minX + halfW), bounds.maxX - halfW),
+            y: min(max(point.y, bounds.minY + halfH), bounds.maxY - halfH)
+        )
+    }
+
+    private func snapped(_ point: CGPoint, _ bounds: CGRect, _ proxy: GeometryProxy) -> CGPoint {
+        let halfW = clusterSize.width / 2
+        let left = bounds.minX + halfW
+        let right = bounds.maxX - halfW
+        let targetX = point.x < bounds.midX ? left : right
+        return clamped(CGPoint(x: targetX, y: point.y), bounds, proxy)
     }
 }
 

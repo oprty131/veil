@@ -38,7 +38,10 @@ struct ConversationView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
-            if let mode = confirmCallMode {
+            if let mode = confirmCallMode,
+               model.activeCall == nil,
+               model.incomingCall == nil,
+               model.callStatus == "idle" {
                 StartCallPrompt(
                     mode: mode,
                     onStart: {
@@ -52,6 +55,12 @@ struct ConversationView: View {
         }
         .animation(.easeInOut(duration: 0.18), value: confirmCallMode != nil)
         .animation(.easeInOut(duration: 0.18), value: deleteTarget?.id)
+        .onChange(of: model.activeCall?.id) { id in
+            if id != nil { confirmCallMode = nil }
+        }
+        .onChange(of: model.incomingCall?.id) { id in
+            if id != nil { confirmCallMode = nil }
+        }
         .task(id: messages.count) {
             // Warm both ends of the loaded page: the newest photos for opening,
             // and the oldest photos for scrolling up. Previously only the last
@@ -131,7 +140,7 @@ struct ConversationView: View {
                     .background(VeilTheme.elevated.opacity(0.65), in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(model.callStatus != "idle")
+            .disabled(model.activeCall != nil || model.incomingCall != nil || model.callStatus != "idle")
             .help("Voice call")
             .accessibilityIdentifier("call-voice-button")
             Button { confirmCallMode = "video" } label: {
@@ -142,7 +151,7 @@ struct ConversationView: View {
                     .background(VeilTheme.elevated.opacity(0.65), in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(model.callStatus != "idle")
+            .disabled(model.activeCall != nil || model.incomingCall != nil || model.callStatus != "idle")
             .help("Video call")
         }
         .padding(.horizontal, 20)
@@ -154,6 +163,7 @@ struct ConversationView: View {
     @State private var reveal = false
     @State private var positioned = false
     @State private var atBottom = true
+    @State private var newBelow = 0
     @State private var viewportHeight: CGFloat = 0
     @State private var showSearch = false
     @State private var confirmCallMode: String?
@@ -192,6 +202,12 @@ struct ConversationView: View {
                         TypingRow(name: title, url: peer?.avatarUrl)
                     }
 
+                    if let call = model.activeCall, call.conversationId == conversation.id {
+                        ActiveCallStatusRow(call: call, conversation: conversation)
+                            .environmentObject(model)
+                            .id("active-call-\(call.id)")
+                    }
+
                     Color.clear
                         .frame(height: 1)
                         .id("bottom")
@@ -227,6 +243,7 @@ struct ConversationView: View {
                 guard viewportHeight > 0 else { return }
                 let next = maxY <= viewportHeight + 48
                 if next != atBottom { atBottom = next }
+                if next, newBelow != 0 { newBelow = 0 }
             }
             .opacity(reveal ? 1 : 0)
             .task(id: messages.count) {
@@ -247,15 +264,22 @@ struct ConversationView: View {
                 reveal = true
             }
             .onChange(of: messages.last?.id) { _ in
-                guard !messages.isEmpty else { return }
+                guard let latest = messages.last else { return }
                 if !positioned {
                     // First page after app launch: jump instantly, never animate.
                     scroll(proxy, animated: false)
-                } else if atBottom {
-                    // Only follow new messages while the reader is at the bottom;
-                    // yanking them down while reading history felt broken.
+                } else if atBottom || latest.senderId == model.me {
+                    // Sending always brings the new bubble into view, even if
+                    // the reader had scrolled up. Incoming messages only follow
+                    // when the reader is already near the latest messages.
                     scroll(proxy, animated: true)
+                    newBelow = 0
+                } else {
+                    newBelow += 1
                 }
+            }
+            .onChange(of: model.activeCall?.id) { _ in
+                if atBottom { scroll(proxy, animated: true) }
             }
             .onChange(of: model.peerTyping.contains(conversation.id)) { _ in
                 if atBottom { scroll(proxy, animated: true) }
@@ -263,14 +287,27 @@ struct ConversationView: View {
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
                     Button {
+                        newBelow = 0
                         scroll(proxy, animated: true)
                     } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(VeilTheme.violet, in: Circle())
-                            .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(VeilTheme.violet, in: Circle())
+                                .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+                            if newBelow > 0 {
+                                Text(newBelow > 99 ? "99+" : "\(newBelow)")
+                                    .font(.system(size: 8, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: 17, minHeight: 17)
+                                    .background(VeilTheme.danger, in: Capsule())
+                                    .overlay(Capsule().stroke(VeilTheme.background, lineWidth: 1.5))
+                                    .offset(x: 7, y: -6)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("jump-to-latest")

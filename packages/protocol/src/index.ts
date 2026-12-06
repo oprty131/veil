@@ -93,7 +93,7 @@ export const CallDto = z.object({
   status: z.enum(["ringing", "active", "ended", "missed", "declined"]),
   participants: z.array(z.object({
     userId: z.string(),
-    state: z.enum(["invited", "joined", "left", "declined"]),
+    state: z.enum(["invited", "joined", "left", "declined", "missed"]),
   })),
   roomName: z.string().nullable(),
   startedAt: z.string().nullable(),

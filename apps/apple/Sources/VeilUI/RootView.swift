@@ -5,6 +5,8 @@ import VeilCore
 public struct RootView: View {
     @StateObject private var model = AppModel.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var knownJoined: Set<String> = []
+    @State private var soundCallId: String?
 
     public init() {}
 
@@ -21,6 +23,9 @@ public struct RootView: View {
             model.isAppActive = phase == .active
             if phase == .active, wasInactive { model.appBecameActive() }
         }
+        .onChange(of: model.activeCall?.id) { _ in evaluateJoinSound() }
+        .onChange(of: model.activeCall?.status) { _ in evaluateJoinSound() }
+        .onChange(of: model.activeCall?.participants) { _ in evaluateJoinSound() }
         .tint(VeilTheme.violet)
         .alert("Veil", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -30,6 +35,26 @@ public struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+    }
+
+    /// One chime per genuine join transition. The set is updated even while
+    /// ringing so the same person does not chime again when answering, but a
+    /// person leaving and later rejoining does.
+    private func evaluateJoinSound() {
+        guard let call = model.activeCall else {
+            knownJoined = []
+            soundCallId = nil
+            return
+        }
+        if soundCallId != call.id {
+            soundCallId = call.id
+            knownJoined = []
+        }
+        let joined = Set(call.participants.filter { $0.state == "joined" }.map(\.userId))
+        let newcomers = joined.subtracting(knownJoined)
+        knownJoined = joined
+        guard call.status == "active", !newcomers.isEmpty else { return }
+        InteractionSounds.joined()
     }
 
     @ViewBuilder private var content: some View {

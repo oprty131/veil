@@ -578,23 +578,77 @@ test("calls: start, accept, SFU signaling, end", async () => {
   });
   assert.equal(token.status, 400, "the call has already ended");
 
-  // A declined 1:1 call is finalized during reject. It must produce exactly
-  // one call log and must say Declined, never Missed.
+  // Declining is only an invitation outcome. It must not end the caller's
+  // active session, and it must not write a Call Ended log yet.
   const declined = await api("/v1/calls", {
     token: alice.accessToken,
     body: { conversationId: conv.id, mode: "audio" },
   });
-  await api("/v1/calls/" + declined.id + "/reject", {
+  const declineResult = await api("/v1/calls/" + declined.id + "/reject", {
     method: "POST",
     token: bob.accessToken,
   });
+  assert.equal(declineResult.status, "active", "a decline keeps the caller's session alive");
+  assert.equal(
+    declineResult.participants.find((p: any) => p.userId === bob.user.id)?.state,
+    "declined",
+  );
+  const afterDecline = await api("/v1/calls/" + declined.id, { token: alice.accessToken });
+  assert.equal(afterDecline.status, "active");
   const declinedHistory = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
-  const declinedLogs = declinedHistory.messages.filter(
+  assert.equal(
+    declinedHistory.messages.filter((m: any) => m.type === "call" && m.body.callId === declined.id).length,
+    0,
+    "a declined invitation is not a finished call",
+  );
+  // The caller remains until they explicitly hang up.
+  const callerEndsDeclined = await api("/v1/calls/" + declined.id + "/end", {
+    method: "POST",
+    token: alice.accessToken,
+  });
+  assert.equal(callerEndsDeclined.status, "ended");
+  const declinedEndedHistory = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  const declinedLogs = declinedEndedHistory.messages.filter(
     (m: any) => m.type === "call" && m.body.callId === declined.id,
   );
-  assert.equal(declinedLogs.length, 1, "a declined call writes one log, not Declined + Missed");
+  assert.equal(declinedLogs.length, 1, "the caller's actual hang-up writes one Call Ended log");
   assert.match(declinedLogs[0].body.text, /^Call Ended · /);
   assert.doesNotMatch(declinedLogs[0].body.text, /Missed|Declined/);
+
+  // An unanswered invitation becomes `missed` after the ring window, while
+  // the caller remains in an ongoing solo call. The room can still be joined.
+  const missed = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  const { expireRingingInvites } = await import("../src/services/calls.js");
+  const expired = await expireRingingInvites(0);
+  assert.ok(expired.some((c: any) => c.id === missed.id), "the ringing invitation was expired");
+  const afterMiss = await api("/v1/calls/" + missed.id, { token: alice.accessToken });
+  assert.equal(afterMiss.status, "active", "a missed invitation leaves the caller in the call");
+  assert.equal(
+    afterMiss.participants.find((p: any) => p.userId === bob.user.id)?.state,
+    "missed",
+  );
+  const missedHistory = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  assert.equal(
+    missedHistory.messages.filter((m: any) => m.type === "call" && m.body.callId === missed.id).length,
+    0,
+    "a missed invitation is not a Call Ended event",
+  );
+  const lateJoin = await api("/v1/calls/" + missed.id + "/accept", {
+    method: "POST",
+    token: bob.accessToken,
+  });
+  assert.equal(lateJoin.status, "active");
+  assert.equal(
+    lateJoin.participants.find((p: any) => p.userId === bob.user.id)?.state,
+    "joined",
+    "a missed invite can still join the ongoing room",
+  );
+  await api("/v1/calls/" + missed.id + "/end", { method: "POST", token: alice.accessToken });
+  const missedEnded = await api("/v1/calls/" + missed.id + "/end", { method: "POST", token: bob.accessToken });
+  assert.equal(missedEnded.status, "ended");
 
   // A caller cancelling a still-ringing call is the last joined participant;
   // that does finish the room and writes one ordinary Call Ended log.

@@ -14,6 +14,10 @@ import ReplayKit
 @MainActor
 public final class CallController {
     public private(set) var remoteVideoTracks: [(String, LKRTCVideoTrack)] = []
+    /// True once the subscriber actually receives audio from another
+    /// participant. Used to restore the participant's colour only when media
+    /// flows, not merely when they press Answer.
+    public private(set) var hasRemoteAudio = false
     public private(set) var localCameraTrack: LKRTCVideoTrack?
 
     private weak var model: AppModel?
@@ -43,6 +47,7 @@ public final class CallController {
     private var epoch = 0
     private var iceGraceTask: Task<Void, Never>?
     private var lastIceState: [String: LKRTCIceConnectionState] = [:]
+    private var remoteAudioTrackIds = Set<String>()
 
     public init() {}
 
@@ -218,6 +223,8 @@ public final class CallController {
         sub = nil
         pubDelegate = nil
         subDelegate = nil
+        remoteAudioTrackIds.removeAll()
+        hasRemoteAudio = false
         audioTrack = nil
         videoTrack = nil
         videoSource = nil
@@ -369,6 +376,20 @@ public final class CallController {
     fileprivate func removeRemote(_ track: LKRTCVideoTrack, epoch: Int) {
         guard epoch == self.epoch else { return }
         remoteVideoTracks.removeAll { $0.1.trackId == track.trackId }
+        model?.bumpCallRevision()
+    }
+
+    fileprivate func addRemoteAudio(_ track: LKRTCMediaStreamTrack, epoch: Int) {
+        guard epoch == self.epoch else { return }
+        guard remoteAudioTrackIds.insert(track.trackId).inserted else { return }
+        hasRemoteAudio = true
+        model?.bumpCallRevision()
+    }
+
+    fileprivate func removeRemoteAudio(_ track: LKRTCMediaStreamTrack, epoch: Int) {
+        guard epoch == self.epoch else { return }
+        remoteAudioTrackIds.remove(track.trackId)
+        hasRemoteAudio = !remoteAudioTrackIds.isEmpty
         model?.bumpCallRevision()
     }
 
@@ -527,6 +548,9 @@ private final class PeerDelegate: NSObject, LKRTCPeerConnectionDelegate, @unchec
         for track in stream.videoTracks {
             Task { @MainActor [weak controller] in controller?.addRemote(track, epoch: self.epoch) }
         }
+        for track in stream.audioTracks {
+            Task { @MainActor [weak controller] in controller?.addRemoteAudio(track, epoch: self.epoch) }
+        }
     }
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove stream: LKRTCMediaStream) {}
@@ -550,12 +574,24 @@ private final class PeerDelegate: NSObject, LKRTCPeerConnectionDelegate, @unchec
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didOpen dataChannel: LKRTCDataChannel) {}
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd receiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
-        guard let track = receiver.track as? LKRTCVideoTrack else { return }
-        Task { @MainActor [weak controller] in controller?.addRemote(track, epoch: self.epoch) }
+        guard let track = receiver.track else { return }
+        Task { @MainActor [weak controller] in
+            if let video = track as? LKRTCVideoTrack {
+                controller?.addRemote(video, epoch: self.epoch)
+            } else {
+                controller?.addRemoteAudio(track, epoch: self.epoch)
+            }
+        }
     }
 
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove receiver: LKRTCRtpReceiver) {
-        guard let track = receiver.track as? LKRTCVideoTrack else { return }
-        Task { @MainActor [weak controller] in controller?.removeRemote(track, epoch: self.epoch) }
+        guard let track = receiver.track else { return }
+        Task { @MainActor [weak controller] in
+            if let video = track as? LKRTCVideoTrack {
+                controller?.removeRemote(video, epoch: self.epoch)
+            } else {
+                controller?.removeRemoteAudio(track, epoch: self.epoch)
+            }
+        }
     }
 }

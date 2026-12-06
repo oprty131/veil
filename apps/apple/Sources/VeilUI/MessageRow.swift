@@ -105,7 +105,10 @@ struct MessageRow: View {
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
         )
         .contentShape(Rectangle())
-        .modifier(ReplySwipeModifier(enabled: message.type != "call") {
+        .modifier(ReplySwipeModifier(
+            enabled: message.type != "call",
+            swipeRight: !mine
+        ) {
             model.reply(to: message)
         })
         .contextMenu {
@@ -171,44 +174,12 @@ struct MessageRow: View {
             }
             return "\(mode) — \(VeilFormat.callStamp(message.createdAt))"
         }()
-        let symbol = video ? "video.fill" : "phone.fill"
-        return HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(VeilTheme.text)
-                .frame(width: 40, height: 40)
-                .background(Color.white.opacity(0.08), in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Call Ended")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(VeilTheme.text)
-                Text(subtitle)
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(VeilTheme.muted)
-            }
-            Spacer(minLength: 10)
-            if let peer = conversation.peer(me: model.me) {
-                AvatarView(name: peer.displayName, url: peer.avatarUrl, size: 40)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 360)
-        .background(
-            LinearGradient(
-                colors: [Color.white.opacity(0.06), VeilTheme.elevated.opacity(0.78)],
-                startPoint: .leading,
-                endPoint: .trailing
-            ),
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return CallStatusCard(
+            title: "Call Ended",
+            subtitle: subtitle,
+            video: video,
+            peer: conversation.peer(me: model.me)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
-        .frame(maxWidth: .infinity)
-        .padding(.leading, 42)
-        .padding(.vertical, 4)
     }
 
     private var footerStamp: String {
@@ -448,40 +419,49 @@ struct MessageRow: View {
 /// old implicit animation was what made the drag feel sticky and late.
 struct ReplySwipeModifier: ViewModifier {
     let enabled: Bool
+    /// Incoming messages are left-aligned, so they reply by dragging right.
+    /// Outgoing messages are right-aligned and reply by dragging left.
+    let swipeRight: Bool
     let onReply: () -> Void
 
     @State private var drag: CGFloat = 0
     @State private var armed = false
+    @State private var sounded = false
     /// 1 = horizontal reply swipe, -1 = vertical scroll. Locked per touch.
     @State private var axis: Int?
-    private let threshold: CGFloat = 54
+    private let threshold: CGFloat = 44
+
+    private var sign: CGFloat { swipeRight ? 1 : -1 }
+    private var arrow: String {
+        swipeRight ? "arrowshape.turn.up.right.fill" : "arrowshape.turn.up.left.fill"
+    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
             content
-                .offset(x: -drag)
-                .overlay(alignment: .trailing) {
+                .offset(x: drag * sign)
+                .overlay(alignment: swipeRight ? .leading : .trailing) {
                     ZStack {
                         Circle()
                             .fill(VeilTheme.violet.opacity(armed ? 0.22 : 0.12))
                             .frame(width: 34, height: 34)
-                        Image(systemName: "arrowshape.turn.up.left.fill")
+                        Image(systemName: arrow)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(VeilTheme.violet)
                             .scaleEffect(armed ? 1.08 : 0.86)
                     }
-                    .opacity(Double(min(1, max(0, drag - 4) / 38)))
-                    .padding(.trailing, 4)
+                    .opacity(Double(min(1, max(0, drag - 4) / 34)))
+                    .padding(.horizontal, 4)
                     .animation(.spring(response: 0.22, dampingFraction: 0.72), value: armed)
                 }
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 12)
+                    DragGesture(minimumDistance: 10)
                         .onChanged { value in
-                            let dx = -value.translation.width
+                            let dx = value.translation.width * sign
                             let dy = abs(value.translation.height)
-                            if axis == nil, abs(dx) + dy > 10 {
-                                axis = dx > 0 && dx > dy * 1.25 ? 1 : -1
+                            if axis == nil, abs(dx) + dy > 9 {
+                                axis = dx > 0 && dx > dy * 1.2 ? 1 : -1
                             }
                             guard axis == 1 else {
                                 if drag != 0 {
@@ -492,27 +472,29 @@ struct ReplySwipeModifier: ViewModifier {
                             }
                             // Rubber-band after the trigger point so the row
                             // still answers the finger without sliding away.
-                            let eased = dx < 72 ? dx : 72 + (dx - 72) * 0.24
-                            drag = min(eased, 116)
+                            let eased = dx < 64 ? dx : 64 + (dx - 64) * 0.24
+                            drag = min(max(0, eased), 104)
                             if drag >= threshold, !armed {
                                 armed = true
-                                ReplyHaptics.tap()
+                                if !sounded {
+                                    sounded = true
+                                    InteractionSounds.replyActivated()
+                                }
                             } else if drag < threshold - 10 {
                                 armed = false
                             }
                         }
                         .onEnded { value in
-                            let dx = -value.translation.width
-                            let projected = -value.predictedEndTranslation.width
-                            let shouldReply = axis == 1 && (dx > 48 || projected > 86)
+                            let dx = value.translation.width * sign
+                            let projected = value.predictedEndTranslation.width * sign
+                            let shouldReply = axis == 1 && (dx > 38 || projected > 72)
                             axis = nil
+                            sounded = false
                             if shouldReply {
-                                if !armed { ReplyHaptics.tap() }
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {
-                                    drag = 66
+                                    drag = 58
                                 }
                                 onReply()
-                                ReplyHaptics.tap()
                                 Task { @MainActor in
                                     try? await Task.sleep(nanoseconds: 120_000_000)
                                     withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
@@ -531,14 +513,6 @@ struct ReplySwipeModifier: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-private enum ReplyHaptics {
-    static func tap() {
-        #if os(iOS)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
     }
 }
 

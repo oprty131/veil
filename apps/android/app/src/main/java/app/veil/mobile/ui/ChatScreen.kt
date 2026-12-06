@@ -13,6 +13,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import app.veil.mobile.ui.theme.VeilDanger
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import app.veil.mobile.core.Call
 import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.Message
 import app.veil.mobile.core.User
@@ -338,10 +342,18 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     }
     val messages = model.messages[conversation.id].orEmpty()
     val listState = rememberLazyListState()
+    var newBelow by remember(conversation.id) { mutableStateOf(0) }
     var backDrag by remember(conversation.id) { mutableFloatStateOf(0f) }
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
+    val callBusy = model.activeCall != null || model.incomingCall != null || model.callStatus != "idle"
+    LaunchedEffect(model.activeCall?.id, model.incomingCall?.id) {
+        if (model.activeCall != null || model.incomingCall != null) confirmCallMode = null
+    }
 
+    LaunchedEffect(listState.firstVisibleItemIndex) {
+        if (listState.firstVisibleItemIndex <= 2) newBelow = 0
+    }
     var lastSeenMessage by remember(conversation.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(conversation.id, messages.lastOrNull()?.id) {
         // Load every visible video poster while the chat is open, not only
@@ -361,11 +373,16 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         val nearBottom = listState.firstVisibleItemIndex <= 2
         val latestIsMine = messages.lastOrNull()?.senderId == model.me
         lastSeenMessage = latest
-        // A message just sent by this user must be brought into view even if the
-        // list had drifted slightly; it used to look like the send did nothing.
-        if (first || nearBottom || latestIsMine) {
-            // Index 0 is the newest row in a reverse layout.
+        // Sending always brings the new bubble into view. Incoming messages
+        // follow only when the reader is already near the newest row.
+        if (first) {
+            newBelow = 0
             listState.scrollToItem(0)
+        } else if (nearBottom || latestIsMine) {
+            newBelow = 0
+            listState.animateScrollToItem(0)
+        } else {
+            newBelow += 1
         }
     }
 
@@ -376,17 +393,27 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             .statusBarsPadding()
             .imePadding()
             .pointerInput(conversation.id) {
-                val trigger = with(density) { 96.dp.toPx() }
+                val trigger = with(density) { 78.dp.toPx() }
+                val edge = with(density) { 24.dp.toPx() }
+                var allowed = false
                 detectHorizontalDragGestures(
-                    onDragStart = { backDrag = 0f },
-                    onDragCancel = { backDrag = 0f },
+                    onDragStart = { start ->
+                        allowed = start.x <= edge
+                        backDrag = 0f
+                    },
+                    onDragCancel = {
+                        allowed = false
+                        backDrag = 0f
+                    },
                     onDragEnd = {
-                        if (backDrag > trigger) model.clearSelection()
+                        if (allowed && backDrag > trigger) model.clearSelection()
+                        allowed = false
                         backDrag = 0f
                     },
                 ) { change, amount ->
-                    // Right swipe anywhere leaves the DM; left swipes stay
-                    // with the message row so they can open Reply.
+                    // DM navigation is a left-edge gesture now. A rightward
+                    // swipe on a left-aligned message belongs to Reply.
+                    if (!allowed) return@detectHorizontalDragGestures
                     backDrag = (backDrag + amount).coerceAtLeast(0f)
                     if (amount > 0f) change.consume()
                 }
@@ -416,10 +443,10 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             IconButton(onClick = { showDmSearch = true }) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search this DM", tint = VeilMuted)
             }
-            IconButton(onClick = { confirmCallMode = "audio" }) {
-                Icon(Icons.Outlined.Call, contentDescription = "Voice call", tint = VeilMint)
+            IconButton(enabled = !callBusy, onClick = { confirmCallMode = "audio" }) {
+                Icon(Icons.Outlined.Call, contentDescription = "Voice call", tint = if (callBusy) VeilMuted else VeilMint)
             }
-            IconButton(onClick = { confirmCallMode = "video" }) {
+            IconButton(enabled = !callBusy, onClick = { confirmCallMode = "video" }) {
                 Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)
             }
         }
@@ -461,6 +488,11 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
+                model.activeCall?.takeIf { it.conversationId == conversation.id }?.let { active ->
+                    item(key = "call-status") {
+                        OngoingCallCard(model, conversation, active)
+                    }
+                }
                 if (model.typingIds.contains(conversation.id)) {
                     item(key = "typing") { TypingIndicator(peer) }
                 }
@@ -478,13 +510,38 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 }
             }
             if (listState.firstVisibleItemIndex > 2) {
-                SmallFloatingActionButton(
-                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                    containerColor = VeilViolet,
-                    contentColor = Color(0xFF100A1C),
+                Box(
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp),
                 ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Jump to latest")
+                    SmallFloatingActionButton(
+                        onClick = {
+                            newBelow = 0
+                            scope.launch { listState.animateScrollToItem(0) }
+                        },
+                        containerColor = VeilViolet,
+                        contentColor = Color(0xFF100A1C),
+                    ) {
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Jump to latest")
+                    }
+                    if (newBelow > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 5.dp, y = (-5).dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(VeilDanger)
+                                .border(1.5.dp, Color(0xFF101114), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (newBelow > 99) "99+" else newBelow.toString(),
+                                color = Color.White,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -506,7 +563,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         }
         Composer(model)
     }
-    confirmCallMode?.let { mode ->
+    confirmCallMode?.takeIf { !callBusy }?.let { mode ->
         StartCallDialog(
             mode = mode,
             onStart = {
@@ -516,6 +573,38 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             onDismiss = { confirmCallMode = null },
         )
     }
+}
+
+@Composable
+private fun OngoingCallCard(model: AppModel, conversation: Conversation, call: Call) {
+    var now by remember(call.id) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(call.id) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val start = runCatching {
+        java.time.Instant.parse(call.startedAt ?: call.createdAt).toEpochMilli()
+    }.getOrDefault(now)
+    val elapsed = ((now - start) / 1000).coerceAtLeast(0)
+    val clock = "%d:%02d".format(elapsed / 60, elapsed % 60)
+    val peer = conversation.peer(model.me)
+    val state = peer?.let { p -> call.participants.firstOrNull { it.userId == p.id }?.state }
+    val detail = when {
+        model.callStatus == "reconnecting" -> "$clock · Reconnecting…"
+        state == "invited" -> "$clock · Waiting for ${peer?.displayName ?: "them"}"
+        state == "joined" -> "$clock · Tap to return"
+        else -> "$clock · You're alone"
+    }
+    CallEventCard(
+        title = "Call ongoing",
+        subtitle = detail,
+        video = call.mode == "video",
+        peer = peer,
+        live = true,
+        onClick = { model.callMinimized = false },
+    )
 }
 
 @Composable

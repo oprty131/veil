@@ -1,5 +1,8 @@
 package app.veil.mobile.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -7,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,11 +60,23 @@ fun Avatar(
         // Discord greys a caller's avatar until they actually join the room,
         // then restores the real profile colour. Keep the fallback gradient in
         // the same greyscale so initials and photos behave identically.
-        val saturation = if (grayscale) 0f else 0.55f
-        val top = Color.hsv(hue, saturation, if (grayscale) 0.56f else 0.78f)
-        val bottom = Color.hsv(hue, if (grayscale) 0f else 0.65f, if (grayscale) 0.38f else 0.46f)
-        val greyFilter = remember {
-            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        val filterSaturation by animateFloatAsState(
+            targetValue = if (grayscale) 0f else 1f,
+            animationSpec = tween(420),
+            label = "avatar-colour",
+        )
+        val top by animateColorAsState(
+            targetValue = Color.hsv(hue, if (grayscale) 0f else 0.55f, if (grayscale) 0.56f else 0.78f),
+            animationSpec = tween(420),
+            label = "avatar-top",
+        )
+        val bottom by animateColorAsState(
+            targetValue = Color.hsv(hue, if (grayscale) 0f else 0.65f, if (grayscale) 0.38f else 0.46f),
+            animationSpec = tween(420),
+            label = "avatar-bottom",
+        )
+        val colourFilter = remember(filterSaturation) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(filterSaturation) })
         }
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
@@ -71,7 +87,7 @@ fun Avatar(
                 .build(),
             contentDescription = name,
             contentScale = ContentScale.Crop,
-            colorFilter = greyFilter.takeIf { grayscale },
+            colorFilter = colourFilter,
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)

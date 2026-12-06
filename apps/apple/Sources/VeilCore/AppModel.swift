@@ -302,7 +302,10 @@ public final class AppModel: ObservableObject {
                 status: "active",
                 participants: [
                     CallSummary.Participant(userId: meUser.id, state: "joined"),
-                    CallSummary.Participant(userId: peer.id, state: joined ? "joined" : "invited"),
+                    CallSummary.Participant(
+                        userId: peer.id,
+                        state: joined ? "joined" : (alone ? "missed" : "invited")
+                    ),
                 ],
                 roomName: nil,
                 startedAt: formatter.string(from: callStart),
@@ -1689,6 +1692,20 @@ public final class AppModel: ObservableObject {
     private func applyCallState(_ call: CallSummary) {
         guard !dismissedCallIds.contains(call.id) else { return }
         let mineState = call.participants.first(where: { $0.userId == me })?.state
+        // A missed invitation only stops this device ringing. It must never
+        // clear the caller's active session or produce a Call Ended event.
+        if mineState == "missed" {
+            if incomingCall?.id == call.id {
+                incomingRingTask?.cancel()
+                incomingCall = nil
+                if activeCall == nil { callStatus = "idle" }
+                #if os(iOS)
+                CallKitManager.shared.end(callId: call.id)
+                #endif
+                bumpCallRevision()
+            }
+            return
+        }
         let departed = mineState == "left" || mineState == "declined"
         switch call.status {
         case "ringing":
@@ -1854,6 +1871,12 @@ public final class AppModel: ObservableObject {
             SessionStore.shared.saveSession(updated)
         case .callRing(let call):
             if call.initiatorId != me {
+                // A deliberate re-invite into the same still-running room must
+                // be allowed to ring even if this device declined it earlier.
+                if call.status == "ringing",
+                   call.participants.first(where: { $0.userId == me })?.state == "invited" {
+                    dismissedCallIds.remove(call.id)
+                }
                 let conversation = conversations.first(where: { $0.id == call.conversationId })
                 let caller = conversation?.members.first(where: { $0.id == call.initiatorId })?.displayName
                     ?? "Incoming call"
