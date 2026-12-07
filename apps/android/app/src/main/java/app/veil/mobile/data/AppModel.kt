@@ -1814,6 +1814,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * User removed the app task. Tear down local media and close the realtime
+     * socket without sending `call.end`: the server's disconnect grace keeps
+     * the room dormant and rejoinable, but the user must intentionally press
+     * Call to return.
+     */
+    fun disconnectForAppClose() {
+        val call = activeCall ?: return
+        ignoredCallIds.add(call.id)
+        clearCallState(notifyServer = true)
+        pendingCallEnd?.cancel()
+        pendingCallEnd = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { requireCore().raw("realtime.disconnect", emptyMap<String, Any?>()) }
+        }
+        RealtimeService.stop(getApplication())
+    }
+
     fun endCall() {
         val call = activeCall ?: incomingCall
         if (call == null) {

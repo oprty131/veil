@@ -1489,6 +1489,34 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// Best-effort shutdown when the OS terminates the app. No `call.end` is
+    /// sent, so the backend's disconnect grace keeps the room dormant for an
+    /// intentional rejoin instead of writing a premature Call Ended log.
+    public func disconnectForAppClose() {
+        let call = activeCall
+        if let call { dismissedCallIds.insert(call.id) }
+        if screenSharing { stopScreenShare() }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectAttempts = 0
+        activeCall = nil
+        incomingCall = nil
+        callStatus = "idle"
+        callError = nil
+        callMinimized = false
+        micEnabled = true
+        cameraEnabled = false
+        #if os(iOS)
+        if let call { CallKitManager.shared.end(callId: call.id) }
+        #endif
+        Task {
+            await callController.disconnect(notifyServer: true)
+            if let core {
+                _ = try? await core.send("realtime.disconnect")
+            }
+        }
+    }
+
     public func endCall() async {
         let call = activeCall
         if let call { dismissedCallIds.insert(call.id) }

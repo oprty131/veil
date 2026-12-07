@@ -69,4 +69,8 @@ final class VeilAppDelegate: NSObject, UIApplicationDelegate {
     func applicationDidEnterBackground(_ application: UIApplication) {
         AppModel.shared.scheduleBackgroundRefresh()
     }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        AppModel.shared.disconnectForAppClose()
+    }
 }

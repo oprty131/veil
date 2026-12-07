@@ -29,6 +29,13 @@ import app.veil.mobile.R
 class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping the task away is an explicit app close. Drop the media and
+        // socket; the backend keeps the room dormant for a short rejoin window.
+        (application as? app.veil.mobile.VeilApplication)?.model?.disconnectForAppClose()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             (application as? app.veil.mobile.VeilApplication)?.model?.endCall()

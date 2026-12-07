@@ -69,6 +69,7 @@ public struct RootView: View {
                 ChatShellView()
                 if let banner = model.inAppBanner {
                     InAppBannerView(banner: banner)
+                        .id(banner.id)
                         .environmentObject(model)
                         .zIndex(1)
                 }

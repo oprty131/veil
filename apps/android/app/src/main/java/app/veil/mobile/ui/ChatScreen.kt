@@ -416,8 +416,10 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     LaunchedEffect(conversation.id, messages.lastOrNull()?.id) {
         // Load every visible video poster while the chat is open, not only
         // when the lazy row scrolls into view.
+        val visibleWindow = (messages.takeLast(80) + messages.take(80))
+            .distinctBy { it.id }
         VideoThumbnails.prefetch(
-            messages.flatMap { message ->
+            visibleWindow.flatMap { message ->
                 message.attachments
                     .filter { it.kind == "video" && it.url.startsWith("http") }
                     .map { it.url }
