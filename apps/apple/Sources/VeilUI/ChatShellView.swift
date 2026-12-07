@@ -49,7 +49,7 @@ struct ChatShellView: View {
                         let dy = value.translation.height
                         // DM navigation is a screen-edge gesture. A rightward
                         // swipe on a left-aligned message belongs to Reply.
-                        if backAxis == nil, value.startLocation.x > 54 {
+                        if backAxis == nil, value.startLocation.x > 44 {
                             backAxis = -1
                         }
                         if backAxis == nil, abs(dx) + abs(dy) > 10 {

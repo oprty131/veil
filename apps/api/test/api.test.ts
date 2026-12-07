@@ -558,6 +558,7 @@ test("calls: start, accept, SFU signaling, end", async () => {
     const fetched = await api("/v1/screen-sessions/" + screen.token);
     assert.equal(fetched.status, "pending");
     assert.equal(fetched.userId, bob.user.id);
+    assert.ok(fetched.lastSeenAt, "the monitor can distinguish a live extension from a cancelled picker");
 
     await api("/v1/screen-sessions/" + screen.token + "/end", { method: "POST" });
     const expired = await fetch(base + "/v1/screen-sessions/" + screen.token);

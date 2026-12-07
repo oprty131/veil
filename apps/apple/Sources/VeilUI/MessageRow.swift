@@ -463,16 +463,6 @@ struct ReplySwipeModifier: ViewModifier {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10)
                         .onChanged { value in
-                            // The left edge belongs to DM navigation. Starting
-                            // a reply gesture there would fight the exit swipe.
-                            if value.startLocation.x <= 54 {
-                                if drag != 0 || axis != nil {
-                                    drag = 0
-                                    armed = false
-                                    axis = -1
-                                }
-                                return
-                            }
                             let dx = value.translation.width * sign
                             let dy = abs(value.translation.height)
                             if axis == nil, abs(dx) + dy > 8 {

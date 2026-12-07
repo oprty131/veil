@@ -309,8 +309,6 @@ fun MessageBubble(
     var swipe by remember(message.id) { mutableStateOf(0f) }
     var swipeDragging by remember(message.id) { mutableStateOf(false) }
     var swipeArmed by remember(message.id) { mutableStateOf(false) }
-    var swipeAllowed by remember(message.id) { mutableStateOf(true) }
-    val edgeGestureWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 38.dp.toPx() }
     val replyDirection = if (mine) -1f else 1f
     val swipeOffset by androidx.compose.animation.core.animateFloatAsState(
         targetValue = swipe * replyDirection,
@@ -371,11 +369,8 @@ fun MessageBubble(
                 .offset { androidx.compose.ui.unit.IntOffset(swipeOffset.toInt(), 0) }
                 .pointerInput(message.id, mine) {
                     detectHorizontalDragGestures(
-                        onDragStart = { start ->
-                            // A horizontal drag that begins in the left-edge
-                            // back zone belongs to DM navigation, never Reply.
-                            swipeAllowed = start.x > edgeGestureWidth
-                            swipeDragging = swipeAllowed
+                        onDragStart = {
+                            swipeDragging = true
                             swipeArmed = false
                         },
                         onDragEnd = {
@@ -394,7 +389,6 @@ fun MessageBubble(
                             swipe = 0f
                         },
                     ) { change, amount ->
-                        if (!swipeAllowed) return@detectHorizontalDragGestures
                         // The direction matches the message side: incoming
                         // bubbles move right, outgoing bubbles move left.
                         val next = (swipe + amount * replyDirection).coerceIn(0f, swipeLimit)
