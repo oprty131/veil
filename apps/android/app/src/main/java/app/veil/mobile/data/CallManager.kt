@@ -182,15 +182,24 @@ class CallManager(
             "answer" -> {
                 if (data.optString("pc") == "pub") {
                     val sdp = data.optString("sdp")
-                    if (sdp.isNotBlank()) {
-                        pub?.setRemoteDescription(object : SdpObserver {
+                    val pc = pub
+                    val expectedEpoch = epoch
+                    if (sdp.isNotBlank() && pc != null) {
+                        pc.setRemoteDescription(object : SdpObserver {
                             override fun onSetSuccess() {
+                                if (epoch != expectedEpoch || pub !== pc) return
                                 pubRemoteSet = true
                                 flushCandidates("pub")
                             }
                             override fun onCreateSuccess(sdp: SessionDescription?) = Unit
-                            override fun onCreateFailure(error: String?) = fail("SDP error: $error")
-                            override fun onSetFailure(error: String?) = fail("SDP error: $error")
+                            override fun onCreateFailure(error: String?) {
+                                if (epoch != expectedEpoch || pub !== pc) return
+                                fail("SDP error: $error")
+                            }
+                            override fun onSetFailure(error: String?) {
+                                if (epoch != expectedEpoch || pub !== pc) return
+                                fail("SDP error: $error")
+                            }
                         }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
                     }
                 }
@@ -567,11 +576,14 @@ class CallManager(
 
     private fun publish() {
         val pc = pub ?: return
+        val expectedEpoch = epoch
         val constraints = MediaConstraints()
         pc.createOffer(object : SdpObserver {
             override fun onCreateSuccess(sdp: SessionDescription) {
+                if (epoch != expectedEpoch || pub !== pc) return
                 pc.setLocalDescription(object : SdpObserver {
                     override fun onSetSuccess() {
+                        if (epoch != expectedEpoch || pub !== pc) return
                         send(JSONObject().put("type", "offer").put("pc", "pub").put("sdp", sdp.description))
                     }
                     override fun onCreateSuccess(sdp: SessionDescription?) = Unit
@@ -579,23 +591,33 @@ class CallManager(
                     override fun onSetFailure(error: String?) = fail("Could not apply the call offer: $error")
                 }, sdp)
             }
-            override fun onCreateFailure(error: String?) = fail("Could not create the call offer: $error")
+            override fun onCreateFailure(error: String?) {
+                if (epoch != expectedEpoch || pub !== pc) return
+                fail("Could not create the call offer: $error")
+            }
             override fun onSetSuccess() = Unit
-            override fun onSetFailure(error: String?) = fail("Could not apply the call offer: $error")
+            override fun onSetFailure(error: String?) {
+                if (epoch != expectedEpoch || pub !== pc) return
+                fail("Could not apply the call offer: $error")
+            }
         }, constraints)
     }
 
     private fun answerSubscriber(sdp: String) {
         if (sdp.isBlank()) return
         val pc = sub ?: return
+        val expectedEpoch = epoch
         pc.setRemoteDescription(object : SdpObserver {
             override fun onSetSuccess() {
+                if (epoch != expectedEpoch || sub !== pc) return
                 subRemoteSet = true
                 flushCandidates("sub")
                 pc.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(answer: SessionDescription) {
+                        if (epoch != expectedEpoch || sub !== pc) return
                         pc.setLocalDescription(object : SdpObserver {
                             override fun onSetSuccess() {
+                                if (epoch != expectedEpoch || sub !== pc) return
                                 send(JSONObject().put("type", "answer").put("pc", "sub").put("sdp", answer.description))
                             }
                             override fun onCreateSuccess(sdp: SessionDescription?) = Unit

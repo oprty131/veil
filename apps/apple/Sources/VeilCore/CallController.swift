@@ -296,16 +296,18 @@ public final class CallController {
 
     private func publishOffer() {
         guard let pub, let model else { return }
+        let expectedEpoch = epoch
         let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         pub.offer(for: constraints) { [weak self] sdp, error in
             Task { @MainActor in
-                guard let self, let sdp else {
+                guard let self, self.epoch == expectedEpoch, self.pub === pub else { return }
+                guard let sdp else {
                     model.handleCallConnectionFailure(error?.localizedDescription ?? "Could not create the call offer.")
                     return
                 }
                 pub.setLocalDescription(sdp) { [weak self] error in
                     Task { @MainActor in
-                        guard let self else { return }
+                        guard let self, self.epoch == expectedEpoch, self.pub === pub else { return }
                         if let error {
                             model.handleCallConnectionFailure(error.localizedDescription)
                             return
@@ -319,10 +321,11 @@ public final class CallController {
 
     private func answerSubscriber(_ sdp: String) {
         guard let sub, let model else { return }
+        let expectedEpoch = epoch
         let description = LKRTCSessionDescription(type: .offer, sdp: sdp)
         sub.setRemoteDescription(description) { [weak self] error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.epoch == expectedEpoch, self.sub === sub else { return }
                 if let error {
                     model.handleCallConnectionFailure(error.localizedDescription)
                     return
@@ -332,13 +335,14 @@ public final class CallController {
                 let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
                 sub.answer(for: constraints) { [weak self] answer, error in
                     Task { @MainActor in
-                        guard let self, let answer else {
+                        guard let self, self.epoch == expectedEpoch, self.sub === sub else { return }
+                        guard let answer else {
                             model.handleCallConnectionFailure(error?.localizedDescription ?? "Could not create the call answer.")
                             return
                         }
                         sub.setLocalDescription(answer) { [weak self] error in
                             Task { @MainActor in
-                                guard let self else { return }
+                                guard let self, self.epoch == expectedEpoch, self.sub === sub else { return }
                                 if let error {
                                     model.handleCallConnectionFailure(error.localizedDescription)
                                 } else {
@@ -354,14 +358,16 @@ public final class CallController {
 
     private func setRemote(_ pc: LKRTCPeerConnection?, type: LKRTCSdpType, sdp: String) {
         guard let pc else { return }
+        let expectedEpoch = epoch
         pc.setRemoteDescription(LKRTCSessionDescription(type: type, sdp: sdp)) { [weak self] error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.epoch == expectedEpoch,
+                      (self.pub === pc || self.sub === pc) else { return }
                 if let error {
                     self.model?.handleCallConnectionFailure(error.localizedDescription)
                 } else {
-                    self.pubRemoteSet = true
-                    self.flushCandidates("pub")
+                    if self.pub === pc { self.pubRemoteSet = true; self.flushCandidates("pub") }
+                    if self.sub === pc { self.subRemoteSet = true; self.flushCandidates("sub") }
                 }
             }
         }

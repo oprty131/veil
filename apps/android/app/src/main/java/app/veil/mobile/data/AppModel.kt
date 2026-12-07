@@ -191,6 +191,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var bannerJob: Job? = null
     private var incomingTimeoutJob: Job? = null
     private var callReconnectJob: Job? = null
+    private var pendingCallEnd: Job? = null
     private var callReconnectAttempts = 0
     private var soundCallId: String? = null
     private var knownJoinedCallUsers: Set<String> = emptySet()
@@ -1594,6 +1595,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         callError = null
         callStatus = "starting"
         viewModelScope.launch {
+            pendingCallEnd?.join()
             val call = try {
                 withTimeoutOrNull(20_000) {
                     callLifecycle.withLock {
@@ -1759,7 +1761,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // if the server request hangs or the access token expired. Server-side
         // mutations are serialized so a new call cannot race this leave.
         clearCallState()
-        viewModelScope.launch {
+        pendingCallEnd = viewModelScope.launch {
             withTimeoutOrNull(15_000) {
                 callLifecycle.withLock {
                     runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
@@ -1874,6 +1876,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun clearLocalSession() {
         ignoredCallIds.clear()
         callVersions.clear()
+        pendingCallEnd?.cancel()
+        pendingCallEnd = null
         cancelVoiceRecording()?.delete()
         session = null
         conversations = emptyList()
