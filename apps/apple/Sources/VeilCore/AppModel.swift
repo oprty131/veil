@@ -2091,10 +2091,16 @@ public final class AppModel: ObservableObject {
                 if mineState == "joined" || mineState == nil {
                     callRefreshFailures = 0
                 }
-            }
-            if incomingCall?.id == call.id {
+            } else if incomingCall?.id == call.id {
+                // Accepted on another device: stop ringing here, but do not
+                // leave a media-less call screen behind. The room remains an
+                // ongoing call that this device can intentionally join.
                 incomingCall = nil
-                if callStatus == "idle" || callStatus == "starting" { callStatus = "connecting" }
+                callMinimized = false
+                if activeCall == nil { callStatus = "idle" }
+                #if os(iOS)
+                CallKitManager.shared.end(callId: call.id)
+                #endif
             }
             bumpCallRevision()
         case "ended", "declined", "missed", "cancelled":

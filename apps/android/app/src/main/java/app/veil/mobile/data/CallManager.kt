@@ -106,6 +106,8 @@ class CallManager(
     private var screenTrack: VideoTrack? = null
     private var screenSender: RtpSender? = null
     private var screenPublished = false
+    /** Set by media-state so a track with a rewritten id is still a screen. */
+    private var expectScreenTrack = false
     private var pub: PeerConnection? = null
     private var sub: PeerConnection? = null
     private var joined = false
@@ -213,6 +215,7 @@ class CallManager(
             "media-state" -> {
                 val sharing = data.optBoolean("screen", false)
                 remoteScreenSharing = sharing
+                expectScreenTrack = sharing && remoteVideos.none { it.screen }
                 if (!sharing) {
                     remoteVideos = remoteVideos.filterNot { it.screen }
                     onTracksChanged()
@@ -434,6 +437,7 @@ class CallManager(
         sub = null
         remoteVideos = emptyList()
         remoteScreenSharing = false
+        expectScreenTrack = false
         hasRemoteAudio = false
         runCatching { audioModule?.release() }
         audioModule = null
@@ -817,8 +821,14 @@ class CallManager(
 
     private fun addRemote(track: VideoTrack) {
         if (remoteVideos.any { it.track == track }) return
-        val screen = runCatching { track.id().contains("screen", ignoreCase = true) }.getOrDefault(false)
-        if (screen) remoteScreenSharing = true
+        val byId = runCatching { track.id().contains("screen", ignoreCase = true) }.getOrDefault(false)
+        // Pion rewrites forwarded track ids, so media-state is the fallback
+        // signal for the first new video track after sharing starts.
+        val screen = byId || (expectScreenTrack && remoteVideos.none { it.screen })
+        if (screen) {
+            expectScreenTrack = false
+            remoteScreenSharing = true
+        }
         remoteVideos = remoteVideos + RemoteVideo(if (screen) "Screen share" else "Guest", track, screen)
         onTracksChanged()
     }
@@ -829,6 +839,7 @@ class CallManager(
         remoteVideos = remoteVideos - removed.toSet()
         if (removed.any { it.screen } && remoteVideos.none { it.screen }) {
             remoteScreenSharing = false
+            expectScreenTrack = false
         }
         onTracksChanged()
     }
@@ -859,13 +870,13 @@ class CallManager(
         // 1920x1080 virtual display onto a 1080x2400 phone produced letterboxed,
         // blurred and sometimes black shares; scaling the longest edge keeps
         // text crisp and the whole screen visible.
-        var screenMaxDimension = 1920
+        var screenMaxDimension = 2560
         var screenFps = 30
-        var screenBitrate = 5_000_000
+        var screenBitrate = 6_000_000
         when (screenQuality) {
             "standard" -> { screenMaxDimension = 1280; screenFps = 24; screenBitrate = 1_500_000 }
             "maximum" -> { screenMaxDimension = 2560; screenFps = 30; screenBitrate = 8_000_000 }
-            else -> { screenMaxDimension = 1920; screenFps = 30; screenBitrate = 5_000_000 }
+            else -> { screenMaxDimension = 2560; screenFps = 30; screenBitrate = 6_000_000 }
         }
         when (mode) {
             "performance" -> {

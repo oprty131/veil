@@ -1137,8 +1137,18 @@ private fun CallTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.width(38.dp), contentAlignment = Alignment.CenterStart) {
-                Avatar(peer?.displayName ?: title, peer?.avatarUrl, 22.dp)
-                Avatar(me?.displayName ?: "You", me?.avatarUrl, 22.dp, modifier = Modifier.offset(x = 11.dp))
+                Avatar(
+                    peer?.displayName ?: title,
+                    peer?.avatarUrl,
+                    22.dp,
+                    modifier = Modifier.border(1.5.dp, if (connected) DiscordGreen else Color.Transparent, CircleShape),
+                )
+                Avatar(
+                    me?.displayName ?: "You",
+                    me?.avatarUrl,
+                    22.dp,
+                    modifier = Modifier.offset(x = 11.dp).border(1.5.dp, DiscordGreen, CircleShape),
+                )
             }
             Spacer(Modifier.width(6.dp))
             Text(

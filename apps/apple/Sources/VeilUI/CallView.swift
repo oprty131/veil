@@ -62,7 +62,7 @@ struct CallView: View {
     }
     private var remoteScreen: LKRTCVideoTrack? {
         guard model.callController.remoteScreenSharing else { return nil }
-        return model.callController.remoteVideoTracks.first(where: { isScreenTrack($0.1) })?.1
+        return model.callController.remoteVideoTracks.first(where: { isScreenEntry($0) })?.1
     }
 
     private var started: Date? {
@@ -320,7 +320,7 @@ struct CallView: View {
                                 .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
                                 .saturation(remoteMediaConnected ? 1 : 0)
                                 .animation(.easeInOut(duration: 0.45), value: remoteMediaConnected)
-                            if remoteMediaConnected {
+                            if remoteParticipantJoined {
                                 Circle()
                                     .fill(Color(hex: 0x23A55A))
                                     .frame(width: 7, height: 7)
@@ -375,6 +375,10 @@ struct CallView: View {
         track.trackId.lowercased().contains("screen")
     }
 
+    private func isScreenEntry(_ entry: (String, LKRTCVideoTrack)) -> Bool {
+        entry.0 == "Screen share" || isScreenTrack(entry.1)
+    }
+
     @ViewBuilder
     private func stage(remote: [(String, LKRTCVideoTrack)]) -> some View {
         if alone {
@@ -382,9 +386,9 @@ struct CallView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
         } else {
             let screen = model.callController.remoteScreenSharing
-                ? remote.first(where: { isScreenTrack($0.1) })
+                ? remote.first(where: { isScreenEntry($0) })
                 : nil
-            let camera = remote.first(where: { !isScreenTrack($0.1) })
+            let camera = remote.first(where: { !isScreenEntry($0) })
             VStack(spacing: 9) {
                 if let screen {
                     ScreenShareTile(
@@ -414,6 +418,7 @@ struct CallView: View {
                         video: remoteMediaConnected ? camera?.1 : nil,
                         joined: remoteMediaConnected,
                         isSelf: false,
+                        serverJoined: remoteParticipantJoined,
                         micMuted: false,
                         subtitle: nil,
                         onTap: toggleDock
@@ -636,6 +641,7 @@ private struct CallTile: View {
     let video: LKRTCVideoTrack?
     let joined: Bool
     let isSelf: Bool
+    var serverJoined = false
     let micMuted: Bool
     let subtitle: String?
     var mirror = false
@@ -664,13 +670,13 @@ private struct CallTile: View {
                 AvatarView(name: name, url: avatarURL, size: 104)
                     .saturation(isSelf || joined ? 1 : 0)
                     .overlay {
-                        if !isSelf, joined {
+                        if serverJoined {
                             Circle()
                                 .stroke(Color(hex: 0x23A55A).opacity(0.9), lineWidth: 3)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if !isSelf, joined {
+                        if serverJoined {
                             Circle()
                                 .fill(Color(hex: 0x23A55A))
                                 .frame(width: 22, height: 22)

@@ -1670,10 +1670,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (activeCall?.id == call.id) {
                     activeCall = call
                     maybePlayJoinSound(call)
-                }
-                if (incomingCall?.id == call.id) {
+                } else if (incomingCall?.id == call.id) {
+                    // Accepted on another device: dismiss the local ringer
+                    // without creating a call screen that has no media session.
                     incomingCall = null
-                    if (callStatus == "idle" || callStatus == "starting") callStatus = "connecting"
+                    callMinimized = false
+                    if (activeCall == null) callStatus = "idle"
+                    cancelCallNotification(call.id)
                 }
                 callRevision++
             }

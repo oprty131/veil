@@ -55,6 +55,9 @@ public final class CallController {
     private var iceGraceTask: Task<Void, Never>?
     private var lastIceState: [String: LKRTCIceConnectionState] = [:]
     private var remoteAudioTrackIds = Set<String>()
+    /// Pion may rewrite forwarded track ids; media-state marks the next new
+    /// video track as the screen share in that case.
+    private var expectScreenTrack = false
 
     public init() {}
 
@@ -75,6 +78,7 @@ public final class CallController {
         pendingCandidates.removeAll()
         remoteVideoTracks = []
         remoteScreenSharing = false
+        expectScreenTrack = false
         localCameraTrack = nil
         model.updateCallStatus("connecting")
         do {
@@ -141,8 +145,10 @@ public final class CallController {
         case "media-state":
             let sharing = signal["screen"] as? Bool ?? false
             remoteScreenSharing = sharing
+            expectScreenTrack = sharing &&
+                !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" })
             if !sharing {
-                remoteVideoTracks.removeAll { isScreenTrack($0.1) }
+                remoteVideoTracks.removeAll { isScreenTrack($0.1) || $0.0 == "Screen share" }
             }
             model?.bumpCallRevision()
         default:
@@ -321,6 +327,7 @@ public final class CallController {
         factory = nil
         remoteVideoTracks = []
         remoteScreenSharing = false
+        expectScreenTrack = false
         model?.bumpCallRevision()
     }
 
@@ -467,16 +474,24 @@ public final class CallController {
     fileprivate func addRemote(_ track: LKRTCVideoTrack, epoch: Int) {
         guard epoch == self.epoch else { return }
         if remoteVideoTracks.contains(where: { $0.1.trackId == track.trackId }) { return }
-        remoteVideoTracks.append(("Guest", track))
-        if isScreenTrack(track) { remoteScreenSharing = true }
+        let screen = isScreenTrack(track) ||
+            (expectScreenTrack && !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" }))
+        if screen {
+            expectScreenTrack = false
+            remoteScreenSharing = true
+        }
+        remoteVideoTracks.append((screen ? "Screen share" : "Guest", track))
         model?.bumpCallRevision()
     }
 
     fileprivate func removeRemote(_ track: LKRTCVideoTrack, epoch: Int) {
         guard epoch == self.epoch else { return }
+        let removed = remoteVideoTracks.filter { $0.1.trackId == track.trackId }
         remoteVideoTracks.removeAll { $0.1.trackId == track.trackId }
-        if isScreenTrack(track), !remoteVideoTracks.contains(where: { isScreenTrack($0.1) }) {
+        if removed.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" }),
+           !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" }) {
             remoteScreenSharing = false
+            expectScreenTrack = false
         }
         model?.bumpCallRevision()
     }
