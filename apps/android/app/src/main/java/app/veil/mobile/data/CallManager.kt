@@ -302,6 +302,10 @@ class CallManager(
         }
         val egl = eglBase ?: return false
         val created = factory ?: return false
+        val pc = pub ?: return false
+        // Renegotiating before the publisher has joined leaves the SFU with a
+        // screen track it cannot route. Wait for the media session.
+        if (!joined) return false
         val permission = permissionData ?: return false
         val profile = performanceProfile()
         if (screenTrack == null) {
@@ -329,11 +333,16 @@ class CallManager(
         screenTrack?.setEnabled(true)
         val track = screenTrack
         if (!screenPublished && track != null) {
-            screenSender = pub?.addTrack(track)
-            applyEncoding(screenSender, profile.screenBitrate, profile.screenFps)
+            val sender = pc.addTrack(track)
+            if (sender == null) {
+                stopScreenShareInternal()
+                return false
+            }
+            screenSender = sender
+            applyEncoding(sender, profile.screenBitrate, profile.screenFps)
             screenPublished = true
             send(JSONObject().put("type", "media-state").put("screen", true))
-            if (joined) publish()
+            publish()
         }
         return true
     }
@@ -846,24 +855,50 @@ class CallManager(
             "maximum" -> { width = 1280; height = 720; fps = 30; bitrate = 2_500_000 }
             else -> { width = 1280; height = 720; fps = 30; bitrate = 1_800_000 }
         }
-        var screenWidth = 1920; var screenHeight = 1080; var screenFps = 24; var screenBitrate = 2_500_000
+        // Screen capture keeps the display's real aspect ratio. Forcing a
+        // 1920x1080 virtual display onto a 1080x2400 phone produced letterboxed,
+        // blurred and sometimes black shares; scaling the longest edge keeps
+        // text crisp and the whole screen visible.
+        var screenMaxDimension = 1920
+        var screenFps = 30
+        var screenBitrate = 5_000_000
         when (screenQuality) {
-            "standard" -> { screenWidth = 1280; screenHeight = 720; screenFps = 15; screenBitrate = 1_000_000 }
-            "maximum" -> { screenWidth = 2560; screenHeight = 1440; screenFps = 30; screenBitrate = 5_000_000 }
-            else -> { screenWidth = 1920; screenHeight = 1080; screenFps = 24; screenBitrate = 2_500_000 }
+            "standard" -> { screenMaxDimension = 1280; screenFps = 24; screenBitrate = 1_500_000 }
+            "maximum" -> { screenMaxDimension = 2560; screenFps = 30; screenBitrate = 8_000_000 }
+            else -> { screenMaxDimension = 1920; screenFps = 30; screenBitrate = 5_000_000 }
         }
         when (mode) {
             "performance" -> {
                 width = maxOf(320, width * 3 / 4); height = maxOf(180, height * 3 / 4)
                 fps = minOf(fps, 24); bitrate = bitrate * 2 / 3
-                screenWidth = minOf(screenWidth, 1600); screenHeight = screenWidth * 9 / 16
-                screenFps = minOf(screenFps, 18); screenBitrate = screenBitrate * 2 / 3
+                screenMaxDimension = minOf(screenMaxDimension, 1600)
+                screenFps = minOf(screenFps, 24)
+                screenBitrate = screenBitrate * 2 / 3
             }
             "quality" -> {
                 bitrate = bitrate * 5 / 4; screenBitrate = screenBitrate * 5 / 4
             }
         }
+        val (screenWidth, screenHeight) = screenCaptureSize(screenMaxDimension)
         return PerfProfile(width, height, fps, bitrate, screenWidth, screenHeight, screenFps, screenBitrate)
+    }
+
+    /** Longest-edge downscale without changing the screen's orientation. */
+    private fun screenCaptureSize(maxDimension: Int): Pair<Int, Int> {
+        val bounds = if (Build.VERSION.SDK_INT >= 30) {
+            context.getSystemService(android.view.WindowManager::class.java)?.maximumWindowMetrics?.bounds
+        } else {
+            null
+        }
+        val displayWidth = bounds?.width() ?: context.resources.displayMetrics.widthPixels
+        val displayHeight = bounds?.height() ?: context.resources.displayMetrics.heightPixels
+        val rawWidth = displayWidth.coerceAtLeast(2)
+        val rawHeight = displayHeight.coerceAtLeast(2)
+        val longest = maxOf(rawWidth, rawHeight)
+        val scale = minOf(1f, maxDimension.toFloat() / longest.toFloat())
+        val width = ((rawWidth * scale).toInt().coerceAtLeast(2) / 2) * 2
+        val height = ((rawHeight * scale).toInt().coerceAtLeast(2) / 2) * 2
+        return width to height
     }
 
     private fun applyEncoding(sender: RtpSender?, bitrate: Int, fps: Int) {

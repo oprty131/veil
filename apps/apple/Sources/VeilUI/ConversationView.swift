@@ -10,6 +10,9 @@ struct ConversationView: View {
 
     private var peer: User? { conversation.peer(me: model.me) }
     private var peerOnline: Bool { peer.map { model.onlineUserIds.contains($0.id) } ?? false }
+    private var peerInCall: Bool { peer.map { model.isUserInCall($0.id) } ?? false }
+    private var ongoingCall: CallSummary? { model.ongoingCall(for: conversation.id) }
+    private var localCall: Bool { model.activeCall?.conversationId == conversation.id }
     private var title: String { conversation.displayTitle(me: model.me) }
     private var messages: [Message] { model.messages[conversation.id] ?? [] }
     private var lastOutgoingId: String? {
@@ -19,6 +22,11 @@ struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let ongoingCall, !localCall {
+                OngoingCallBanner(call: ongoingCall, conversation: conversation) {
+                    Task { await model.startCall(mode: ongoingCall.mode, forceVeil: true) }
+                }
+            }
             Divider().overlay(VeilTheme.border)
             messageList
         }
@@ -47,6 +55,7 @@ struct ConversationView: View {
             if let mode = confirmCallMode,
                model.activeCall == nil,
                model.incomingCall == nil,
+               model.ongoingCall(for: conversation.id) == nil,
                model.callStatus == "idle" {
                 StartCallPrompt(
                     mode: mode,
@@ -65,6 +74,9 @@ struct ConversationView: View {
             if id != nil { confirmCallMode = nil }
         }
         .onChange(of: model.incomingCall?.id) { id in
+            if id != nil { confirmCallMode = nil }
+        }
+        .onChange(of: model.ongoingCalls[conversation.id]?.id) { id in
             if id != nil { confirmCallMode = nil }
         }
         .task(id: messages.count) {
@@ -108,7 +120,7 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Back to conversations")
             #endif
-            AvatarView(name: title, url: peer?.avatarUrl, size: 38, online: peerOnline)
+            AvatarView(name: title, url: peer?.avatarUrl, size: 38, online: peerOnline || peerInCall)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(.headline, design: .rounded, weight: .semibold))
@@ -117,6 +129,9 @@ struct ConversationView: View {
                     if model.peerTyping.contains(conversation.id) {
                         Text("typing")
                             .foregroundStyle(VeilTheme.violet)
+                    } else if peerInCall {
+                        Text("In a call")
+                            .foregroundStyle(VeilTheme.mint)
                     } else if let username = peer?.username {
                         Text("@\(username)")
                             .foregroundStyle(VeilTheme.muted)
@@ -139,36 +154,49 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .help("Search this conversation")
             Button {
-                if model.activeCall != nil {
+                if localCall {
                     Task { await model.endCall() }
+                } else if let ongoingCall {
+                    Task { await model.startCall(mode: ongoingCall.mode, forceVeil: true) }
                 } else {
                     confirmCallMode = "audio"
                 }
             } label: {
-                Image(systemName: model.activeCall != nil ? "phone.down.fill" : "phone")
+                Image(systemName: localCall ? "phone.down.fill" : "phone.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(model.activeCall != nil ? .white : VeilTheme.muted)
+                    .foregroundStyle(localCall ? .white : (ongoingCall != nil ? VeilTheme.mint : VeilTheme.muted))
                     .frame(width: 30, height: 30)
                     .background(
-                        model.activeCall != nil ? VeilTheme.danger : VeilTheme.elevated.opacity(0.65),
+                        localCall ? VeilTheme.danger
+                            : (ongoingCall != nil ? VeilTheme.mint.opacity(0.16) : VeilTheme.elevated.opacity(0.65)),
                         in: Circle()
                     )
             }
             .buttonStyle(.plain)
-            .disabled(model.activeCall == nil && (model.incomingCall != nil || model.callStatus != "idle"))
-            .help(model.activeCall != nil ? "End call" : "Voice call")
-            .accessibilityLabel(model.activeCall != nil ? "End call" : "Voice call")
+            .disabled(!localCall && ongoingCall == nil &&
+                      (model.incomingCall != nil || model.callStatus != "idle"))
+            .help(localCall ? "End call" : (ongoingCall != nil ? "Join ongoing call" : "Voice call"))
+            .accessibilityLabel(localCall ? "End call" : (ongoingCall != nil ? "Join ongoing call" : "Voice call"))
             .accessibilityIdentifier("call-voice-button")
-            Button { confirmCallMode = "video" } label: {
-                Image(systemName: "video")
+            Button {
+                if let ongoingCall {
+                    Task { await model.startCall(mode: ongoingCall.mode, forceVeil: true) }
+                } else {
+                    confirmCallMode = "video"
+                }
+            } label: {
+                Image(systemName: ongoingCall != nil ? "video.fill" : "video")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(VeilTheme.muted)
+                    .foregroundStyle(ongoingCall != nil ? VeilTheme.mint : VeilTheme.muted)
                     .frame(width: 30, height: 30)
-                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+                    .background(
+                        ongoingCall != nil ? VeilTheme.mint.opacity(0.16) : VeilTheme.elevated.opacity(0.65),
+                        in: Circle()
+                    )
             }
             .buttonStyle(.plain)
-            .disabled(model.activeCall != nil || model.incomingCall != nil || model.callStatus != "idle")
-            .help("Video call")
+            .disabled(localCall || model.activeCall != nil || model.incomingCall != nil || model.callStatus != "idle")
+            .help(ongoingCall != nil ? "Join ongoing call" : "Video call")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -552,6 +580,70 @@ private struct StartCallPrompt: View {
     }
 }
 
+
+private struct OngoingCallBanner: View {
+    @EnvironmentObject private var model: AppModel
+    let call: CallSummary
+    let conversation: Conversation
+    let onJoin: () -> Void
+    @State private var pulse = false
+
+    private var peer: User? { conversation.peer(me: model.me) }
+    private var peerState: String? {
+        peer.flatMap { user in call.participants.first { $0.userId == user.id }?.state }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(VeilTheme.mint.opacity(0.16))
+                    .frame(width: 28, height: 28)
+                    .scaleEffect(pulse ? 1.12 : 0.92)
+                    .opacity(pulse ? 0.55 : 0.95)
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(VeilTheme.mint)
+            }
+            .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: pulse)
+            .onAppear { pulse = true }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Call ongoing")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(VeilTheme.text)
+                Text(bannerDetail)
+                    .font(.system(size: 9, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
+            }
+            Spacer(minLength: 6)
+            Button(action: onJoin) {
+                Text("Join")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(hex: 0x100A1C))
+                    .padding(.horizontal, 14)
+                    .frame(height: 28)
+                    .background(VeilTheme.mint, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("join-ongoing-call")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(VeilTheme.mint.opacity(0.05))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(VeilTheme.border).frame(height: 1)
+        }
+        .accessibilityIdentifier("ongoing-call-banner")
+    }
+
+    private var bannerDetail: String {
+        switch peerState {
+        case "joined": return "\(peer?.displayName ?? "They") is in the call"
+        case "invited": return "Waiting for \(peer?.displayName ?? "them") to join"
+        default: return call.mode == "video" ? "Video call in progress" : "Voice call in progress"
+        }
+    }
+}
 
 private struct DeleteMessagePrompt: View {
     @EnvironmentObject private var model: AppModel

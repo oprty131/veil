@@ -96,13 +96,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         screenQuality = quality
         switch quality {
         case "standard":
-            screenMaxDimension = 1280; screenFps = 15; screenBitrate = 1_000_000
+            screenMaxDimension = 1280; screenFps = 24; screenBitrate = 1_500_000
         case "maximum":
-            screenMaxDimension = 2560; screenFps = 30; screenBitrate = 5_000_000
-        case "high", "auto":
-            screenMaxDimension = 1920; screenFps = 24; screenBitrate = 2_500_000
+            screenMaxDimension = 2560; screenFps = 30; screenBitrate = 8_000_000
+        case "high":
+            screenMaxDimension = 1920; screenFps = 30; screenBitrate = 5_000_000
         default:
-            screenMaxDimension = 1920; screenFps = 24; screenBitrate = 2_500_000
+            screenMaxDimension = 1920; screenFps = 30; screenBitrate = 5_000_000
         }
         // The token is single-use configuration, not something to leave in a
         // system-wide pasteboard after the broadcast starts.

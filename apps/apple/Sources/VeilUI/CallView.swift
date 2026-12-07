@@ -663,6 +663,26 @@ private struct CallTile: View {
                 }
                 AvatarView(name: name, url: avatarURL, size: 104)
                     .saturation(isSelf || joined ? 1 : 0)
+                    .overlay {
+                        if !isSelf, joined {
+                            Circle()
+                                .stroke(Color(hex: 0x23A55A).opacity(0.9), lineWidth: 3)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !isSelf, joined {
+                            Circle()
+                                .fill(Color(hex: 0x23A55A))
+                                .frame(width: 22, height: 22)
+                                .overlay {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
+                                .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 2))
+                                .offset(x: 6, y: 6)
+                        }
+                    }
                     .animation(.easeInOut(duration: 0.45), value: joined)
                     .animation(.easeInOut(duration: 0.45), value: isSelf)
                     .animation(.easeInOut(duration: 0.35), value: video != nil)

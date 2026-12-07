@@ -375,8 +375,6 @@ fun MessageBubble(
                         },
                         onDragEnd = {
                             if (swipe >= swipeTrigger) {
-                                runCatching { SoundEffects.replyActivated(context) }
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 model.reply(message)
                             }
                             swipeDragging = false
@@ -395,7 +393,11 @@ fun MessageBubble(
                         if (next > 0f) {
                             swipe = next
                             if (next >= swipeTrigger) {
-                                swipeArmed = true
+                                if (!swipeArmed) {
+                                    swipeArmed = true
+                                    runCatching { SoundEffects.replyActivated(context) }
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
                             } else if (next < swipeTrigger - 8f) {
                                 swipeArmed = false
                             }
@@ -614,7 +616,6 @@ fun MessageBubble(
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
-            Avatar(sender?.displayName ?: "You", sender?.avatarUrl, 31.dp)
         }
     }
     }

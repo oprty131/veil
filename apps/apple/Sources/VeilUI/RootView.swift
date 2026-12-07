@@ -74,22 +74,25 @@ public struct RootView: View {
                         .zIndex(1)
                 }
                 if let call = model.activeCall {
-                    Group {
-                        if model.callMinimized {
-                            OngoingCallBubble()
-                                .transition(.scale(scale: 0.86, anchor: .bottomTrailing)
-                                    .combined(with: .opacity))
-                        } else {
-                            CallView()
-                                .id(call.id)
-                                .transition(.asymmetric(
-                                    insertion: .opacity.combined(with: .scale(scale: 0.97)),
-                                    removal: .opacity.combined(with: .move(edge: .bottom))
-                                ))
-                        }
+                    // Keep the call surface mounted while minimized. Tearing
+                    // down the WebRTC video views on the chevron tap could
+                    // release a renderer while a physical device was still
+                    // drawing into it, which crashed iOS. Hiding it keeps the
+                    // media pipeline stable for the floating PFP.
+                    CallView()
+                        .id(call.id)
+                        .opacity(model.callMinimized ? 0 : 1)
+                        .allowsHitTesting(!model.callMinimized)
+                        .accessibilityHidden(model.callMinimized)
+                        .environmentObject(model)
+                        .zIndex(model.callMinimized ? 0 : 2)
+                    if model.callMinimized {
+                        OngoingCallBubble()
+                            .environmentObject(model)
+                            .transition(.scale(scale: 0.86, anchor: .bottomTrailing)
+                                .combined(with: .opacity))
+                            .zIndex(3)
                     }
-                    .environmentObject(model)
-                    .zIndex(2)
                 }
                 if model.incomingCall != nil {
                     IncomingCallView()

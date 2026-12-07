@@ -61,6 +61,11 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var isSearching = false
     @Published public private(set) var archiveStatus: ArchiveStatus?
     @Published public private(set) var activeCall: CallSummary?
+    /// Server-authoritative rooms keyed by conversation. This is populated
+    /// even when this device has not joined the media session, so a second
+    /// device (or the other participant) can see that a call is already in
+    /// progress and join it instead of being offered a brand-new call.
+    @Published public private(set) var ongoingCalls: [String: CallSummary] = [:]
     @Published public var callMinimized = false
     @Published public var inAppBanner: InAppBanner?
     /// Starts false so a background notification reply process cannot claim
@@ -486,6 +491,54 @@ public final class AppModel: ObservableObject {
             return "Delivered"
         }
         return "Sent"
+    }
+
+    /// A server-known room for this DM, whether or not this device is in it.
+    public func ongoingCall(for conversationId: String) -> CallSummary? {
+        guard let call = ongoingCalls[conversationId],
+              call.status == "ringing" || call.status == "active" else { return nil }
+        return call
+    }
+
+    /// Green "in a call" state is driven by the authoritative participant list,
+    /// not by the local call screen. It therefore appears on the other person's
+    /// device as soon as the server marks them joined.
+    public func isUserInCall(_ userId: String) -> Bool {
+        if let call = activeCall, call.status == "active",
+           call.participants.contains(where: { $0.userId == userId && $0.state == "joined" }) {
+            return true
+        }
+        return ongoingCalls.values.contains { call in
+            call.status == "active" &&
+                call.participants.contains(where: { $0.userId == userId && $0.state == "joined" })
+        }
+    }
+
+    private func rememberOngoing(_ call: CallSummary) {
+        guard call.status == "ringing" || call.status == "active" else { return }
+        ongoingCalls[call.conversationId] = call
+    }
+
+    private func forgetOngoingCall(_ call: CallSummary) {
+        if ongoingCalls[call.conversationId]?.id == call.id {
+            ongoingCalls.removeValue(forKey: call.conversationId)
+        }
+    }
+
+    /// Reconcile every live room after a cold launch or reconnect. Calls are
+    /// still never auto-joined; only invitations are restored automatically.
+    public func refreshOngoingCalls() async {
+        guard phase == .ready, session != nil, let core else { return }
+        guard let calls = try? await core.sendDecodable([CallSummary].self, command: "call.active") else { return }
+        var next: [String: CallSummary] = [:]
+        for call in calls where call.status == "ringing" || call.status == "active" {
+            next[call.conversationId] = call
+        }
+        ongoingCalls = next
+        if let active = activeCall,
+           let fresh = calls.first(where: { $0.id == active.id }) {
+            activeCall = fresh
+        }
     }
 
     public func refreshConversations() async {
@@ -1375,7 +1428,7 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    public func startCall(mode: String) async {
+    public func startCall(mode: String, forceVeil: Bool = false) async {
         guard let core, let conversation = selectedConversation else { return }
         // The room may still be alive even when the UI was minimized. Bring it
         // back instead of creating a second call record.
@@ -1384,7 +1437,7 @@ public final class AppModel: ObservableObject {
             return
         }
         let phoneCalls = UserDefaults.standard.object(forKey: "veil.phone.calls") as? Bool ?? true
-        if mode == "audio", phoneCalls {
+        if mode == "audio", phoneCalls, !forceVeil {
             let number = conversation.peer(me: me)?.username.trimmingCharacters(in: .whitespaces) ?? ""
             if number.range(of: "^\\+?[0-9]{6,}$", options: .regularExpression) != nil,
                let url = URL(string: "tel:\(number)") {
@@ -1422,6 +1475,7 @@ public final class AppModel: ObservableObject {
         endCallMutation()
         recordCallVersion(call)
         dismissedCallIds.remove(call.id)
+        ongoingCalls[call.conversationId] = call
         activeCall = call
         incomingCall = nil
         micEnabled = true
@@ -1464,6 +1518,7 @@ public final class AppModel: ObservableObject {
         endCallMutation()
         recordCallVersion(accepted)
         dismissedCallIds.remove(call.id)
+        ongoingCalls[accepted.conversationId] = accepted
         incomingCall = nil
         activeCall = accepted
         micEnabled = true
@@ -1495,6 +1550,7 @@ public final class AppModel: ObservableObject {
     public func disconnectForAppClose() {
         let call = activeCall
         if let call { dismissedCallIds.insert(call.id) }
+        if let call { forgetOngoingCall(call) }
         if screenSharing { stopScreenShare() }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -1520,6 +1576,7 @@ public final class AppModel: ObservableObject {
     public func endCall() async {
         let call = activeCall
         if let call { dismissedCallIds.insert(call.id) }
+        if let call { forgetOngoingCall(call) }
         if screenSharing { stopScreenShare() }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -1873,6 +1930,7 @@ public final class AppModel: ObservableObject {
         callRefreshFailures = 0
         dismissedCallIds.removeAll()
         callVersions.removeAll()
+        ongoingCalls.removeAll()
         callMinimized = false
         activeCall = nil
         incomingCall = nil
@@ -1899,6 +1957,14 @@ public final class AppModel: ObservableObject {
         restoringCall = true
         defer { restoringCall = false }
         guard let calls = try? await core.sendDecodable([CallSummary].self, command: "call.active") else { return }
+        // Rooms that are still live belong to the conversation even when this
+        // device is not part of the media session. Showing them is what keeps
+        // the "Call ongoing / Join" state authoritative across devices.
+        var live: [String: CallSummary] = [:]
+        for call in calls where call.status == "ringing" || call.status == "active" {
+            live[call.conversationId] = call
+        }
+        ongoingCalls = live
         // The user may have started a call while the REST request was in
         // flight; never overwrite it with a stale room.
         guard activeCall == nil, incomingCall == nil, callStatus == "idle", !callTransitionBusy else { return }
@@ -1924,6 +1990,7 @@ public final class AppModel: ObservableObject {
         guard phase == .ready, session != nil else { return }
         if activeCall != nil {
             refreshCallSummary()
+            Task { await refreshOngoingCalls() }
             if callStatus == "reconnecting" || callStatus == "failed" {
                 reconnectAttempts = 0
                 Task { await reconnectCall() }
@@ -1976,6 +2043,12 @@ public final class AppModel: ObservableObject {
         guard acceptsCallState(call) else { return }
         guard !dismissedCallIds.contains(call.id) else { return }
         let mineState = call.participants.first(where: { $0.userId == me })?.state
+        if call.status == "ringing" || call.status == "active" {
+            rememberOngoing(call)
+        } else if call.status == "ended" || call.status == "declined" ||
+                    call.status == "missed" || call.status == "cancelled" {
+            forgetOngoingCall(call)
+        }
         // A missed invitation only stops this device ringing. It must never
         // clear the caller's active session or produce a Call Ended event.
         if mineState == "missed" {
@@ -1995,28 +2068,34 @@ public final class AppModel: ObservableObject {
         case "ringing":
             guard !departed else { return }
             if call.initiatorId == me {
-                if activeCall?.id == call.id || activeCall == nil {
+                // The room may have been started by this account on another
+                // device. Only adopt it here when this device already owns the
+                // media session; otherwise it stays a server-known ongoing call.
+                if activeCall?.id == call.id {
                     activeCall = call
                     if callStatus == "idle" || callStatus == "starting" {
                         callStatus = "connecting"
                     }
                     bumpCallRevision()
                 }
-            } else if activeCall == nil {
+            } else if activeCall == nil, mineState == "invited" {
                 presentIncoming(call)
             }
         case "active":
             // The hang-up state arrives at every member, including the person
             // who just left. Never let that frame resurrect their call screen.
-            guard !departed, mineState == "joined" || mineState == nil else { return }
+            guard !departed else { return }
             incomingRingTask?.cancel()
-            let isNewRoom = activeCall?.id != call.id
-            activeCall = call
-            if isNewRoom || incomingCall?.id == call.id {
+            if activeCall?.id == call.id {
+                activeCall = call
+                if mineState == "joined" || mineState == nil {
+                    callRefreshFailures = 0
+                }
+            }
+            if incomingCall?.id == call.id {
                 incomingCall = nil
                 if callStatus == "idle" || callStatus == "starting" { callStatus = "connecting" }
             }
-            callRefreshFailures = 0
             bumpCallRevision()
         case "ended", "declined", "missed", "cancelled":
             incomingRingTask?.cancel()
@@ -2226,8 +2305,14 @@ public final class AppModel: ObservableObject {
             Task {
                 await deliverPendingNotificationReplies()
                 await refreshConversations()
-                if activeCall != nil { refreshCallSummary() }
-                else if incomingCall == nil { await restoreActiveCall() }
+                if activeCall != nil {
+                    await refreshOngoingCalls()
+                    refreshCallSummary()
+                } else if incomingCall == nil {
+                    await restoreActiveCall()
+                } else {
+                    await refreshOngoingCalls()
+                }
             }
         case .realtimeDisconnected:
             onlineUserIds = []

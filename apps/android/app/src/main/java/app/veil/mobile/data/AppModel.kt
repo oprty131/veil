@@ -180,6 +180,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     var activeCall by mutableStateOf<Call?>(null)
         private set
+    /**
+     * Server-authoritative live rooms by conversation. A call is shown here
+     * even when this device is not the one carrying the media session, so a
+     * second device can join the existing room instead of starting a new call.
+     */
+    var ongoingCalls by mutableStateOf<Map<String, Call>>(emptyMap())
+        private set
     var incomingCall by mutableStateOf<Call?>(null)
         private set
     var callStatus by mutableStateOf("idle")
@@ -419,10 +426,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * call log. Fetch the still-ringing call so the incoming-call UI appears.
      */
     fun refreshActiveCall() {
-        if (phase != Phase.Ready || session == null || activeCall != null || incomingCall != null) return
+        if (phase != Phase.Ready || session == null) return
         viewModelScope.launch {
             val calls = runCatching { call<List<Call>>("call.active") }.getOrNull() ?: return@launch
             val myId = me ?: return@launch
+            // Reconcile every live room, including rooms that belong to this
+            // conversation but are being carried by another device. Calls are
+            // still never auto-joined; only invitations are restored.
+            ongoingCalls = calls
+                .filter { it.status == "ringing" || it.status == "active" }
+                .associateBy { it.conversationId }
+            activeCall?.let { local ->
+                calls.firstOrNull { it.id == local.id }?.let { activeCall = it }
+            }
+            if (activeCall != null || incomingCall != null) return@launch
             // Never auto-join an ongoing room after a cold start. The server
             // keeps it joinable for a few minutes, but rejoining is a manual
             // Call press. Only a still-ringing invitation is restored.
@@ -513,6 +530,37 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (read >= seq) return "Seen"
         val delivered = conversation.peerLastDeliveredSeq.toLongOrNull() ?: 0L
         return if (delivered >= seq) "Delivered" else "Sent"
+    }
+
+    /** A live room for this DM, whether or not this device joined it. */
+    fun ongoingCall(conversationId: String): Call? {
+        val call = ongoingCalls[conversationId] ?: return null
+        return call.takeIf { it.status == "ringing" || it.status == "active" }
+    }
+
+    /** Derive green "in a call" status from the authoritative participants. */
+    fun isUserInCall(userId: String): Boolean {
+        val local = activeCall
+        if (local != null && local.status == "active" &&
+            local.participants.any { it.userId == userId && it.state == "joined" }
+        ) {
+            return true
+        }
+        return ongoingCalls.values.any { call ->
+            call.status == "active" &&
+                call.participants.any { it.userId == userId && it.state == "joined" }
+        }
+    }
+
+    private fun rememberOngoing(call: Call) {
+        if (call.status != "ringing" && call.status != "active") return
+        ongoingCalls = ongoingCalls + (call.conversationId to call)
+    }
+
+    private fun forgetOngoing(call: Call) {
+        if (ongoingCalls[call.conversationId]?.id == call.id) {
+            ongoingCalls = ongoingCalls - call.conversationId
+        }
     }
 
     fun setAppForeground(active: Boolean) {
@@ -1574,6 +1622,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (call.id in ignoredCallIds) return
         val myId = me ?: return
         val mineState = call.participants.firstOrNull { it.userId == myId }?.state
+        if (call.status == "ringing" || call.status == "active") {
+            rememberOngoing(call)
+        } else if (call.status == "ended" || call.status == "declined" ||
+            call.status == "missed" || call.status == "cancelled"
+        ) {
+            forgetOngoing(call)
+        }
         if (mineState == "missed") {
             if (incomingCall?.id == call.id) {
                 incomingTimeoutJob?.cancel()
@@ -1589,7 +1644,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             "ringing" -> {
                 if (departed) return
                 if (call.initiatorId == myId) {
-                    if (activeCall?.id == call.id || activeCall == null) {
+                    // A ringing room initiated by this account on another
+                    // device must not open a media-less call screen here.
+                    if (activeCall?.id == call.id) {
                         activeCall = call
                         if (callStatus == "idle" || callStatus == "starting" || callStatus == "ringing") {
                             callStatus = "connecting"
@@ -1609,15 +1666,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // The hang-up state also reaches the person who just left, so
                 // never let it resurrect their call screen.
                 if (departed) return
-                if (mineState != null && mineState != "joined") return
                 incomingTimeoutJob?.cancel()
-                val isNewRoom = activeCall?.id != call.id
-                activeCall = call
-                if (isNewRoom || incomingCall?.id == call.id) {
+                if (activeCall?.id == call.id) {
+                    activeCall = call
+                    maybePlayJoinSound(call)
+                }
+                if (incomingCall?.id == call.id) {
                     incomingCall = null
                     if (callStatus == "idle" || callStatus == "starting") callStatus = "connecting"
                 }
-                maybePlayJoinSound(call)
                 callRevision++
             }
             "ended", "declined", "missed", "cancelled" -> {
@@ -1638,10 +1695,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startCall(mode: String) {
+    fun startCall(mode: String, forceApp: Boolean = false) {
         val conversation = selectedConversation ?: return
         if (activeCall != null || callStatus != "idle") return
-        if (phoneCalls && mode == "audio") {
+        if (phoneCalls && mode == "audio" && !forceApp) {
             val number = conversation.peer(me)?.username?.trim()
             if (number != null && Regex("^\\+?[0-9]{6,}$").matches(number)) {
                 val app = getApplication<Application>()
@@ -1686,6 +1743,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             recordCallVersion(call)
             ignoredCallIds.remove(call.id)
+            rememberOngoing(call)
             activeCall = call
             callMinimized = false
             maybePlayJoinSound(call)
@@ -1766,6 +1824,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             recordCallVersion(accepted)
             ignoredCallIds.remove(accepted.id)
+            rememberOngoing(accepted)
             incomingCall = null
             activeCall = accepted
             callMinimized = false
@@ -1904,10 +1963,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             CallService.start(app, title, video, screen = true)
         }
         viewModelScope.launch {
-            // Give onStartCommand a moment to enter the foreground with the
-            // mediaProjection type before MediaProjectionManager hands out the
-            // projection. Starting capture first throws on Android 14.
-            if (next) delay(150)
+            // Wait until onStartCommand has actually entered the foreground with
+            // the mediaProjection type. A fixed delay was racy on slower OEM
+            // builds, and MediaProjectionManager throws if the FGS is not ready.
+            if (next) {
+                var waited = 0
+                while (!CallService.isForegroundReady() && waited < 2_000) {
+                    delay(50)
+                    waited += 50
+                }
+                delay(40)
+            }
             runCatching {
                 val changed = callManager?.let { manager ->
                     withContext(manager.dispatcher) { manager.setScreenShare(next, permissionData) }
@@ -1952,7 +2018,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         callReconnectJob = null
         callReconnectAttempts = 0
         maybePlayJoinSound(null)
-        activeCall?.let { cancelCallNotification(it.id) }
+        activeCall?.let { call ->
+            cancelCallNotification(call.id)
+            forgetOngoing(call)
+        }
         incomingCall?.let { cancelCallNotification(it.id) }
         CallService.stop(getApplication())
         callManager?.disconnect(notifyServer)
@@ -1996,6 +2065,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         lastTypingSent = 0L
         realtimeConnected = false
         clearCallState()
+        ongoingCalls = emptyMap()
         RealtimeService.stop(getApplication())
     }
 
@@ -2130,6 +2200,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 refreshConversations()
                 if (activeCall != null) {
                     refreshCallSummary()
+                    refreshActiveCall()
                     if (callStatus == "reconnecting" || callStatus == "failed") retryCall()
                 } else if (incomingCall == null) {
                     refreshActiveCall()

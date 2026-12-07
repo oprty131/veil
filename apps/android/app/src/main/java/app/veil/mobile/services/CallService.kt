@@ -38,6 +38,7 @@ class CallService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            foregroundReady = false
             (application as? app.veil.mobile.VeilApplication)?.model?.endCall()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -50,19 +51,17 @@ class CallService : Service() {
         if (Build.VERSION.SDK_INT >= 30) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             // MediaProjection needs its own FGS type before the projection is
-            // handed out. Keep it separate from the camera type: some OEMs
-            // reject the camera+projection combination and the old fallback
-            // dropped mediaProjection, so screen sharing silently failed.
+            // handed out. Keep camera and projection independently: dropping
+            // the camera type while sharing used to revoke the camera on
+            // Android 14, and dropping projection caused silent share failures.
             if (screen) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            } else if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            }
+            if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
-            // Some OEM builds reject the mediaProjection/camera type even after
-            // the runtime grant. Falling back keeps the voice call alive
-            // instead of crashing the process from onStartCommand.
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
             } catch (error: RuntimeException) {
@@ -83,6 +82,7 @@ class CallService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        foregroundReady = true
         return START_STICKY
     }
 
@@ -136,7 +136,12 @@ class CallService : Service() {
         private const val EXTRA_SCREEN = "screen"
         private const val ACTION_STOP = "app.veil.mobile.call.STOP"
 
+        @Volatile private var foregroundReady = false
+
+        fun isForegroundReady(): Boolean = foregroundReady
+
         fun start(context: Context, title: String, video: Boolean, screen: Boolean = false) {
+            foregroundReady = false
             val intent = Intent(context, CallService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_VIDEO, video)

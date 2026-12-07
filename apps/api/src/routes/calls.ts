@@ -83,6 +83,10 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const call = await startCall(req.auth!.sub, input.conversationId, input.mode);
     const ids = await memberIds(input.conversationId);
     await deps.hub.deliver(ids.filter((id) => id !== req.auth!.sub), { t: "call.ring", call });
+    // The caller's other devices need the authoritative room state too. This
+    // is what turns a call from a local screen into a server-synchronized
+    // "Call ongoing" state everywhere, without auto-joining media.
+    await deps.hub.deliver(ids, { t: "call.state", call });
     // Calls started through REST (the mobile clients) used to ring only on
     // the live socket. A killed app therefore missed the call completely.
     const caller = await one<{ display_name: string }>(

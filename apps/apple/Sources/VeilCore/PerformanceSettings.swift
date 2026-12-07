@@ -80,18 +80,18 @@ public enum VeilPerformanceSettings {
         var screenBitrate: Int
         switch screen {
         case .automatic, .high:
-            screenDimension = 1920; screenFps = 24; screenBitrate = 2_500_000
+            screenDimension = 1920; screenFps = 30; screenBitrate = 5_000_000
         case .standard:
-            screenDimension = 1280; screenFps = 15; screenBitrate = 1_000_000
+            screenDimension = 1280; screenFps = 24; screenBitrate = 1_500_000
         case .maximum:
-            screenDimension = 2560; screenFps = 30; screenBitrate = 5_000_000
+            screenDimension = 2560; screenFps = 30; screenBitrate = 8_000_000
         }
         switch mode {
         case .performance:
             width = max(320, width * 3 / 4); height = max(180, height * 3 / 4)
             fps = min(fps, 24); bitrate = bitrate * 2 / 3
             screenDimension = min(screenDimension, 1600)
-            screenFps = min(screenFps, 18)
+            screenFps = min(screenFps, 24)
             screenBitrate = screenBitrate * 2 / 3
         case .quality:
             bitrate = bitrate * 5 / 4

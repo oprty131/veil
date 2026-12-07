@@ -170,26 +170,8 @@ private fun ConversationListScreen(model: AppModel, onSearch: () -> Unit, onSett
                 Text("VEIL", color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
                 Text("PRIVATE MESSAGES", color = VeilMuted, fontSize = 8.sp, letterSpacing = 1.2.sp)
             }
-            if (model.activeCall != null) {
-                IconButton(onClick = { model.endCall() }) {
-                    Box(
-                        modifier = Modifier.size(30.dp).clip(CircleShape).background(VeilDanger),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.CallEnd,
-                            contentDescription = "End call",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
             IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search", tint = VeilMuted)
-            }
-            IconButton(onClick = onSettings) {
-                Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = VeilMuted)
             }
         }
 
@@ -287,7 +269,12 @@ private fun ConversationRow(conversation: Conversation, model: AppModel, onClick
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(title, peer?.avatarUrl, 40.dp)
+        Avatar(
+            title,
+            peer?.avatarUrl,
+            40.dp,
+            online = peer?.id?.let { model.onlineUserIds.contains(it) || model.isUserInCall(it) } == true,
+        )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,9 +292,14 @@ private fun ConversationRow(conversation: Conversation, model: AppModel, onClick
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val peerInCall = peer?.id?.let { model.isUserInCall(it) } == true
                 Text(
-                    (if (conversation.lastMessage?.senderId == model.me) "You: " else "") + VeilFormat.preview(conversation.lastMessage),
-                    color = if (conversation.unreadCount > 0) VeilText.copy(alpha = 0.82f) else VeilMuted,
+                    if (peerInCall) "In a call"
+                    else (if (conversation.lastMessage?.senderId == model.me) "You: " else "") +
+                        VeilFormat.preview(conversation.lastMessage),
+                    color = if (peerInCall) VeilMint
+                    else if (conversation.unreadCount > 0) VeilText.copy(alpha = 0.82f)
+                    else VeilMuted,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -351,11 +343,11 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         if (mode != null && grants.filterKeys { it !in optional }.values.all { it }) model.startCall(mode)
         else if (mode != null) model.error = "Microphone and camera access are needed for native calls."
     }
-    fun requestCall(mode: String) {
+    fun requestCall(mode: String, forceApp: Boolean = false) {
         val numericPeer = conversation.peer(model.me)?.username?.trim()
             ?.matches(Regex("^\\+?[0-9]{6,}$")) == true
         val needed = buildList {
-            if (model.phoneCalls && mode == "audio" && numericPeer) {
+            if (!forceApp && model.phoneCalls && mode == "audio" && numericPeer) {
                 // Direct system-phone calling. If the user declines this,
                 // AppModel falls back to ACTION_DIAL, which still works.
                 add(Manifest.permission.CALL_PHONE)
@@ -364,7 +356,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 if (mode == "video") add(Manifest.permission.CAMERA)
             }
         }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (needed.isEmpty()) model.startCall(mode) else {
+        if (needed.isEmpty()) model.startCall(mode, forceApp) else {
             pendingMode = mode
             permissionLauncher.launch(needed.toTypedArray())
         }
@@ -384,10 +376,14 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     )
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
+    val localCall = model.activeCall?.takeIf { it.conversationId == conversation.id }
+    val ongoing = model.ongoingCall(conversation.id)
+    val peerInCall = peer?.id?.let { model.isUserInCall(it) } == true
     val callBusy = model.activeCall != null || model.incomingCall != null || model.callStatus != "idle"
-    val callActive = model.activeCall != null
-    LaunchedEffect(model.activeCall?.id, model.incomingCall?.id) {
-        if (model.activeCall != null || model.incomingCall != null) confirmCallMode = null
+    val callActive = localCall != null
+    val remoteCallActive = ongoing != null && !callActive
+    LaunchedEffect(model.activeCall?.id, model.incomingCall?.id, ongoing?.id) {
+        if (model.activeCall != null || model.incomingCall != null || ongoing != null) confirmCallMode = null
     }
 
     val density = LocalDensity.current
@@ -450,16 +446,13 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         }
     }
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .imePadding()
-            .offset { IntOffset(backOffset.roundToInt(), 0) }
             .pointerInput(conversation.id) {
-                val trigger = with(density) { 58.dp.toPx() }
-                val edge = with(density) { 38.dp.toPx() }
-                val slop = with(density) { 9.dp.toPx() }
+                val trigger = with(density) { 52.dp.toPx() }
+                val edge = with(density) { 72.dp.toPx() }
+                val slop = with(density) { 8.dp.toPx() }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (down.position.x > edge) return@awaitEachGesture
@@ -473,7 +466,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                         dx += change.position.x - change.previousPosition.x
                         dy += change.position.y - change.previousPosition.y
                         if (!locked && abs(dx) + abs(dy) > slop) {
-                            if (dx > 0f && dx > abs(dy) * 1.15f) {
+                            if (dx > 0f && dx > abs(dy) * 0.95f) {
                                 locked = true
                             } else {
                                 abandoned = true
@@ -509,6 +502,13 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 }
             },
     ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .imePadding()
+                .offset { IntOffset(backOffset.roundToInt(), 0) },
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -520,14 +520,21 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             IconButton(onClick = { model.clearSelection() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = VeilMuted)
             }
-            Avatar(title, peer?.avatarUrl, 36.dp, online = peer?.id?.let { model.onlineUserIds.contains(it) } == true)
+            Avatar(title, peer?.avatarUrl, 36.dp, online = peerInCall || peer?.id?.let { model.onlineUserIds.contains(it) } == true)
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (model.typingIds.contains(conversation.id)) "typing…"
-                    else peer?.username?.let { "@$it" } ?: "Direct message",
-                    color = if (model.typingIds.contains(conversation.id)) VeilViolet else VeilMuted,
+                    when {
+                        model.typingIds.contains(conversation.id) -> "typing…"
+                        peerInCall -> "In a call"
+                        else -> peer?.username?.let { "@$it" } ?: "Direct message"
+                    },
+                    color = when {
+                        model.typingIds.contains(conversation.id) -> VeilViolet
+                        peerInCall -> VeilMint
+                        else -> VeilMuted
+                    },
                     fontSize = 10.sp,
                 )
             }
@@ -535,28 +542,49 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search this DM", tint = VeilMuted)
             }
             IconButton(
-                enabled = callActive || !callBusy,
+                enabled = callActive || remoteCallActive || !callBusy,
                 onClick = {
-                    if (callActive) model.endCall() else confirmCallMode = "audio"
+                    when {
+                        callActive -> model.endCall()
+                        ongoing != null -> requestCall(ongoing.mode, forceApp = true)
+                        else -> confirmCallMode = "audio"
+                    }
                 },
             ) {
                 Box(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(if (callActive) VeilDanger else Color.Transparent),
+                        .background(
+                            if (callActive) VeilDanger
+                            else if (remoteCallActive) VeilMint.copy(alpha = 0.18f)
+                            else Color.Transparent,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         if (callActive) Icons.Filled.CallEnd else Icons.Outlined.Call,
-                        contentDescription = if (callActive) "End call" else "Voice call",
-                        tint = if (callActive) Color.White else VeilMuted,
+                        contentDescription = when {
+                            callActive -> "End call"
+                            remoteCallActive -> "Join ongoing call"
+                            else -> "Voice call"
+                        },
+                        tint = if (callActive) Color.White else if (remoteCallActive) VeilMint else VeilMuted,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            IconButton(enabled = !callBusy, onClick = { confirmCallMode = "video" }) {
-                Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)
+            IconButton(
+                enabled = remoteCallActive || (!callActive && !callBusy),
+                onClick = {
+                    if (ongoing != null) requestCall(ongoing.mode, forceApp = true) else confirmCallMode = "video"
+                },
+            ) {
+                Icon(
+                    Icons.Outlined.Videocam,
+                    contentDescription = if (remoteCallActive) "Join ongoing call" else "Video call",
+                    tint = if (remoteCallActive) VeilMint else VeilMuted,
+                )
             }
         }
 
@@ -597,6 +625,15 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
+                if (!callActive && ongoing != null) {
+                    item(key = "remote-call-status") {
+                        RemoteOngoingCallCard(
+                            call = ongoing,
+                            peer = peer,
+                            onJoin = { requestCall(ongoing.mode, forceApp = true) },
+                        )
+                    }
+                }
                 model.activeCall?.takeIf { it.conversationId == conversation.id }?.let { active ->
                     item(key = "call-status") {
                         OngoingCallCard(model, conversation, active)
@@ -688,7 +725,8 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         }
         Composer(model)
     }
-    confirmCallMode?.takeIf { !callBusy }?.let { mode ->
+    }
+    confirmCallMode?.takeIf { !callBusy && !remoteCallActive }?.let { mode ->
         StartCallDialog(
             mode = mode,
             onStart = {
@@ -698,6 +736,24 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             onDismiss = { confirmCallMode = null },
         )
     }
+}
+
+@Composable
+private fun RemoteOngoingCallCard(call: Call, peer: User?, onJoin: () -> Unit) {
+    val state = peer?.let { user -> call.participants.firstOrNull { it.userId == user.id }?.state }
+    val detail = when (state) {
+        "joined" -> "${peer?.displayName ?: "They"} is in the call"
+        "invited" -> "Waiting for ${peer?.displayName ?: "them"} to join"
+        else -> if (call.mode == "video") "Video call in progress" else "Voice call in progress"
+    }
+    CallEventCard(
+        title = "Call ongoing",
+        subtitle = "$detail · Tap to join",
+        video = call.mode == "video",
+        peer = peer,
+        live = true,
+        onClick = onJoin,
+    )
 }
 
 @Composable

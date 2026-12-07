@@ -32,14 +32,26 @@ enum InteractionSounds {
     private static var players: [String: AVAudioPlayer] = [:]
 
     static func joined() {
-        play("call-join", volume: 0.55)
+        play("call-join", volume: 0.50)
     }
 
     static func replyActivated() {
-        play("reply-tick", volume: 0.34)
+        play("reply-tick", volume: 0.52)
     }
 
     private static func play(_ name: String, volume: Float) {
+        // A default iOS audio session obeys the ring/silent switch, which made
+        // the reply tick appear completely broken on silenced phones. Use a
+        // short playback session that mixes with whatever the user is already
+        // listening to; AVFoundation restores the call session when a call
+        // starts or ends.
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try? session.setActive(true)
+        }
+        #endif
         let player: AVAudioPlayer
         if let cached = players[name] {
             player = cached

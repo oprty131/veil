@@ -53,19 +53,6 @@ struct SidebarView: View {
                     .foregroundStyle(VeilTheme.muted)
             }
             Spacer()
-            if model.activeCall != nil {
-                Button { Task { await model.endCall() } } label: {
-                    Image(systemName: "phone.down.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(VeilTheme.danger, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("End call")
-                .accessibilityIdentifier("sidebar-end-call")
-                .transition(.scale.combined(with: .opacity))
-            }
             Button(action: onSearch) {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 14, weight: .medium))
@@ -144,7 +131,9 @@ struct SidebarView: View {
                             conversation: conversation,
                             selected: model.selectedId == conversation.id,
                             me: model.me,
-                            online: conversation.peer(me: model.me).map { model.onlineUserIds.contains($0.id) } ?? false
+                            online: conversation.peer(me: model.me).map {
+                                model.onlineUserIds.contains($0.id) || model.isUserInCall($0.id)
+                            } ?? false
                         ) {
                             Task { await model.select(conversation) }
                         }

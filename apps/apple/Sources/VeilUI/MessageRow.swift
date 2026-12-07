@@ -98,9 +98,7 @@ struct MessageRow: View {
                 }
                 .padding(.horizontal, 4)
             }
-            if mine {
-                AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
-            } else {
+            if !mine {
                 Spacer(minLength: minSpacer)
             }
         }
@@ -480,7 +478,13 @@ struct ReplySwipeModifier: ViewModifier {
                             let eased = dx < 64 ? dx : 64 + (dx - 64) * 0.24
                             drag = min(max(0, eased), 104)
                             if drag >= threshold {
-                                armed = true
+                                if !armed {
+                                    armed = true
+                                    InteractionSounds.replyActivated()
+                                    #if os(iOS)
+                                    InteractionHaptics.replyActivated()
+                                    #endif
+                                }
                             } else if drag < threshold - 10 {
                                 armed = false
                             }
@@ -488,13 +492,9 @@ struct ReplySwipeModifier: ViewModifier {
                         .onEnded { value in
                             let dx = value.translation.width * sign
                             let projected = value.predictedEndTranslation.width * sign
-                            let shouldReply = axis == 1 && (dx > 38 || projected > 72)
+                            let shouldReply = axis == 1 && (dx > threshold || projected > 72)
                             axis = nil
                             if shouldReply {
-                                InteractionSounds.replyActivated()
-                                #if os(iOS)
-                                InteractionHaptics.replyActivated()
-                                #endif
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {
                                     drag = 58
                                 }

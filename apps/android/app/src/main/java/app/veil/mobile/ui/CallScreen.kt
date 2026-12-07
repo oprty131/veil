@@ -13,8 +13,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -253,6 +259,18 @@ private fun CallStage(
     val revision = model.callRevision
     val call = model.activeCall
     var screenFullscreen by remember(call?.id) { mutableStateOf(false) }
+    var appeared by remember(call?.id) { mutableStateOf(false) }
+    LaunchedEffect(call?.id) { appeared = true }
+    val entranceAlpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(240),
+        label = "call-entrance-alpha",
+    )
+    val entranceScale by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0.965f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+        label = "call-entrance-scale",
+    )
     val fullscreenTrack = tracks.firstOrNull { it.screen }
         ?.takeIf { model.isRemoteScreenSharing() }
     LaunchedEffect(fullscreenTrack) {
@@ -301,6 +319,12 @@ private fun CallStage(
         }
     }
 
+    Box(
+        Modifier
+            .fillMaxSize()
+            .alpha(entranceAlpha)
+            .scale(entranceScale),
+    ) {
     CallStageLayout(
         title = title,
         callStatus = model.callStatus,
@@ -340,6 +364,7 @@ private fun CallStage(
         participantCount = participantCount,
         onFullscreenScreen = { screenFullscreen = true },
     )
+    }
     if (screenFullscreen && fullscreenTrack != null) {
         Box(
             Modifier
@@ -773,7 +798,15 @@ private fun CallStageLayout(
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp),
                 ) {
-                    if (waitingLong) {
+                    AnimatedContent(
+                        targetState = waitingLong,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f)) togetherWith
+                                (fadeOut(tween(160)) + scaleOut(targetScale = 1.02f))
+                        },
+                        label = "call-stage",
+                    ) { isAlone ->
+                    if (isAlone) {
                         AloneStage(
                             title = title,
                             peer = peer,
@@ -887,6 +920,7 @@ private fun CallStageLayout(
                                 )
                             }
                         }
+                    }
                     }
 
                     if (debugOverlay || debugShelf) {
@@ -1206,15 +1240,53 @@ private fun ParticipantTile(
             CallVideo(videoTrack, eglContext, revision, Modifier.fillMaxSize(), mirror = isSelf)
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val joinedAlpha by animateFloatAsState(
+                    targetValue = if (joined) 1f else 0f,
+                    animationSpec = tween(420),
+                    label = "participant-joined",
+                )
+                val avatarScale by animateFloatAsState(
+                    targetValue = if (isSelf || joined) 1f else 0.94f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                    label = "participant-avatar-scale",
+                )
                 if (!isSelf && !joined) {
                     PulsingRing(Modifier.size(128.dp))
+                }
+                if (!isSelf) {
+                    Box(
+                        Modifier
+                            .size(112.dp)
+                            .scale(avatarScale)
+                            .border(2.5.dp, DiscordGreen.copy(alpha = 0.78f * joinedAlpha), CircleShape),
+                    )
                 }
                 Avatar(
                     name = name,
                     url = avatarUrl,
                     size = 104.dp,
                     grayscale = !isSelf && !joined,
+                    modifier = Modifier.scale(avatarScale),
                 )
+                if (!isSelf && joined) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .align(Alignment.Center)
+                            .offset(x = 40.dp, y = 40.dp)
+                            .clip(CircleShape)
+                            .background(DiscordGreen)
+                            .border(2.dp, Color(0xFF17181C), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = "Joined the call",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
             }
         }
         // Transparent tap target above video surfaces.
@@ -1270,28 +1342,55 @@ private fun ParticipantTile(
 private fun PulsingRing(modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "call-ring")
     val pulse by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.12f,
+        initialValue = 0.90f,
+        targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
+            animation = tween(1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "call-ring-pulse",
     )
     val alpha by transition.animateFloat(
-        initialValue = 0.34f,
-        targetValue = 0.06f,
+        initialValue = 0.38f,
+        targetValue = 0.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
+            animation = tween(1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "call-ring-alpha",
     )
-    Box(
-        modifier
-            .scale(pulse)
-            .border(2.dp, Color.White.copy(alpha = alpha), CircleShape),
+    val pulse2 by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 0.98f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, delayMillis = 420, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "call-ring-pulse-outer",
     )
+    val alpha2 by transition.animateFloat(
+        initialValue = 0.20f,
+        targetValue = 0.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, delayMillis = 420, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "call-ring-alpha-outer",
+    )
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .scale(pulse2)
+                .border(1.5.dp, DiscordGreen.copy(alpha = alpha2), CircleShape),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .scale(pulse)
+                .border(2.dp, Color.White.copy(alpha = alpha), CircleShape),
+        )
+    }
 }
 
 @Composable
@@ -2125,26 +2224,128 @@ fun CallVideo(track: VideoTrack?, eglContext: EglBase.Context?, revision: Int, m
 @Composable
 private fun IncomingCallDialog(model: AppModel, call: app.veil.mobile.core.Call, onAccept: () -> Unit) {
     val peer = model.conversations.firstOrNull { it.id == call.conversationId }?.peer(model.me)
-    AlertDialog(
-        onDismissRequest = { model.declineCall() },
-        containerColor = VeilPanel,
-        title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Avatar(peer?.displayName ?: "Someone", peer?.avatarUrl, 66.dp)
-                Text("Incoming ${if (call.mode == "video") "video" else "voice"} call", color = VeilText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp))
-                Text(peer?.displayName ?: "A private caller", color = VeilMuted, fontSize = 12.sp)
+    var visible by remember(call.id) { mutableStateOf(false) }
+    LaunchedEffect(call.id) { visible = true }
+    BackHandler { model.declineCall() }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.94f),
+        exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.96f),
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.66f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(340.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF2B2D31), Color(0xFF202225)),
+                        ),
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(26.dp))
+                    .padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    IncomingPulse(Modifier.size(168.dp))
+                    Avatar(
+                        peer?.displayName ?: "Someone",
+                        peer?.avatarUrl,
+                        92.dp,
+                        modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                    )
+                }
+                Text(
+                    "Incoming ${if (call.mode == "video") "video" else "voice"} call",
+                    color = VeilText,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                Text(peer?.displayName ?: "A private caller", color = VeilMuted, fontSize = 13.sp)
+                Text(
+                    "Encrypted in transit. Nothing is recorded.",
+                    color = VeilMuted.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IncomingAction(
+                        label = "Decline",
+                        icon = Icons.Filled.CallEnd,
+                        color = Color(0xFFFF5261),
+                        onClick = { model.declineCall() },
+                    )
+                    IncomingAction(
+                        label = "Answer",
+                        icon = Icons.Outlined.Call,
+                        color = VeilMint,
+                        onClick = onAccept,
+                    )
+                }
             }
-        },
-        text = { Text("End-to-end encrypted in transit. Nothing is recorded.", color = VeilMuted, fontSize = 11.sp, textAlign = TextAlign.Center) },
-        confirmButton = {
-            TextButton(onClick = onAccept) {
-                Icon(Icons.Outlined.Call, contentDescription = null, tint = VeilMint, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Accept", color = VeilMint, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { model.declineCall() }) { Text("Decline", color = Color(0xFFFF9AA6)) }
-        },
+        }
+    }
+}
+
+@Composable
+private fun IncomingAction(
+    label: String,
+    icon: ImageVector,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(dampingRatio = 0.7f), label = "incoming-action")
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .scale(scale)
+                .clip(CircleShape)
+                .background(color)
+                .clickable(interactionSource = source, indication = null, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(26.dp))
+        }
+        Text(label, color = VeilMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 5.dp))
+    }
+}
+
+@Composable
+private fun IncomingPulse(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "incoming-pulse")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "incoming-pulse-progress",
     )
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .scale(0.58f + 0.5f * progress)
+                .border(2.dp, VeilMint.copy(alpha = 0.30f * (1f - progress)), CircleShape),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .scale(0.58f + 0.5f * ((progress + 0.5f) % 1f))
+                .border(1.5.dp, VeilMint.copy(alpha = 0.20f * (1f - progress)), CircleShape),
+        )
+    }
 }

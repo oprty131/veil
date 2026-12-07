@@ -61,7 +61,10 @@ struct WindowEdgeBack: UIViewRepresentable {
                 guard let self, let window, self.pan == nil else { return }
                 let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.handle(_:)))
                 gesture.edges = .left
-                gesture.cancelsTouchesInView = true
+                // The conversation's own scroll/reply gestures continue to
+                // work during the swipe; only a completed edge pan navigates.
+                gesture.cancelsTouchesInView = false
+                gesture.delaysTouchesBegan = false
                 window.addGestureRecognizer(gesture)
                 self.pan = gesture
             }
@@ -70,7 +73,10 @@ struct WindowEdgeBack: UIViewRepresentable {
         @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
             guard gesture.state == .ended, let view = gesture.view else { return }
             let translation = gesture.translation(in: view)
-            if translation.x > 55, abs(translation.y) < 140 {
+            // A shallow horizontal edge swipe is enough; vertical movement is
+            // ignored so scrolling from the edge never closes the DM.
+            if translation.x > 42, abs(translation.y) < 180 {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onBack?()
             }
         }

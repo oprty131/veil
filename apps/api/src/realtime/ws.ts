@@ -222,6 +222,9 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             const call = await startCall(userId, frame.conversationId, frame.mode);
             const ids = await memberIds(frame.conversationId);
             await hub.deliver(ids.filter((id) => id !== userId), { t: "call.ring", call });
+            // Keep every device of the caller in sync with the authoritative
+            // room, not only the device that pressed Call.
+            await hub.deliver(ids, { t: "call.state", call });
             hub.sendTo(client, { t: "call.ring", call });
             void sendPush(ids.filter((id) => id !== userId), {
               title: "Incoming Veil call",
