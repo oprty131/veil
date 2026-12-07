@@ -13,6 +13,7 @@ type SessionRow = {
   room_name: string | null;
   status: string;
   expires_at: Date;
+  last_seen_at: Date;
 };
 
 /** Register the short-lived session the Broadcast Upload Extension fetches. */
@@ -45,7 +46,7 @@ export async function createScreenSession(callId: string, userId: string) {
 
 export async function getScreenSession(token: string): Promise<SessionRow | null> {
   const row = await one<SessionRow>(
-    "select token, call_id, user_id, peer_id, room_name, status, expires_at " +
+    "select token, call_id, user_id, peer_id, room_name, status, expires_at, last_seen_at " +
       "from screen_sessions where token = $1 and expires_at > now()",
     [token],
   );
@@ -63,13 +64,14 @@ export async function screenSessionPayload(token: string) {
     roomName: row.room_name,
     iceServers: iceServers(),
     expiresAt: row.expires_at.toISOString(),
+    lastSeenAt: row.last_seen_at.toISOString(),
     status: row.status,
   };
 }
 
 export async function screenSessionForPeer(callId: string, peerId: string): Promise<SessionRow | null> {
   return one<SessionRow>(
-    "select token, call_id, user_id, peer_id, room_name, status, expires_at " +
+    "select token, call_id, user_id, peer_id, room_name, status, expires_at, last_seen_at " +
       "from screen_sessions where call_id = $1 and peer_id = $2 and expires_at > now() " +
       "order by created_at desc limit 1",
     [callId, peerId],

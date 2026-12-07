@@ -46,8 +46,8 @@ public final class CallController {
     private var screenSource: LKRTCVideoSource?
     private var screenTrack: LKRTCVideoTrack?
     private var screenCapturer: LKRTCVideoCapturer?
-    private var videoSender: LKRRTCRtpSender?
-    private var screenSender: LKRRTCRtpSender?
+    private var videoSender: LKRTCRtpSender?
+    private var screenSender: LKRTCRtpSender?
     private var lastSentScreenFrame: TimeInterval = 0
     /// Incremented for every connection teardown. Old peer callbacks must never
     /// change the status of a newly rebuilt call.
@@ -255,7 +255,7 @@ public final class CallController {
         await startCapture()
     }
 
-    private func applyEncodingParameters(sender: LKRRTCRtpSender?, profile: VeilMediaProfile, screen: Bool) {
+    private func applyEncodingParameters(sender: LKRTCRtpSender?, profile: VeilMediaProfile, screen: Bool) {
         guard let sender else { return }
         let params = sender.parameters
         if let encoding = params.encodings.first {

@@ -39,7 +39,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var screenMaxDimension = 1920
     private var screenFps = 24
     private var screenBitrate = 2_500_000
-    private var screenSender: LKRRTCRtpSender?
+    private var screenSender: LKRTCRtpSender?
     private lazy var ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     // MARK: - ReplayKit lifecycle

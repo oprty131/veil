@@ -90,6 +90,7 @@ public final class AppModel: ObservableObject {
     @Published public var cameraEnabled = false
     @Published public var screenSharing = false
     @Published public private(set) var screenSessionToken: String?
+    private var screenMonitorTask: Task<Void, Never>?
     @Published public private(set) var pushStatus = ""
     /// Set when the OS says camera access is denied; the call UI offers Settings.
     @Published public var cameraPermissionDenied = false
@@ -1629,13 +1630,58 @@ public final class AppModel: ObservableObject {
             ScreenSessionServer.shared.start(token: info.token, api: session.baseURL, quality: quality)
             #endif
             screenSharing = true
+            startScreenMonitor(token: info.token, baseURL: session.baseURL)
         } catch {
             callError = error.localizedDescription
             bumpCallRevision()
         }
     }
 
+    /// Detect a cancelled Broadcast picker, a crashed extension, or a session
+    /// that the server already ended. Without this the UI could stay stuck on
+    /// "Sharing screen" with no media behind it.
+    private func startScreenMonitor(token: String, baseURL: String) {
+        screenMonitorTask?.cancel()
+        screenMonitorTask = Task { [weak self] in
+            var pendingChecks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, !Task.isCancelled,
+                      self.screenSharing, self.screenSessionToken == token else { return }
+                guard let url = URL(string: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) +
+                                    "/v1/screen-sessions/\(token)") else { return }
+                guard let (data, response) = try? await URLSession.shared.data(from: url),
+                      let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let status = object["status"] as? String else {
+                    continue
+                }
+                if status == "streaming" {
+                    pendingChecks = 0
+                    if let last = object["lastSeenAt"] as? String,
+                       let seen = VeilFormat.date(last) {
+                        if Date().timeIntervalSince(seen) > 12 {
+                            await MainActor.run { self.stopScreenShare() }
+                            return
+                        }
+                    }
+                } else if status == "ended" {
+                    await MainActor.run { self.stopScreenShare() }
+                    return
+                } else if status == "pending" {
+                    pendingChecks += 1
+                    if pendingChecks >= 15 {
+                        await MainActor.run { self.stopScreenShare() }
+                        return
+                    }
+                }
+            }
+        }
+    }
+
     public func stopScreenShare() {
+        screenMonitorTask?.cancel()
+        screenMonitorTask = nil
         screenSharing = false
         #if os(iOS)
         UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)?.string = nil
