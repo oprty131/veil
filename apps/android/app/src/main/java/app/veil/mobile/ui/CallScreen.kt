@@ -208,8 +208,8 @@ fun CallOverlay(model: AppModel) {
         activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
         onDispose { activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE }
     }
-    if (call != null || model.callStatus in setOf("starting", "connecting", "connected", "reconnecting", "failed", "ending")) {
-        if (model.callMinimized && call != null) {
+    if (call != null) {
+        if (model.callMinimized) {
             OngoingCallBar(
                 model = model,
                 initialCenter = bubbleCenter,
