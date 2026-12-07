@@ -16,6 +16,7 @@ import {
   rejectCall,
   startCall,
   activeCalls,
+  expireDormantCalls,
   expireRingingInvites,
 } from "../services/calls.js";
 import { memberIds } from "../services/conversations.js";
@@ -40,6 +41,33 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
   }, 10_000);
   ringSweeper.unref?.();
   app.addHook("onClose", async () => clearInterval(ringSweeper));
+
+  // A room left by its last participant stays rejoinable for three minutes.
+  // Only when that window expires does it become a real finished call.
+  const dormantSweeper = setInterval(() => {
+    void (async () => {
+      const expired = await expireDormantCalls().catch(() => []);
+      for (const call of expired) {
+        const ids = await memberIds(call.conversationId).catch(() => []);
+        if (ids.length) await deps.hub.deliver(ids, { t: "call.state", call }).catch(() => {});
+        try {
+          const sent = await sendMessage({
+            userId: call.initiatorId || call.participants[0]?.userId || "",
+            conversationId: call.conversationId,
+            clientId: randomUUID(),
+            type: "call",
+            body: { text: callSummary(call), callId: call.id },
+          });
+          if (sent.created) {
+            await invalidateMessagePageCache(deps.cache, call.conversationId);
+            await deps.hub.deliver(sent.members, { t: "message.new", message: sent.message });
+          }
+        } catch { /* state is authoritative even if the log fails */ }
+      }
+    })();
+  }, 30_000);
+  dormantSweeper.unref?.();
+  app.addHook("onClose", async () => clearInterval(dormantSweeper));
 
   app.get("/v1/calls/ice", { preHandler: authenticate }, async () => ({
     iceServers: iceServers(),

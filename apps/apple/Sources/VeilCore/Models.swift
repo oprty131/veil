@@ -141,6 +141,8 @@ public struct Conversation: Codable, Identifiable, Hashable, Sendable {
     public let lastMessage: Message?
     public let unreadCount: Int
     public let lastReadSeq: String
+    public var peerLastReadSeq: String? = nil
+    public var peerLastDeliveredSeq: String? = nil
     public let latestSeq: String
     public let mutedUntil: String?
     public let retentionDays: Int?
@@ -155,10 +157,15 @@ public struct Conversation: Codable, Identifiable, Hashable, Sendable {
         return title ?? "Conversation"
     }
 
-    public func with(lastMessage: Message? = nil, unreadCount: Int? = nil, lastReadSeq: String? = nil, latestSeq: String? = nil) -> Conversation {
+    public func with(lastMessage: Message? = nil, unreadCount: Int? = nil, lastReadSeq: String? = nil,
+                     latestSeq: String? = nil, peerLastReadSeq: String? = nil,
+                     peerLastDeliveredSeq: String? = nil) -> Conversation {
         Conversation(id: id, kind: kind, title: title, avatarUrl: avatarUrl, members: members,
                      lastMessage: lastMessage ?? self.lastMessage, unreadCount: unreadCount ?? self.unreadCount,
-                     lastReadSeq: lastReadSeq ?? self.lastReadSeq, latestSeq: latestSeq ?? self.latestSeq,
+                     lastReadSeq: lastReadSeq ?? self.lastReadSeq,
+                     peerLastReadSeq: peerLastReadSeq ?? self.peerLastReadSeq,
+                     peerLastDeliveredSeq: peerLastDeliveredSeq ?? self.peerLastDeliveredSeq,
+                     latestSeq: latestSeq ?? self.latestSeq,
                      mutedUntil: mutedUntil, retentionDays: retentionDays, createdAt: createdAt)
     }
 
@@ -166,7 +173,9 @@ public struct Conversation: Codable, Identifiable, Hashable, Sendable {
         Conversation(id: id, kind: kind, title: title, avatarUrl: avatarUrl,
                      members: members.map { $0.id == user.id ? user : $0 },
                      lastMessage: lastMessage, unreadCount: unreadCount,
-                     lastReadSeq: lastReadSeq, latestSeq: latestSeq,
+                     lastReadSeq: lastReadSeq,
+                     peerLastReadSeq: peerLastReadSeq, peerLastDeliveredSeq: peerLastDeliveredSeq,
+                     latestSeq: latestSeq,
                      mutedUntil: mutedUntil, retentionDays: retentionDays, createdAt: createdAt)
     }
 }

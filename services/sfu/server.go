@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -56,6 +57,9 @@ type Peer struct {
 	pub     *webrtc.PeerConnection
 	sub     *webrtc.PeerConnection
 	closed  atomic.Bool
+	// Screen-sharing is an explicit media state, not something clients should
+	// infer from the presence of a possibly stale video track.
+	screenSharing atomic.Bool
 
 	trackMu   sync.Mutex
 	subTracks map[string]*webrtc.RTPSender
@@ -145,6 +149,7 @@ type signalData struct {
 	PC        string                   `json:"pc"`
 	Session   string                   `json:"session,omitempty"`
 	SDP       string                   `json:"sdp"`
+	Screen    *bool                    `json:"screen,omitempty"`
 	Candidate *webrtc.ICECandidateInit `json:"candidate,omitempty"`
 }
 
@@ -197,7 +202,7 @@ func (s *Server) handlePeerSignal(callID, userID string, data signalData) error 
 			}
 		}
 		return nil
-	case "offer", "answer", "candidate":
+	case "offer", "answer", "candidate", "media-state":
 		room := s.rooms.get(callID)
 		if room == nil {
 			return errors.New("call is not active")
@@ -208,6 +213,14 @@ func (s *Server) handlePeerSignal(callID, userID string, data signalData) error 
 		}
 		if data.Session != "" && p.session != "" && data.Session != p.session {
 			return errors.New("stale call session")
+		}
+		if data.Type == "media-state" {
+			if data.Screen == nil {
+				return errors.New("missing screen state")
+			}
+			p.screenSharing.Store(*data.Screen)
+			room.broadcastMediaState(p, *data.Screen)
+			return nil
 		}
 		return p.handleSignal(data)
 	default:
@@ -245,8 +258,43 @@ func (s *Server) join(callID, userID, session string) error {
 			}
 		}
 	}
+	// A joiner needs the current screen state of everyone else, even before
+	// the first screen frame reaches its subscriber connection.
+	for _, other := range room.otherPeers(p) {
+		if sameUser(other.id, p.id) {
+			continue
+		}
+		if other.screenSharing.Load() {
+			p.notify(map[string]any{"type": "media-state", "from": other.id, "screen": true})
+		}
+	}
 	p.notify(map[string]any{"type": "joined", "callId": callID, "peerId": userID})
 	return nil
+}
+
+func (r *Room) otherPeers(exclude *Peer) []*Peer {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]*Peer, 0, len(r.peers))
+	for _, p := range r.peers {
+		if p != exclude {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func sameUser(a, b string) bool {
+	return strings.SplitN(a, ":", 2)[0] == strings.SplitN(b, ":", 2)[0]
+}
+
+func (r *Room) broadcastMediaState(from *Peer, screen bool) {
+	for _, other := range r.otherPeers(from) {
+		if sameUser(other.id, from.id) {
+			continue
+		}
+		other.notify(map[string]any{"type": "media-state", "from": from.id, "screen": screen})
+	}
 }
 
 func (s *Server) newPeer(room *Room, userID string) (*Peer, error) {
@@ -576,6 +624,14 @@ func (r *Room) removePeer(p *Peer) {
 	for _, t := range removed {
 		for _, other := range others {
 			other.removeSubTrack(t.id)
+		}
+	}
+	if p.screenSharing.Swap(false) {
+		for _, other := range others {
+			if sameUser(other.id, p.id) {
+				continue
+			}
+			other.notify(map[string]any{"type": "media-state", "from": p.id, "screen": false})
 		}
 	}
 	if empty {

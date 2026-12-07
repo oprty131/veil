@@ -25,7 +25,10 @@ struct SettingsView: View {
     @AppStorage(VeilNotifications.callsKey) private var notifyCalls = false
     @AppStorage(VeilNotifications.soundKey) private var notifySound = false
     @AppStorage("veil.phone.calls") private var phoneCalls = true
-        @AppStorage("veil.push.relay") private var pushRelay = ""
+    @AppStorage(VeilPerformanceSettings.callQualityKey) private var callQuality = VeilCallQuality.automatic.rawValue
+    @AppStorage(VeilPerformanceSettings.screenQualityKey) private var screenQuality = VeilCallQuality.automatic.rawValue
+    @AppStorage(VeilPerformanceSettings.modeKey) private var performanceMode = VeilPerformanceMode.balanced.rawValue
+    @AppStorage("veil.push.relay") private var pushRelay = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,8 +55,9 @@ struct SettingsView: View {
                     account
                     profileEditor
                     security
-                                        connection
+                    connection
                     notifications
+                    performance
                     about
                 }
                 .padding(20)
@@ -372,6 +376,63 @@ struct SettingsView: View {
                 .padding(.top, 4)
             }
             .foregroundStyle(VeilTheme.text)
+        }
+    }
+
+    private var performance: some View {
+        settingsCard(title: "PERFORMANCE", icon: "speedometer") {
+            VStack(alignment: .leading, spacing: 12) {
+                performancePicker(
+                    title: "Call and video quality",
+                    detail: "Camera resolution, frame rate and bitrate",
+                    selection: $callQuality
+                )
+                performancePicker(
+                    title: "Screen-sharing quality",
+                    detail: "Applies the next time you start sharing",
+                    selection: $screenQuality
+                )
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Performance preference")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(VeilTheme.text)
+                    Picker("Performance preference", selection: $performanceMode) {
+                        ForEach(VeilPerformanceMode.allCases, id: \.rawValue) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Balanced is recommended. Performance lowers capture cost on older devices; Quality spends more bandwidth when available.")
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                }
+            }
+            .onChange(of: callQuality) { _ in model.applyPerformanceSettings() }
+            .onChange(of: screenQuality) { _ in model.applyPerformanceSettings() }
+            .onChange(of: performanceMode) { _ in model.applyPerformanceSettings() }
+        }
+    }
+
+    private func performancePicker(title: String, detail: String, selection: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(VeilTheme.text)
+                    Text(detail)
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
+                }
+                Spacer()
+                Picker(title, selection: selection) {
+                    ForEach(VeilCallQuality.allCases, id: \.rawValue) { quality in
+                        Text(quality.title).tag(quality.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(VeilTheme.violet)
+            }
         }
     }
 

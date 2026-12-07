@@ -30,11 +30,14 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val app = application as VeilApplication
         app.isForeground = true
+        app.model.setAppForeground(true)
         app.model.refreshActiveCall()
     }
 
     override fun onStop() {
-        (application as VeilApplication).isForeground = false
+        val app = application as VeilApplication
+        app.isForeground = false
+        app.model.setAppForeground(false)
         super.onStop()
     }
 

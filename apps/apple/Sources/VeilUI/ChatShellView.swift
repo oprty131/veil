@@ -49,11 +49,11 @@ struct ChatShellView: View {
                         let dy = value.translation.height
                         // DM navigation is a screen-edge gesture. A rightward
                         // swipe on a left-aligned message belongs to Reply.
-                        if backAxis == nil, value.startLocation.x > 34 {
+                        if backAxis == nil, value.startLocation.x > 54 {
                             backAxis = -1
                         }
-                        if backAxis == nil, abs(dx) + abs(dy) > 13 {
-                            backAxis = dx > 0 && abs(dx) > abs(dy) * 1.3 ? 1 : -1
+                        if backAxis == nil, abs(dx) + abs(dy) > 10 {
+                            backAxis = dx > 0 && abs(dx) > abs(dy) * 1.18 ? 1 : -1
                         }
                         // Vertical scroll is now permanently excluded from this
                         // touch, even if the finger later drifts sideways.
@@ -77,7 +77,7 @@ struct ChatShellView: View {
                         let projected = max(dx, value.predictedEndTranslation.width * 0.72)
                         let horizontal = backAxis == 1
                         backAxis = nil
-                        if horizontal, projected > 78 || dx > 62 {
+                        if horizontal, projected > 54 || dx > 42 {
                             leaveConversation()
                         } else {
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {

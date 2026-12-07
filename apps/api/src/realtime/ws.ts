@@ -10,7 +10,7 @@ import { cachedMemberIds, memberIds } from "../services/conversations.js";
 import { invalidateMessagePageCache, markDelivered, markRead, sendMessage } from "../services/messages.js";
 import { sendSfuSignal } from "../services/sfu.js";
 import { sendPush } from "../services/push.js";
-import { markOnline } from "../services/presence.js";
+import { isOnline, markOffline, markOnline } from "../services/presence.js";
 import { Hub, type Client } from "./hub.js";
 
 type Deps = { cache: Cache; hub: Hub };
@@ -131,10 +131,9 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
       async function route(frame: WsClientFrame): Promise<void> {
         switch (frame.t) {
           case "ping":
-            // The presence key has a 90-second TTL. Native clients ping every
-            // 25 seconds; refreshing here keeps them online instead of showing
-            // as offline after the first minute and a half.
-            void markOnline(userId, claims.sid);
+            // A socket ping keeps the transport alive but must not imply that
+            // the user is actively using the app. Presence is refreshed only
+            // by an explicit foreground "presence" heartbeat.
             hub.sendTo(client, { t: "pong" });
             return;
 
@@ -194,7 +193,30 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
 
           case "delivered":
             await markDelivered(userId, frame.conversationId, frame.upToSeq);
+            await hub.broadcastToConversation(
+              frame.conversationId,
+              { t: "delivered", conversationId: frame.conversationId, userId, upToSeq: frame.upToSeq },
+              userId,
+            );
             return;
+
+          case "presence": {
+            if (frame.state === "active") {
+              const wasOnline = await isOnline(userId);
+              await markOnline(userId, claims.sid);
+              if (!wasOnline) {
+                hub.markAnnounced(userId, true);
+                await hub.presence(userId, true);
+              }
+            } else {
+              const stillOnline = await markOffline(userId, claims.sid);
+              if (!stillOnline) {
+                hub.markAnnounced(userId, false);
+                await hub.presence(userId, false);
+              }
+            }
+            return;
+          }
 
           case "call.invite": {
             const call = await startCall(userId, frame.conversationId, frame.mode);

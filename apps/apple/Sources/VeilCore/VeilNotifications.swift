@@ -61,7 +61,7 @@ public enum VeilNotifications {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    public static func postMessage(title: String, body: String, conversationId: String) {
+    public static func postMessage(title: String, body: String, conversationId: String, messageId: String? = nil) {
         guard messagesEnabled, !appIsActive else { return }
         let content = UNMutableNotificationContent()
         content.title = title
@@ -70,7 +70,7 @@ public enum VeilNotifications {
         content.categoryIdentifier = "message"
         if soundEnabled { content.sound = .default }
         let request = UNNotificationRequest(
-            identifier: "msg-\(conversationId)",
+            identifier: "msg-\(messageId ?? conversationId)",
             content: content,
             trigger: nil
         )
@@ -121,16 +121,29 @@ public final class VeilNotificationDelegate: NSObject, UNUserNotificationCenterD
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        guard response.actionIdentifier == "reply",
-              let text = (response as? UNTextInputNotificationResponse)?.userText,
-              let conversationId = response.notification.request.content.userInfo["conversationId"] as? String,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            completionHandler()
+        let conversationId = response.notification.request.content.userInfo["conversationId"] as? String
+        if response.actionIdentifier == "reply",
+           let text = (response as? UNTextInputNotificationResponse)?.userText,
+           let conversationId,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Task { @MainActor in
+                (self.model ?? AppModel.shared).replyFromNotification(
+                    conversationId: conversationId,
+                    text: text
+                )
+                completionHandler()
+            }
             return
         }
-        Task {
-            await model?.sendText(text, conversationId: conversationId)
-            completionHandler()
+        // A normal notification tap opens the conversation. Opening it — not
+        // merely receiving the notification — is what marks messages read.
+        if let conversationId {
+            Task { @MainActor in
+                (self.model ?? AppModel.shared).openNotificationConversation(conversationId)
+                completionHandler()
+            }
+            return
         }
+        completionHandler()
     }
 }

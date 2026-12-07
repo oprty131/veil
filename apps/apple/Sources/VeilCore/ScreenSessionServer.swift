@@ -18,8 +18,8 @@ public final class ScreenSessionServer {
 
     private init() {}
 
-    public func start(token: String, api: String) {
-        payload = (try? JSONSerialization.data(withJSONObject: ["token": token, "api": api])) ?? Data()
+    public func start(token: String, api: String, quality: String = "auto") {
+        payload = (try? JSONSerialization.data(withJSONObject: ["token": token, "api": api, "quality": quality])) ?? Data()
         guard listener == nil else { return }
         do {
             let listener = try NWListener(using: .tcp, on: port)

@@ -19,6 +19,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private var apiBase: String?
     private var sessionToken: String?
+    private var mediaSession: String = ""
     private var lastEventId: Int64 = 0
     private var pollTimer: DispatchSourceTimer?
 
@@ -34,6 +35,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private var frameBusy = false
     private var lastFrameTime: CFTimeInterval = 0
+    private var screenQuality = "auto"
+    private var screenMaxDimension = 1920
+    private var screenFps = 24
+    private var screenBitrate = 2_500_000
+    private var screenSender: LKRRTCRtpSender?
     private lazy var ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     // MARK: - ReplayKit lifecycle
@@ -61,7 +67,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 self.queue.async { self.fallbackHandoff() }
                 return
             }
-            self.queue.async { self.applyHandoff(token: token, api: api) }
+            let quality = object["quality"] as? String ?? "auto"
+            self.queue.async { self.applyHandoff(token: token, api: api, quality: quality) }
         }.resume()
     }
 
@@ -71,17 +78,32 @@ final class SampleHandler: RPBroadcastSampleHandler {
             finish("Open Veil, start a call, and tap Share Screen again.")
             return
         }
-        let parts = handoff.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: true)
-        guard parts.count == 2 else {
+        let parts = handoff.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: true)
+        guard parts.count >= 2 else {
             finish("The screen-share handoff was invalid. Tap Share Screen again.")
             return
         }
-        applyHandoff(token: String(parts[0]), api: String(parts[1]))
+        applyHandoff(
+            token: String(parts[0]),
+            api: String(parts[1]),
+            quality: parts.count > 2 ? String(parts[2]) : "auto"
+        )
     }
 
-    private func applyHandoff(token: String, api: String) {
+    private func applyHandoff(token: String, api: String, quality: String) {
         sessionToken = token
         apiBase = api.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        screenQuality = quality
+        switch quality {
+        case "standard":
+            screenMaxDimension = 1280; screenFps = 15; screenBitrate = 1_000_000
+        case "maximum":
+            screenMaxDimension = 2560; screenFps = 30; screenBitrate = 5_000_000
+        case "high", "auto":
+            screenMaxDimension = 1920; screenFps = 24; screenBitrate = 2_500_000
+        default:
+            screenMaxDimension = 1920; screenFps = 24; screenBitrate = 2_500_000
+        }
         // The token is single-use configuration, not something to leave in a
         // system-wide pasteboard after the broadcast starts.
         UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: false)?.string = nil
@@ -160,8 +182,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let capturer = LKRTCVideoCapturer(delegate: source)
         self.videoSource = source
         self.videoTrack = track
+        self.screenSender = peer.add(track, streamIds: ["veil"])
+        if let sender = screenSender {
+            let params = sender.parameters
+            if let encoding = params.encodings.first {
+                encoding.maxBitrateBps = NSNumber(value: screenBitrate)
+                encoding.maxFramerate = NSNumber(value: screenFps)
+            }
+            sender.parameters = params
+        }
         self.capturer = capturer
-        peer.add(track, streamIds: ["veil"])
+        mediaSession = UUID().uuidString.lowercased()
         started = true
         sendSignal(["type": "join"])
         startPolling()
@@ -198,9 +229,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }.resume()
     }
 
-    private func sendSignal(_ data: [String: Any]) {
+    private func sendSignal(_ input: [String: Any]) {
         guard let apiBase, let sessionToken,
               let url = URL(string: "\(apiBase)/v1/screen-sessions/\(sessionToken)/signal") else { return }
+        var data = input
+        if !mediaSession.isEmpty { data["session"] = mediaSession }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -215,6 +248,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private func handle(signal: [String: Any]) {
         switch signal["type"] as? String {
         case "joined":
+            sendSignal(["type": "media-state", "screen": true])
             publishOffer()
         case "answer":
             guard signal["pc"] as? String == "pub", let sdp = signal["sdp"] as? String else { return }
@@ -287,12 +321,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard !failed, started, let source = videoSource, let capturer,
               let pixel = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let now = CACurrentMediaTime()
-        // ReplayKit delivers up to 60 fps. 1080p at 24 fps is the highest
-        // stable setting for the 50 MB extension budget and makes terminal or
-        // code text much clearer than the old 720p/15 fps stream.
-        if now - lastFrameTime < 0.041 { return }
+        // Respect the selected screen-sharing profile while staying inside the
+        // extension's 50 MB memory budget.
+        if now - lastFrameTime < (1.0 / Double(screenFps)) { return }
         lastFrameTime = now
-        guard let scaled = scale(pixel) else { return }
+        guard let scaled = scale(pixel, maxDimension: screenMaxDimension) else { return }
         let buffer = LKRTCCVPixelBuffer(pixelBuffer: scaled)
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         let frame = LKRTCVideoFrame(buffer: buffer, rotation: ._0, timeStampNs: Int64(time * 1_000_000_000))
@@ -357,7 +390,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: - Teardown
 
     private func stopEverything() {
-        if !failed, started { sendSignal(["type": "leave"]) }
+        if !failed, started {
+            sendSignal(["type": "media-state", "screen": false])
+            sendSignal(["type": "leave"])
+        }
         failed = true
         pollTimer?.cancel()
         pollTimer = nil

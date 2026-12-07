@@ -15,6 +15,8 @@ type ConvRow = {
   last_message_seq: string | null;
   last_message_at: Date | null;
   last_read_seq: string;
+  peer_last_read_seq: string;
+  peer_last_delivered_seq: string;
   muted_until: Date | null;
   unread: string;
   member_count: string;
@@ -30,6 +32,8 @@ function mapConvBase(row: ConvRow, members: UserDto[], lastMessage: Conversation
     lastMessage,
     unreadCount: Number(row.unread),
     lastReadSeq: String(row.last_read_seq),
+    peerLastReadSeq: String(row.peer_last_read_seq ?? "0"),
+    peerLastDeliveredSeq: String(row.peer_last_delivered_seq ?? "0"),
     latestSeq: String(row.last_message_seq ?? "0"),
     mutedUntil: row.muted_until ? new Date(row.muted_until).toISOString() : null,
     retentionDays: row.retention_days,
@@ -52,6 +56,10 @@ type ConvJsonRow = ConvRow & {
 const CONVERSATION_COLUMNS =
   "c.id, c.kind, c.title, c.avatar_url, c.created_at, c.retention_days, c.last_message_seq, c.last_message_at, " +
   "cm.last_read_seq, cm.muted_until, " +
+  "coalesce((select max(other.last_read_seq) from conversation_members other " +
+  " where other.conversation_id = c.id and other.user_id <> $1), 0)::bigint as peer_last_read_seq, " +
+  "coalesce((select max(other.last_delivered_seq) from conversation_members other " +
+  " where other.conversation_id = c.id and other.user_id <> $1), 0)::bigint as peer_last_delivered_seq, " +
   "(select count(*) from messages m where m.conversation_id = c.id and m.seq > cm.last_read_seq " +
   " and m.sender_id is distinct from $1 and m.deleted_at is null) as unread, " +
   "0::bigint as member_count, " +

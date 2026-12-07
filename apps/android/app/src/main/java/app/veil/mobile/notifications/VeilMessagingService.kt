@@ -69,12 +69,30 @@ class VeilMessagingService : FirebaseMessagingService() {
         } else {
             ("msg-" + conversationId + "-" + System.currentTimeMillis()).hashCode()
         }
+        val replyIntent = Intent(this, ReplyReceiver::class.java)
+            .putExtra("conversationId", conversationId)
+            .putExtra("messageId", messageId)
+        val replyPending = PendingIntent.getBroadcast(
+            this,
+            ("reply-" + messageId.ifBlank { conversationId }).hashCode(),
+            replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        val remoteInput = androidx.core.app.RemoteInput.Builder("text")
+            .setLabel("Reply to $title")
+            .build()
+        val replyAction = NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            "Reply",
+            replyPending,
+        ).addRemoteInput(remoteInput).setAllowGeneratedReplies(true).build()
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_veil)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
+            .addAction(replyAction)
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)

@@ -22,6 +22,7 @@ type CallRow = {
   created_at: Date;
   started_at: Date | null;
   ended_at: Date | null;
+  dormant_until?: Date | null;
   participants?: ParticipantRow[];
 };
 
@@ -126,7 +127,8 @@ export async function startCall(userId: string, conversationId: string, mode: "a
         "status = case when exists (" +
         "  select 1 from call_participants p where p.call_id = $1 and p.state = 'invited'" +
         ") then 'ringing' else 'active' end, " +
-        "started_at = coalesce(started_at, created_at) " +
+        "started_at = coalesce(started_at, created_at), " +
+        "dormant_until = null, ended_at = null " +
         "where id = $1 and status <> 'ended'",
       [open.id],
     );
@@ -199,8 +201,8 @@ export async function acceptCall(callId: string, userId: string): Promise<CallDt
     [callId, userId],
   );
   await q(
-    "update calls set status = 'active', started_at = coalesce(started_at, created_at) " +
-      "where id = $1 and status in ('ringing','active')",
+    "update calls set status = 'active', started_at = coalesce(started_at, created_at), " +
+      "dormant_until = null, ended_at = null where id = $1 and status in ('ringing','active')",
     [callId],
   );
   invalidateCallRouting(callId);
@@ -322,4 +324,60 @@ export async function leaveCall(
   const transitioned = await settleCall(callId);
   invalidateCallRouting(callId);
   return { call: await getCall(callId, userId), transitioned };
+}
+
+/**
+ * Socket/process disconnect, as opposed to the user pressing End. The last
+ * joined participant is removed immediately, but the room is retained in a
+ * dormant state for three minutes. A manual `call.start` can reuse it; the
+ * cleanup sweeper ends it and writes the single Call Ended log on expiry.
+ */
+export async function disconnectCall(
+  callId: string,
+  userId: string,
+): Promise<{ call: CallDto; transitioned: boolean }> {
+  const row = await fetchCall(callId);
+  if (!row) throw notFound("Call not found");
+  if (!(row.participants ?? []).some((p) => p.user_id === userId)) throw forbidden("You are not part of this call");
+  await q(
+    "update call_participants set state = 'left', left_at = now() where call_id = $1 and user_id = $2 and state = 'joined'",
+    [callId, userId],
+  );
+  const counts = await q<{ state: string; count: string }>(
+    "select state, count(*) from call_participants where call_id = $1 group by state",
+    [callId],
+  );
+  const joined = Number(counts.find((r) => r.state === "joined")?.count ?? 0);
+  if (joined === 0) {
+    await q(
+      "update call_participants set state = 'missed', left_at = coalesce(left_at, now()) " +
+        "where call_id = $1 and state = 'invited'",
+      [callId],
+    );
+    await q(
+      "update calls set status = 'active', started_at = coalesce(started_at, created_at), " +
+        "dormant_until = now() + interval '3 minutes', ended_at = null " +
+        "where id = $1 and status <> 'ended'",
+      [callId],
+    );
+  } else {
+    await settleCall(callId);
+  }
+  invalidateCallRouting(callId);
+  return { call: await getCall(callId, userId), transitioned: false };
+}
+
+/** End dormant rooms whose reconnect/rejoin window has elapsed. */
+export async function expireDormantCalls(): Promise<CallDto[]> {
+  const expired = await q<{ id: string }>(
+    "update calls set status = 'ended', ended_at = now(), dormant_until = null " +
+      "where status = 'active' and dormant_until is not null and dormant_until <= now() returning id",
+  );
+  const out: CallDto[] = [];
+  for (const row of expired) {
+    invalidateCallRouting(row.id);
+    const fresh = await fetchCall(row.id);
+    if (fresh) out.push(callDto(fresh));
+  }
+  return out;
 }

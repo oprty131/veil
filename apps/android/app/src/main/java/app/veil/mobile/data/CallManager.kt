@@ -26,6 +26,7 @@ import livekit.org.webrtc.MediaStream
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.PeerConnectionFactory
 import livekit.org.webrtc.RtpReceiver
+import livekit.org.webrtc.RtpSender
 import livekit.org.webrtc.RtpTransceiver
 import livekit.org.webrtc.ScreenCapturerAndroid
 import livekit.org.webrtc.SdpObserver
@@ -60,6 +61,7 @@ class CallManager(
     private val sendFrame: (JSONObject) -> Unit,
     private val onStatus: (String, String?) -> Unit,
     private val onTracksChanged: () -> Unit,
+    private val onScreenShareStopped: () -> Unit = {},
 ) {
     data class RemoteVideo(val name: String, val track: VideoTrack, val screen: Boolean = false)
 
@@ -95,12 +97,14 @@ class CallManager(
     private var audioTrack: AudioTrack? = null
     private var videoSource: VideoSource? = null
     private var videoTrack: VideoTrack? = null
+    private var videoSender: RtpSender? = null
     private var capturer: CameraVideoCapturer? = null
     private var textureHelper: SurfaceTextureHelper? = null
     private var screenCapturer: ScreenCapturerAndroid? = null
     private var screenHelper: SurfaceTextureHelper? = null
     private var screenSource: VideoSource? = null
     private var screenTrack: VideoTrack? = null
+    private var screenSender: RtpSender? = null
     private var screenPublished = false
     private var pub: PeerConnection? = null
     private var sub: PeerConnection? = null
@@ -119,6 +123,8 @@ class CallManager(
     @Volatile var remoteVideos: List<RemoteVideo> = emptyList()
         private set
     @Volatile var hasRemoteAudio = false
+        private set
+    @Volatile var remoteScreenSharing = false
         private set
     val eglContext: EglBase.Context? get() = eglBase?.eglBaseContext
     val currentCallId: String? get() = callId
@@ -204,6 +210,14 @@ class CallManager(
                     }
                 }
             }
+            "media-state" -> {
+                val sharing = data.optBoolean("screen", false)
+                remoteScreenSharing = sharing
+                if (!sharing) {
+                    remoteVideos = remoteVideos.filterNot { it.screen }
+                    onTracksChanged()
+                }
+            }
             "candidate" -> {
                 val candidate = data.optJSONObject("candidate") ?: return
                 val kind = if (data.optString("pc") == "sub") "sub" else "pub"
@@ -283,15 +297,13 @@ class CallManager(
     fun setScreenShare(enabled: Boolean, permissionData: Intent? = null): Boolean {
         if (Looper.myLooper() != webRTCHandler.looper) return false
         if (!enabled) {
-            runCatching { screenCapturer?.stopCapture() }
-            runCatching { screenCapturer?.dispose() }
-            screenCapturer = null
-            screenTrack?.setEnabled(false)
+            stopScreenShareInternal()
             return true
         }
         val egl = eglBase ?: return false
         val created = factory ?: return false
         val permission = permissionData ?: return false
+        val profile = performanceProfile()
         if (screenTrack == null) {
             val helper = SurfaceTextureHelper.create("VeilScreen", egl.eglBaseContext)
             val source = created.createVideoSource(true)
@@ -305,25 +317,48 @@ class CallManager(
         val source = screenSource ?: return false
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
-                runCatching { screenCapturer?.dispose() }
-                screenCapturer = null
-                screenTrack?.setEnabled(false)
+                webRTCHandler.post { stopScreenShareInternal() }
             }
         }
         val capturer = ScreenCapturerAndroid(permission, callback)
         capturer.initialize(helper, context, source.capturerObserver)
         // Start frames before negotiating; the SFU expects a live source when
         // the new video track is offered.
-        capturer.startCapture(1280, 720, 30)
+        capturer.startCapture(profile.screenWidth, profile.screenHeight, profile.screenFps)
         screenCapturer = capturer
         screenTrack?.setEnabled(true)
         val track = screenTrack
         if (!screenPublished && track != null) {
-            pub?.addTrack(track)
+            screenSender = pub?.addTrack(track)
+            applyEncoding(screenSender, profile.screenBitrate, profile.screenFps)
             screenPublished = true
+            send(JSONObject().put("type", "media-state").put("screen", true))
             if (joined) publish()
         }
         return true
+    }
+
+    /** Releases screen tracks and tells the peer before the next offer. */
+    private fun stopScreenShareInternal() {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { stopScreenShareInternal() }
+            return
+        }
+        runCatching { screenCapturer?.stopCapture() }
+        runCatching { screenCapturer?.dispose() }
+        screenCapturer = null
+        runCatching { screenSender?.let { pub?.removeTrack(it) } }
+        screenSender = null
+        runCatching { screenTrack?.dispose() }
+        screenTrack = null
+        runCatching { screenSource?.dispose() }
+        screenSource = null
+        runCatching { screenHelper?.dispose() }
+        screenHelper = null
+        screenPublished = false
+        send(JSONObject().put("type", "media-state").put("screen", false))
+        if (joined) publish()
+        onScreenShareStopped()
     }
 
     fun disconnect(notifyServer: Boolean = true) {
@@ -368,9 +403,11 @@ class CallManager(
         screenHelper = null
         screenSource = null
         screenTrack = null
+        screenSender = null
         screenPublished = false
         runCatching { textureHelper?.dispose() }
         textureHelper = null
+        videoSender = null
         runCatching { videoTrack?.dispose() }
         videoTrack = null
         localVideo = null
@@ -387,6 +424,7 @@ class CallManager(
         runCatching { sub?.dispose() }
         sub = null
         remoteVideos = emptyList()
+        remoteScreenSharing = false
         hasRemoteAudio = false
         runCatching { audioModule?.release() }
         audioModule = null
@@ -530,14 +568,15 @@ class CallManager(
             ?: names.firstOrNull()
             ?: return false
         val camera = enumerator.createCapturer(name, null) ?: return false
+        val profile = performanceProfile()
         val formats = runCatching { enumerator.getSupportedFormats(name) }.getOrNull() ?: emptyList()
         val preferred = formats
-            .filter { it.width <= 1280 && it.height <= 720 }
+            .filter { it.width <= profile.width && it.height <= profile.height }
             .maxByOrNull { it.width * it.height }
             ?: formats.minByOrNull { it.width * it.height }
         val width = preferred?.width ?: 640
         val height = preferred?.height ?: 480
-        val fps = preferred?.framerate?.max?.coerceIn(15, 30) ?: 30
+        val fps = preferred?.framerate?.max?.coerceIn(15, profile.fps) ?: profile.fps
 
         val source = created.createVideoSource(false)
         val helper = SurfaceTextureHelper.create("VeilCapture", egl.eglBaseContext)
@@ -553,7 +592,8 @@ class CallManager(
             }
             val track = created.createVideoTrack("veil-video", source)
             try {
-                pub?.addTrack(track)
+                videoSender = pub?.addTrack(track)
+                applyEncoding(videoSender, profile.bitrate, profile.fps)
             } catch (error: Throwable) {
                 runCatching { track.dispose() }
                 throw error
@@ -707,6 +747,7 @@ class CallManager(
         override fun onRemoveStream(stream: MediaStream?) {
             if (!current()) return
             if (stream?.audioTracks?.isNotEmpty() == true) hasRemoteAudio = false
+            stream?.videoTracks?.forEach { removeRemote(it.id()) }
             onTracksChanged()
         }
         override fun onDataChannel(channel: DataChannel?) = Unit
@@ -731,6 +772,11 @@ class CallManager(
                     onTracksChanged()
                 }
             }
+        }
+
+        override fun onRemoveTrack(receiver: RtpReceiver?) {
+            if (!current()) return
+            receiver?.track()?.let { removeRemote(it.id()) }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
             if (!current()) return
@@ -763,8 +809,81 @@ class CallManager(
     private fun addRemote(track: VideoTrack) {
         if (remoteVideos.any { it.track == track }) return
         val screen = runCatching { track.id().contains("screen", ignoreCase = true) }.getOrDefault(false)
+        if (screen) remoteScreenSharing = true
         remoteVideos = remoteVideos + RemoteVideo(if (screen) "Screen share" else "Guest", track, screen)
         onTracksChanged()
+    }
+
+    private fun removeRemote(trackId: String) {
+        val removed = remoteVideos.filter { it.track.id() == trackId }
+        if (removed.isEmpty()) return
+        remoteVideos = remoteVideos - removed.toSet()
+        if (removed.any { it.screen } && remoteVideos.none { it.screen }) {
+            remoteScreenSharing = false
+        }
+        onTracksChanged()
+    }
+
+    private data class PerfProfile(
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+        val bitrate: Int,
+        val screenWidth: Int,
+        val screenHeight: Int,
+        val screenFps: Int,
+        val screenBitrate: Int,
+    )
+
+    private fun performanceProfile(): PerfProfile {
+        val prefs = context.getSharedPreferences("veil-settings", Context.MODE_PRIVATE)
+        val callQuality = prefs.getString("veil.perf.callQuality", "automatic") ?: "automatic"
+        val screenQuality = prefs.getString("veil.perf.screenQuality", "automatic") ?: "automatic"
+        val mode = prefs.getString("veil.perf.mode", "balanced") ?: "balanced"
+        var width = 1280; var height = 720; var fps = 30; var bitrate = 1_800_000
+        when (callQuality) {
+            "standard" -> { width = 640; height = 360; fps = 24; bitrate = 650_000 }
+            "maximum" -> { width = 1280; height = 720; fps = 30; bitrate = 2_500_000 }
+            else -> { width = 1280; height = 720; fps = 30; bitrate = 1_800_000 }
+        }
+        var screenWidth = 1920; var screenHeight = 1080; var screenFps = 24; var screenBitrate = 2_500_000
+        when (screenQuality) {
+            "standard" -> { screenWidth = 1280; screenHeight = 720; screenFps = 15; screenBitrate = 1_000_000 }
+            "maximum" -> { screenWidth = 2560; screenHeight = 1440; screenFps = 30; screenBitrate = 5_000_000 }
+            else -> { screenWidth = 1920; screenHeight = 1080; screenFps = 24; screenBitrate = 2_500_000 }
+        }
+        when (mode) {
+            "performance" -> {
+                width = maxOf(320, width * 3 / 4); height = maxOf(180, height * 3 / 4)
+                fps = minOf(fps, 24); bitrate = bitrate * 2 / 3
+                screenWidth = minOf(screenWidth, 1600); screenHeight = screenWidth * 9 / 16
+                screenFps = minOf(screenFps, 18); screenBitrate = screenBitrate * 2 / 3
+            }
+            "quality" -> {
+                bitrate = bitrate * 5 / 4; screenBitrate = screenBitrate * 5 / 4
+            }
+        }
+        return PerfProfile(width, height, fps, bitrate, screenWidth, screenHeight, screenFps, screenBitrate)
+    }
+
+    private fun applyEncoding(sender: RtpSender?, bitrate: Int, fps: Int) {
+        val current = sender?.parameters ?: return
+        current.encodings.forEach { encoding ->
+            encoding.maxBitrateBps = bitrate
+            encoding.maxFramerate = fps
+        }
+        runCatching { sender.parameters = current }
+    }
+
+    /** Apply changed Settings without rebuilding the call. */
+    fun applyPerformanceSettings() {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { applyPerformanceSettings() }
+            return
+        }
+        val profile = performanceProfile()
+        applyEncoding(videoSender, profile.bitrate, profile.fps)
+        applyEncoding(screenSender, profile.screenBitrate, profile.screenFps)
     }
 
     companion object {

@@ -460,6 +460,7 @@ test("realtime: websocket delivery, typing, read, presence", async () => {
   assert.equal(frames.find((f) => f.t === "message.new").message.body.text, "ws hello");
 
   ws.send(JSON.stringify({ t: "typing", conversationId: conv.id, state: "start" }));
+  ws.send(JSON.stringify({ t: "delivered", conversationId: conv.id, upToSeq: sent.message.seq }));
   ws.send(JSON.stringify({ t: "read", conversationId: conv.id, upToSeq: sent.message.seq }));
   ws.send(JSON.stringify({ t: "ping" }));
   await waitFor(() => frames.some((f) => f.t === "pong"), 3000, "pong");
@@ -472,6 +473,19 @@ test("realtime: websocket delivery, typing, read, presence", async () => {
   await waitFor(() => aliceFrames.some((f) => f.t === "ready"), 5000, "alice ready");
   ws.send(JSON.stringify({ t: "typing", conversationId: conv.id, state: "stop" }));
   await waitFor(() => aliceFrames.some((f) => f.t === "typing" && f.userId === bob.user.id), 4000, "typing relay");
+
+  // A socket connect alone is not presence. Only an explicit foreground
+  // heartbeat may announce the user online, and background immediately stops.
+  assert.equal(aliceFrames.some((f) => f.t === "presence" && f.online === true), false);
+  ws.send(JSON.stringify({ t: "presence", state: "active" }));
+  await waitFor(() => aliceFrames.some((f) => f.t === "presence" && f.online === true && f.userId === bob.user.id), 4000, "presence on");
+  ws.send(JSON.stringify({ t: "presence", state: "background" }));
+  await waitFor(() => aliceFrames.some((f) => f.t === "presence" && f.online === false && f.userId === bob.user.id), 4000, "presence off");
+
+  const conversation = (await api("/v1/conversations", { token: alice.accessToken }))
+    .find((c: any) => c.id === conv.id);
+  assert.ok(conversation.peerLastReadSeq >= sent.message.seq, "peer read cursor is persisted");
+  assert.ok(conversation.peerLastDeliveredSeq >= sent.message.seq, "peer delivered cursor is persisted");
 
   ws.close();
   aliceWs.close();
@@ -696,6 +710,35 @@ test("calls: start, accept, SFU signaling, end", async () => {
   const missedEnded = await api("/v1/calls/" + missed.id + "/end", { method: "POST", token: bob.accessToken });
   assert.equal(missedEnded.status, "ended");
 
+  // Completely closing the app disconnects the participant after the socket
+  // grace period, but the room stays rejoinable for a few minutes and writes
+  // no Call Ended log until expiry.
+  const closing = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  await api("/v1/calls/" + closing.id + "/accept", { method: "POST", token: bob.accessToken });
+  const { disconnectCall, expireDormantCalls } = await import("../src/services/calls.js");
+  await disconnectCall(closing.id, alice.user.id);
+  const dormant = (await disconnectCall(closing.id, bob.user.id)).call;
+  assert.equal(dormant.status, "active", "the last disconnect keeps a dormant room");
+  const dormantHistory = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
+  assert.equal(
+    dormantHistory.messages.filter((m: any) => m.type === "call" && m.body.callId === closing.id).length,
+    0,
+    "no log is written while the room is dormant",
+  );
+  const manualRejoin = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  assert.equal(manualRejoin.id, closing.id, "manual Call rejoins the dormant room");
+  await api("/v1/calls/" + closing.id + "/accept", { method: "POST", token: bob.accessToken });
+  await api("/v1/calls/" + closing.id + "/end", { method: "POST", token: alice.accessToken });
+  const rejoinEnded = await api("/v1/calls/" + closing.id + "/end", { method: "POST", token: bob.accessToken });
+  assert.equal(rejoinEnded.status, "ended");
+  assert.ok((await expireDormantCalls()) !== null);
+
   // A caller cancelling a still-ringing call is the last joined participant;
   // that does finish the room and writes one ordinary Call Ended log.
   const cancelled = await api("/v1/calls", {
@@ -893,11 +936,13 @@ test("push: a REST message creates a high-importance FCM notification", async ()
     assert.equal(payload.token, token);
     assert.equal(payload.data.conversationId, conv.id);
     assert.equal(payload.data.messageId, message.message.id);
-    assert.equal(payload.notification.title, "Alice");
-    assert.equal(payload.notification.body, "hello push");
-    assert.equal(payload.android.notification.channel_id, "messages-v2");
+    assert.equal(payload.data.title, "Alice");
+    assert.equal(payload.data.body, "hello push");
+    // Message pushes are data-only so the Android service can attach an inline
+    // reply action. Calls keep a system notification payload for ringing.
+    assert.equal(payload.notification, undefined);
+    assert.equal(payload.android.notification, undefined);
     assert.equal(payload.android.priority, "HIGH");
-    assert.equal(payload.android.notification.tag, message.message.id);
   } finally {
     globalThis.fetch = realFetch;
     if (previous === undefined) delete process.env.FCM_SERVICE_ACCOUNT_JSON;

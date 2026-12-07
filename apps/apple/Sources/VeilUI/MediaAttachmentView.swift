@@ -121,6 +121,7 @@ struct MediaAttachmentView: View {
                 displayURL = preview
                 if attachment.isImage {
                     image = await Self.decodeFile(preview, for: attachment)
+                    noteImageSize(image)
                 }
                 return
             }
@@ -133,6 +134,7 @@ struct MediaAttachmentView: View {
                 displayURL = local
                 if attachment.isImage {
                     image = await Self.decodeFile(local, for: attachment)
+                    noteImageSize(image)
                 }
                 return
             }
@@ -141,6 +143,7 @@ struct MediaAttachmentView: View {
             if attachment.isImage, let cached = MediaPrefetch.cached(for: attachment),
                let cachedImage = await Self.decodeFile(cached, for: attachment) {
                 image = cachedImage
+                noteImageSize(cachedImage)
                 localURL = cached
                 displayURL = cached
                 return
@@ -362,6 +365,17 @@ struct MediaAttachmentView: View {
         }
     }
 
+    private func noteImageSize(_ image: MediaImage?) {
+        guard let image, !attachment.isVideo else { return }
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return }
+        // If an old upload omitted dimensions, derive the card from the
+        // decoded pixels instead of falling back to a fixed 16:9 box.
+        if attachment.width == nil || attachment.height == nil {
+            probedSize = size
+        }
+    }
+
     private var remotePlaybackURL: URL? {
         guard let url = URL(string: attachment.url),
               let scheme = url.scheme?.lowercased(),
@@ -379,6 +393,7 @@ struct MediaAttachmentView: View {
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       let decoded = await Self.decodeData(data, for: attachment) else { throw URLError(.cannotDecodeContentData) }
                 image = decoded
+                noteImageSize(decoded)
                 displayURL = remote
                 if let cached = cacheImage(data) {
                     localURL = cached
@@ -412,6 +427,7 @@ struct MediaAttachmentView: View {
         displayURL = url
         if attachment.isImage {
             image = await Self.decodeFile(url, for: attachment)
+            noteImageSize(image)
             if image == nil { failed = true }
         }
     }

@@ -38,7 +38,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,8 +85,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
@@ -365,10 +370,18 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         }
     }
     val messages = model.messages[conversation.id].orEmpty()
+    val lastOutgoingId = messages.lastOrNull { it.senderId == model.me && it.deletedAt == null }?.id
     val listState = rememberLazyListState()
     var newBelow by remember(conversation.id) { mutableStateOf(0) }
     var showJump by remember(conversation.id) { mutableStateOf(false) }
+    val gestureScope = rememberCoroutineScope()
     var backDrag by remember(conversation.id) { mutableFloatStateOf(0f) }
+    var backDragging by remember(conversation.id) { mutableStateOf(false) }
+    val backOffset by animateFloatAsState(
+        targetValue = backDrag,
+        animationSpec = if (backDragging) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.86f, stiffness = 650f),
+        label = "dm-back-position",
+    )
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
     val callBusy = model.activeCall != null || model.incomingCall != null || model.callStatus != "idle"
@@ -440,30 +453,57 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             .fillMaxSize()
             .statusBarsPadding()
             .imePadding()
+            .offset { IntOffset(backOffset.roundToInt(), 0) }
             .pointerInput(conversation.id) {
-                val trigger = with(density) { 78.dp.toPx() }
-                val edge = with(density) { 24.dp.toPx() }
-                var allowed = false
-                detectHorizontalDragGestures(
-                    onDragStart = { start ->
-                        allowed = start.x <= edge
+                val trigger = with(density) { 58.dp.toPx() }
+                val edge = with(density) { 38.dp.toPx() }
+                val slop = with(density) { 9.dp.toPx() }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (down.position.x > edge) return@awaitEachGesture
+                    var dx = 0f
+                    var dy = 0f
+                    var locked = false
+                    var abandoned = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        dx += change.position.x - change.previousPosition.x
+                        dy += change.position.y - change.previousPosition.y
+                        if (!locked && abs(dx) + abs(dy) > slop) {
+                            if (dx > 0f && dx > abs(dy) * 1.15f) {
+                                locked = true
+                            } else {
+                                abandoned = true
+                                break
+                            }
+                        }
+                        if (locked) {
+                            change.consume()
+                            backDragging = true
+                            backDrag = dx.coerceAtLeast(0f)
+                        }
+                        if (!change.pressed) {
+                            if (locked) {
+                                backDragging = false
+                                if (dx > trigger) {
+                                    backDrag = size.width.toFloat()
+                                    gestureScope.launch {
+                                        delay(170)
+                                        model.clearSelection()
+                                        backDrag = 0f
+                                    }
+                                } else {
+                                    backDrag = 0f
+                                }
+                            }
+                            break
+                        }
+                    }
+                    if (!locked || abandoned) {
+                        backDragging = false
                         backDrag = 0f
-                    },
-                    onDragCancel = {
-                        allowed = false
-                        backDrag = 0f
-                    },
-                    onDragEnd = {
-                        if (allowed && backDrag > trigger) model.clearSelection()
-                        allowed = false
-                        backDrag = 0f
-                    },
-                ) { change, amount ->
-                    // DM navigation is a left-edge gesture now. A rightward
-                    // swipe on a left-aligned message belongs to Reply.
-                    if (!allowed) return@detectHorizontalDragGestures
-                    backDrag = (backDrag + amount).coerceAtLeast(0f)
-                    if (amount > 0f) change.consume()
+                    }
                 }
             },
     ) {
@@ -572,6 +612,9 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                             model = model,
                             highlighted = highlighted == row.message.id,
                             onJumpTo = ::jumpTo,
+                            receiptStatus = if (row.message.id == lastOutgoingId) {
+                                model.receiptStatus(conversation, row.message)
+                            } else null,
                         )
                     }
                 }
@@ -693,7 +736,7 @@ fun StartCallDemoScreen() {
         Modifier.fillMaxSize().background(Color(0xFF101114)),
         contentAlignment = Alignment.Center,
     ) {
-        StartCallCard(onStart = {}, onDismiss = {})
+        StartCallCard(mode = "audio", onStart = {}, onDismiss = {})
     }
 }
 
@@ -703,51 +746,78 @@ private fun StartCallDialog(mode: String, onStart: () -> Unit, onDismiss: () -> 
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        StartCallCard(onStart = onStart, onDismiss = onDismiss)
+        StartCallCard(mode = mode, onStart = onStart, onDismiss = onDismiss)
     }
 }
 
 @Composable
-private fun StartCallCard(onStart: () -> Unit, onDismiss: () -> Unit) {
+private fun StartCallCard(mode: String, onStart: () -> Unit, onDismiss: () -> Unit) {
     Column(
         modifier = Modifier
-            .width(320.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF2B2D31))
+            .width(330.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(VeilPanel, VeilElevated),
+                ),
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
             .padding(horizontal = 20.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(VeilViolet.copy(alpha = 0.12f))
+                .border(1.dp, VeilViolet.copy(alpha = 0.22f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (mode == "video") Icons.Outlined.Videocam else Icons.Outlined.Call,
+                contentDescription = null,
+                tint = VeilViolet,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Text(
-            "Ready to start a call?",
-            color = Color(0xFFF2F3F5),
+            if (mode == "video") "Start a video call" else "Start a voice call",
+            color = VeilText,
             fontSize = 19.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(top = 14.dp),
         )
         Text(
-            "Enjoy this moment. Then jump in when you're ready.",
-            color = Color(0xFFD5D8DC),
-            fontSize = 14.sp,
-            lineHeight = 19.sp,
+            "You'll join a private, encrypted room. You can leave at any time.",
+            color = VeilMuted,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
+            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
         )
         Button(
             onClick = onStart,
             modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(9.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF248E4C)),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = VeilViolet, contentColor = Color(0xFF100A1C)),
         ) {
-            Text("Start Call", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Icon(
+                if (mode == "video") Icons.Outlined.Videocam else Icons.Outlined.Call,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Start call", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(9.dp))
         Button(
             onClick = onDismiss,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(9.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4E5058)),
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = VeilElevated.copy(alpha = 0.8f)),
         ) {
-            Text("Cancel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Not now", color = VeilMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

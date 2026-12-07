@@ -331,6 +331,9 @@ struct ComposerView: View {
 
     private func send() {
         guard canSend else { return }
+        #if os(iOS)
+        InteractionHaptics.messageSent()
+        #endif
         if model.editing != nil {
             let text = model.draft
             showAttachments = false

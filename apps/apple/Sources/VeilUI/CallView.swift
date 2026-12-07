@@ -17,6 +17,7 @@ struct CallView: View {
     @State private var showCallMenu = false
     @State private var showBroadcastPicker = false
     @State private var showDock = true
+    @State private var screenFullscreen = false
     @State private var now = Date()
     @State private var menuDrag = 0.0
     @State private var lastCallRefresh = Date.distantPast
@@ -58,6 +59,10 @@ struct CallView: View {
     private var participantCount: Int {
         guard let call = model.activeCall else { return 1 }
         return max(1, call.participants.filter { $0.state == "joined" }.count)
+    }
+    private var remoteScreen: LKRTCVideoTrack? {
+        guard model.callController.remoteScreenSharing else { return nil }
+        return model.callController.remoteVideoTracks.first(where: { isScreenTrack($0.1) })?.1
     }
 
     private var started: Date? {
@@ -108,6 +113,18 @@ struct CallView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(6)
             }
+            if screenFullscreen, let screen = remoteScreen {
+                ScreenFullscreenView(
+                    track: screen,
+                    title: "\(peer?.displayName ?? title) is sharing",
+                    onClose: { withAnimation(.easeInOut(duration: 0.18)) { screenFullscreen = false } }
+                )
+                .transition(.opacity)
+                .zIndex(8)
+            }
+        }
+        .onChange(of: remoteScreen == nil) { missing in
+            if missing { screenFullscreen = false }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showCallMenu)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -364,7 +381,9 @@ struct CallView: View {
             aloneStage
                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
         } else {
-            let screen = remote.first(where: { isScreenTrack($0.1) })
+            let screen = model.callController.remoteScreenSharing
+                ? remote.first(where: { isScreenTrack($0.1) })
+                : nil
             let camera = remote.first(where: { !isScreenTrack($0.1) })
             VStack(spacing: 9) {
                 if let screen {
@@ -373,7 +392,7 @@ struct CallView: View {
                         video: screen.1,
                         camera: camera?.1,
                         cameraName: peer?.displayName ?? title,
-                        onTap: toggleDock
+                        onTap: { withAnimation(.easeInOut(duration: 0.18)) { screenFullscreen = true } }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     CallTile(
@@ -561,6 +580,45 @@ private struct ScreenShareTile: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onTapGesture(perform: onTap)
+    }
+}
+
+private struct ScreenFullscreenView: View {
+    let track: LKRTCVideoTrack
+    let title: String
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VeilVideoView(track: track)
+                .ignoresSafeArea()
+            VStack {
+                HStack {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.black.opacity(0.52), in: Capsule())
+                    Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(.black.opacity(0.52), in: Circle())
+                    }
+                    .buttonStyle(ScaleButtonStyle())
+                    .accessibilityLabel("Exit fullscreen")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                Spacer()
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onClose)
     }
 }
 

@@ -64,6 +64,8 @@ public final class AppModel: ObservableObject {
     @Published public var callMinimized = false
     @Published public var inAppBanner: InAppBanner?
     public var isAppActive = true
+    private var presenceHeartbeat: Task<Void, Never>?
+    private var presenceState: String?
     private var bannerTask: Task<Void, Never>?
     private var incomingRingTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
@@ -110,6 +112,11 @@ public final class AppModel: ObservableObject {
     private var lastTypingSent: [String: Date] = [:]
     /// A Phone > Recents / Siri redial can arrive before auth.restore finishes.
     private var pendingDialHandle: String?
+    /// A notification tap can arrive before auth.restore finishes.
+    private var pendingConversationId: String?
+    /// Inline notification replies can arrive before the native core and saved
+    /// session finish restoring. Keep the text and deliver it once ready.
+    private var pendingNotificationReplies: [(conversationId: String, text: String)] = []
     private var typingReset: [String: Task<Void, Never>] = [:]
 
     @Published public var browserURL: URL?
@@ -329,7 +336,7 @@ public final class AppModel: ObservableObject {
             screenSharing = false
             if environment["VEIL_UITEST_CALL_FAILED"] == "1" {
                 callStatus = "failed"
-                callError = "The media connection dropped. Reconnecting…"
+                callError = "Network has failed. Please check your connection."
             }
         }
     }
@@ -340,6 +347,11 @@ public final class AppModel: ObservableObject {
         SessionStore.shared.saveSession(result.session)
         conversations = sort(result.conversations)
         phase = .ready
+        Task { await deliverPendingNotificationReplies() }
+        if let pendingConversationId {
+            self.pendingConversationId = nil
+            Task { await openConversation(id: pendingConversationId) }
+        }
         if let handle = pendingDialHandle {
             pendingDialHandle = nil
             Task { await startCall(withHandle: handle) }
@@ -377,6 +389,97 @@ public final class AppModel: ObservableObject {
         } catch {
             pushStatus = "Relay failed: " + error.localizedDescription
         }
+    }
+
+    /// Presence is an explicit foreground heartbeat. Socket reconnects,
+    /// background refresh, push delivery and notification replies never make
+    /// someone look online.
+    public func setAppActive(_ active: Bool) {
+        isAppActive = active
+        updatePresence()
+    }
+
+    private func updatePresence() {
+        guard phase == .ready, session != nil, realtimeConnected, let core else {
+            presenceHeartbeat?.cancel()
+            presenceHeartbeat = nil
+            return
+        }
+        let state = isAppActive ? "active" : "background"
+        if presenceState != state || isAppActive {
+            presenceState = state
+            Task {
+                let frame: [String: Any] = ["t": "presence", "state": state]
+                _ = try? await core.send("realtime.send", ["frame": frame])
+            }
+        }
+        presenceHeartbeat?.cancel()
+        presenceHeartbeat = nil
+        guard isAppActive else { return }
+        presenceHeartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.isAppActive, self.realtimeConnected, let core = self.core else { continue }
+                let frame: [String: Any] = ["t": "presence", "state": "active"]
+                _ = try? await core.send("realtime.send", ["frame": frame])
+            }
+        }
+    }
+
+    private func installedDeliveredFrames() {
+        guard let id = selectedId, let latest = messages[id]?.last else { return }
+        markDelivered(id, seq: latest.seq)
+    }
+
+    private func markDelivered(_ conversationId: String, seq: String) {
+        guard realtimeConnected, let core else { return }
+        Task {
+            let frame: [String: Any] = [
+                "t": "delivered",
+                "conversationId": conversationId,
+                "upToSeq": seq,
+            ]
+            _ = try? await core.send("realtime.send", ["frame": frame])
+        }
+    }
+
+    public func openNotificationConversation(_ conversationId: String) {
+        Task { await openConversation(id: conversationId) }
+    }
+
+    public func replyFromNotification(conversationId: String, text: String) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        pendingNotificationReplies.append((conversationId, value))
+        Task { await deliverPendingNotificationReplies() }
+    }
+
+    private func deliverPendingNotificationReplies() async {
+        guard phase == .ready, session != nil, core != nil else { return }
+        while !pendingNotificationReplies.isEmpty {
+            let pending = pendingNotificationReplies.removeFirst()
+            await sendText(
+                pending.text,
+                conversationId: pending.conversationId,
+                markReadAfterSend: false
+            )
+        }
+    }
+
+    /// Receipt text only belongs on the newest outgoing message. Older
+    /// messages do not need a repeated label, and a deleted message cannot be
+    /// replied to or read in any meaningful way.
+    public func receiptStatus(conversation: Conversation, message: Message) -> String? {
+        guard message.senderId == me, message.deletedAt == nil,
+              let seq = Int(message.seq) else { return nil }
+        if let read = Int(conversation.peerLastReadSeq ?? "0"), read >= seq {
+            return "Seen"
+        }
+        if let delivered = Int(conversation.peerLastDeliveredSeq ?? "0"), delivered >= seq {
+            return "Delivered"
+        }
+        return "Sent"
     }
 
     public func refreshConversations() async {
@@ -422,7 +525,8 @@ public final class AppModel: ObservableObject {
                     : message.attachments.contains(where: { $0.isImage }) ? "Photo"
                     : "New message")
             VeilNotifications.postMessage(title: title, body: body,
-                                          conversationId: conversation.id)
+                                          conversationId: conversation.id,
+                                          messageId: message.id)
             defaults.set(message.id, forKey: key)
         }
     }
@@ -440,7 +544,7 @@ public final class AppModel: ObservableObject {
         }
         if messages[conversation.id] == nil {
             await loadConversation(conversation.id)
-        } else {
+        } else if isAppActive {
             await markRead(conversation.id)
         }
     }
@@ -457,7 +561,8 @@ public final class AppModel: ObservableObject {
             messages[id] = merge(messages[id] ?? [], result.messages).sorted(by: messageOrder)
             hasMore[id] = result.hasMore
             if let conversation = result.conversation { replace(conversation) }
-            await markRead(id)
+            if isAppActive { await markRead(id) }
+            installedDeliveredFrames()
         } catch {
             errorMessage = error.localizedDescription
             return
@@ -549,7 +654,8 @@ public final class AppModel: ObservableObject {
         clientId: String = UUID().uuidString.lowercased(),
         optimistic: Message? = nil,
         replyTo: String? = nil,
-        replyAttachmentId: String? = nil
+        replyAttachmentId: String? = nil,
+        markReadAfterSend: Bool = true
     ) async {
         guard let core else { return }
         sendingCount += 1
@@ -563,7 +669,9 @@ public final class AppModel: ObservableObject {
                 "replyTo": replyTo ?? NSNull(),
             ])
             insert(message)
-            await markRead(conversationId)
+            // Replying from a notification must not pretend the whole
+            // conversation was opened and read.
+            if markReadAfterSend, isAppActive { await markRead(conversationId) }
         } catch {
             if let optimistic { removeMessage(optimistic) }
             if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = text }
@@ -1002,6 +1110,10 @@ public final class AppModel: ObservableObject {
     }
 
     public func openConversation(id: String) async {
+        guard phase == .ready, session != nil else {
+            pendingConversationId = id
+            return
+        }
         if let conversation = conversations.first(where: { $0.id == id }) {
             await select(conversation)
             return
@@ -1113,18 +1225,26 @@ public final class AppModel: ObservableObject {
     }
 
     public func mediaURL(for attachment: Attachment) async -> URL? {
-        if let cached = mediaPaths[attachment.id], FileManager.default.fileExists(atPath: cached.path) {
-            return cached
+        if let cached = mediaPaths[attachment.id] {
+            if FileManager.default.fileExists(atPath: cached.path) { return cached }
+            // A cache path can outlive the temp/cache file (OS pressure or a
+            // previous app version). Drop the stale entry and re-download.
+            mediaPaths[attachment.id] = nil
         }
         guard let core else { return nil }
         do {
             let args = try encode(attachment)
             let path = try await core.sendDecodable(MediaPath.self, command: "media.download", args)
             let url = URL(fileURLWithPath: path.path)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                // Never surface a scary global "No such file" alert for a
+                // single attachment. The row shows its own retryable state.
+                return nil
+            }
             mediaPaths[attachment.id] = url
             return url
         } catch {
-            errorMessage = error.localizedDescription
+            // Attachment failures belong to the row, not the app-wide alert.
             return nil
         }
     }
@@ -1140,6 +1260,7 @@ public final class AppModel: ObservableObject {
         selectedId = nil
         draft = ""
         drafts.removeAll()
+        pendingConversationId = nil
         searchText = ""
         searchUsers = []
         searchHits = []
@@ -1502,9 +1623,10 @@ public final class AppModel: ObservableObject {
             #if os(iOS)
             // Named pasteboards are readable by this app's own extension
             // without App Groups or provisioning-profile entitlements.
+            let quality = VeilPerformanceSettings.profile.screenQualityToken
             let board = UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)
-            board?.string = [info.token, session.baseURL].joined(separator: "|")
-            ScreenSessionServer.shared.start(token: info.token, api: session.baseURL)
+            board?.string = [info.token, session.baseURL, quality].joined(separator: "|")
+            ScreenSessionServer.shared.start(token: info.token, api: session.baseURL, quality: quality)
             #endif
             screenSharing = true
         } catch {
@@ -1533,6 +1655,11 @@ public final class AppModel: ObservableObject {
 
     public func switchCamera() {
         Task { await callController.switchCamera() }
+    }
+
+    public func applyPerformanceSettings() {
+        guard activeCall != nil else { return }
+        Task { await callController.applyPerformanceSettings() }
     }
 
     /// Refresh participant states so a missed `call.state` frame cannot make
@@ -1626,6 +1753,7 @@ public final class AppModel: ObservableObject {
         guard activeCall != nil, reconnectTask == nil else { return }
         guard reconnectAttempts < 3 else {
             callStatus = "failed"
+            callError = "Network has failed. Please check your connection."
             return
         }
         let delay = reconnectAttempts == 0 ? 1.2 : 1.2 * Double(reconnectAttempts + 1)
@@ -1695,26 +1823,17 @@ public final class AppModel: ObservableObject {
         // The user may have started a call while the REST request was in
         // flight; never overwrite it with a stale room.
         guard activeCall == nil, incomingCall == nil, callStatus == "idle", !callTransitionBusy else { return }
+        // A cold launch must not silently reconnect media. If the user was in
+        // a call when the process died, the server keeps the room available and
+        // they can intentionally rejoin by pressing Call. Incoming ringing
+        // invitations are the only state we restore automatically.
         guard let call = calls.first(where: { call in
-            let state = call.participants.first(where: { $0.userId == me })?.state
-            if call.status == "ringing", call.initiatorId != me {
-                return state == "invited"
-            }
-            return state == "joined" || (call.status == "ringing" && call.initiatorId == me)
+            call.status == "ringing" && call.initiatorId != me &&
+                call.participants.first(where: { $0.userId == me })?.state == "invited"
         }) else { return }
         guard !dismissedCallIds.contains(call.id) else { return }
         recordCallVersion(call)
-        if call.status == "ringing", call.initiatorId != me {
-            presentIncoming(call)
-            return
-        }
-        activeCall = call
-        callMinimized = false
-        callStatus = "connecting"
-        callError = nil
-        callRefreshFailures = 0
-        reconnectAttempts = 0
-        await connect(call, core: core)
+        presentIncoming(call)
     }
 
     /// Called when the app becomes active again. A suspended socket/ICE session
@@ -1865,7 +1984,12 @@ public final class AppModel: ObservableObject {
                         : message.attachments.contains(where: { $0.isVideo }) ? "Video"
                         : message.attachments.contains(where: { $0.isImage }) ? "Photo"
                         : message.attachments.isEmpty ? "New message" : "Attachment")
-                VeilNotifications.postMessage(title: name, body: body, conversationId: message.conversationId)
+                VeilNotifications.postMessage(
+                    title: name,
+                    body: body,
+                    conversationId: message.conversationId,
+                    messageId: message.id
+                )
                 if isAppActive, message.type != "call", message.deletedAt == nil {
                     let reply = message.replyTo.flatMap { id in
                         messages[message.conversationId]?.first(where: { $0.id == id })
@@ -1936,6 +2060,21 @@ public final class AppModel: ObservableObject {
             } else {
                 peerTyping.remove(conversationId)
             }
+        case .read(let conversationId, let userId, let upToSeq):
+            guard userId != me,
+                  let index = conversations.firstIndex(where: { $0.id == conversationId }) else { break }
+            let current = conversations[index]
+            conversations[index] = current.with(
+                peerLastReadSeq: maxSeq(current.peerLastReadSeq ?? "0", upToSeq),
+                peerLastDeliveredSeq: maxSeq(current.peerLastDeliveredSeq ?? "0", upToSeq)
+            )
+        case .delivered(let conversationId, let userId, let upToSeq):
+            guard userId != me,
+                  let index = conversations.firstIndex(where: { $0.id == conversationId }) else { break }
+            let current = conversations[index]
+            conversations[index] = current.with(
+                peerLastDeliveredSeq: maxSeq(current.peerLastDeliveredSeq ?? "0", upToSeq)
+            )
         case .presence(let userId, let online, _):
             guard userId != me else { break }
             if online {
@@ -1991,6 +2130,7 @@ public final class AppModel: ObservableObject {
             selectedId = nil
             draft = ""
             drafts.removeAll()
+            pendingConversationId = nil
             searchText = ""
             searchUsers = []
             searchHits = []
@@ -2003,7 +2143,9 @@ public final class AppModel: ObservableObject {
             errorMessage = "Your session expired. Sign in again."
         case .realtimeConnected:
             realtimeConnected = true
+            updatePresence()
             Task {
+                await deliverPendingNotificationReplies()
                 await refreshConversations()
                 if activeCall != nil { refreshCallSummary() }
                 else if incomingCall == nil { await restoreActiveCall() }
@@ -2011,6 +2153,9 @@ public final class AppModel: ObservableObject {
         case .realtimeDisconnected:
             onlineUserIds = []
             realtimeConnected = false
+            presenceHeartbeat?.cancel()
+            presenceHeartbeat = nil
+            presenceState = nil
         case .realtimeError(let message):
             onlineUserIds = []
             realtimeConnected = false
@@ -2036,7 +2181,10 @@ public final class AppModel: ObservableObject {
         let unread = selectedId == id || mine ? 0 : conversation.unreadCount + 1
         let latest = local ? conversation.latestSeq : maxSeq(conversation.latestSeq, message.seq)
         conversations[index] = conversation.with(lastMessage: message, unreadCount: unread, latestSeq: latest)
-        if selectedId == id { Task { await markRead(id) } }
+        if let sender = message.senderId, sender != me, !local {
+            markDelivered(id, seq: message.seq)
+        }
+        if selectedId == id, isAppActive { Task { await markRead(id) } }
     }
 
     private func removeMessage(_ message: Message) {

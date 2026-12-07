@@ -36,6 +36,7 @@ public enum VeilEvent {
     case messageUpdated(Message)
     case typing(conversationId: String, userId: String, state: String)
     case read(conversationId: String, userId: String, upToSeq: String)
+    case delivered(conversationId: String, userId: String, upToSeq: String)
     case presence(userId: String, online: Bool, lastSeenAt: String?)
     case profileUpdated(User)
     case sessionUpdated(ServerSession)
@@ -73,6 +74,10 @@ public enum VeilEvent {
         case "read":
             if let frame = decode(ReadFrame.self) {
                 return .read(conversationId: frame.conversationId, userId: frame.userId, upToSeq: frame.upToSeq)
+            }
+        case "delivered":
+            if let frame = decode(ReadFrame.self) {
+                return .delivered(conversationId: frame.conversationId, userId: frame.userId, upToSeq: frame.upToSeq)
             }
         case "presence":
             if let frame = decode(PresenceFrame.self) {

@@ -79,6 +79,8 @@ data class Conversation(
     val lastMessage: Message? = null,
     val unreadCount: Int = 0,
     val lastReadSeq: String = "0",
+    val peerLastReadSeq: String = "0",
+    val peerLastDeliveredSeq: String = "0",
     val latestSeq: String = "0",
     val mutedUntil: String? = null,
     val retentionDays: Int? = null,
@@ -91,11 +93,15 @@ data class Conversation(
         unreadCount: Int = this.unreadCount,
         latestSeq: String = this.latestSeq,
         lastReadSeq: String = this.lastReadSeq,
+        peerLastReadSeq: String = this.peerLastReadSeq,
+        peerLastDeliveredSeq: String = this.peerLastDeliveredSeq,
     ) = copy(
         lastMessage = lastMessage,
         unreadCount = unreadCount,
         latestSeq = latestSeq,
         lastReadSeq = lastReadSeq,
+        peerLastReadSeq = peerLastReadSeq,
+        peerLastDeliveredSeq = peerLastDeliveredSeq,
     )
 }
 

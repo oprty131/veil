@@ -289,6 +289,7 @@ export async function markRead(userId: string, conversationId: string, upToSeq: 
 }
 
 export async function markDelivered(userId: string, conversationId: string, upToSeq: string): Promise<void> {
+  await assertMember(userId, conversationId);
   await q(
     "update conversation_members set last_delivered_seq = greatest(last_delivered_seq, $1) where conversation_id = $2 and user_id = $3",
     [upToSeq, conversationId, userId],

@@ -98,6 +98,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var pendingConversationId: String? = null
     private var callManager: CallManager? = null
+    private var presenceJob: Job? = null
+    private var presenceState: String? = null
+    @Volatile private var appForeground = false
     private var voiceRecorder: VoiceRecorder? = null
     private var recordingTimer: Job? = null
     private val settings = application.getSharedPreferences("veil-settings", android.content.Context.MODE_PRIVATE)
@@ -137,6 +140,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var notifySound by mutableStateOf(settings.getBoolean("notify.sound", false))
         private set
     var phoneCalls by mutableStateOf(settings.getBoolean("phone.calls", true))
+        private set
+    var callQuality by mutableStateOf(settings.getString("veil.perf.callQuality", "automatic") ?: "automatic")
+        private set
+    var screenQuality by mutableStateOf(settings.getString("veil.perf.screenQuality", "automatic") ?: "automatic")
+        private set
+    var performanceMode by mutableStateOf(settings.getString("veil.perf.mode", "balanced") ?: "balanced")
         private set
     /** Optional ntfy/Bark URL that works even when Android kills the process. */
     var pushRelay by mutableStateOf(settings.getString("push.relay", "").orEmpty())
@@ -269,6 +278,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // WebRTC calls this from its signaling thread; Compose state
             // must be written on the main thread.
             onTracksChanged = { viewModelScope.launch { callRevision++ } },
+            onScreenShareStopped = {
+                viewModelScope.launch {
+                    screenSharing = false
+                    CallService.start(
+                        getApplication(),
+                        "Veil call",
+                        activeCall?.mode == "video",
+                        screen = false,
+                    )
+                    callRevision++
+                }
+            },
         ).also { callManager = it }
     }
 
@@ -402,38 +423,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val calls = runCatching { call<List<Call>>("call.active") }.getOrNull() ?: return@launch
             val myId = me ?: return@launch
-            val ongoing = calls.firstOrNull { candidate ->
-                candidate.participants.any { it.userId == myId && it.state == "joined" } &&
-                    (candidate.status == "active" || candidate.initiatorId == myId)
-            }
-            if (ongoing != null) {
-                if (activeCall == null && incomingCall == null && callStatus == "idle") {
-                    recordCallVersion(ongoing)
-                    activeCall = ongoing
-                    callMinimized = false
-                    callStatus = "connecting"
-                    callRevision++
-                    maybePlayJoinSound(ongoing)
-                    CallService.start(
-                        getApplication(),
-                        conversations.firstOrNull { it.id == ongoing.conversationId }?.displayTitle(myId) ?: "Veil call",
-                        ongoing.mode == "video",
-                    )
-                    runCatching {
-                        val servers = iceServersFor(ongoing.id)
-                        val manager = ensureCallManager()
-                        manager.prepare()
-                        withContext(manager.dispatcher) {
-                            manager.connect(ongoing.id, ongoing.mode == "video", servers, notifyServer = false)
-                        }
-                    }.onFailure {
-                        callError = messageOf(it)
-                        callStatus = "reconnecting"
-                        scheduleCallReconnect()
-                    }
-                }
-                return@launch
-            }
+            // Never auto-join an ongoing room after a cold start. The server
+            // keeps it joinable for a few minutes, but rejoining is a manual
+            // Call press. Only a still-ringing invitation is restored.
             val mine = calls.firstOrNull { candidate ->
                 candidate.status == "ringing" &&
                     candidate.initiatorId != myId &&
@@ -514,6 +506,59 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun receiptStatus(conversation: Conversation, message: Message): String? {
+        if (message.senderId != me || message.deletedAt != null) return null
+        val seq = message.seq.toLongOrNull() ?: return null
+        val read = conversation.peerLastReadSeq.toLongOrNull() ?: 0L
+        if (read >= seq) return "Seen"
+        val delivered = conversation.peerLastDeliveredSeq.toLongOrNull() ?: 0L
+        return if (delivered >= seq) "Delivered" else "Sent"
+    }
+
+    fun setAppForeground(active: Boolean) {
+        appForeground = active
+        updatePresence()
+    }
+
+    private fun updatePresence() {
+        if (phase != Phase.Ready || session == null || !realtimeConnected) {
+            presenceJob?.cancel()
+            presenceJob = null
+            return
+        }
+        val state = if (appForeground) "active" else "background"
+        if (presenceState != state || appForeground) {
+            presenceState = state
+            sendRealtimeFrame(JSONObject().put("t", "presence").put("state", state))
+        }
+        presenceJob?.cancel()
+        presenceJob = null
+        if (!appForeground) return
+        presenceJob = viewModelScope.launch {
+            while (isActive) {
+                delay(20_000)
+                if (!appForeground || !realtimeConnected || session == null) continue
+                sendRealtimeFrame(JSONObject().put("t", "presence").put("state", "active"))
+            }
+        }
+    }
+
+    private fun sendRealtimeFrame(frame: JSONObject) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { requireCore().raw("realtime.send", mapOf("frame" to frame)) }
+        }
+    }
+
+    private fun sendDelivered(conversationId: String, seq: String) {
+        if (!realtimeConnected || seq.toLongOrNull() == null) return
+        sendRealtimeFrame(
+            JSONObject()
+                .put("t", "delivered")
+                .put("conversationId", conversationId)
+                .put("upToSeq", seq),
+        )
+    }
+
     fun refreshConversations() {
         if (session == null) return
         viewModelScope.launch {
@@ -556,7 +601,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 mergeHistory(id, result.messages)
                 hasMore = hasMore + (id to result.hasMore)
                 result.conversation?.let(::replaceConversation)
-                markRead(id)
+                result.messages.lastOrNull()?.let { sendDelivered(id, it.seq) }
+                if (appForeground) markRead(id)
             } catch (failure: Throwable) {
                 error = messageOf(failure)
             } finally {
@@ -1112,6 +1158,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         phoneCalls = enabled
     }
 
+    fun changeCallQuality(value: String) {
+        settings.edit().putString("veil.perf.callQuality", value).apply()
+        callQuality = value
+        applyPerformanceSettings()
+    }
+
+    fun changeScreenQuality(value: String) {
+        settings.edit().putString("veil.perf.screenQuality", value).apply()
+        screenQuality = value
+        applyPerformanceSettings()
+    }
+
+    fun changePerformanceMode(value: String) {
+        settings.edit().putString("veil.perf.mode", value).apply()
+        performanceMode = value
+        applyPerformanceSettings()
+    }
+
     fun changePushRelay(value: String) {
         val trimmed = value.trim()
         settings.edit().putString("push.relay", trimmed).apply()
@@ -1214,9 +1278,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         )
         val replyIntent = Intent(app, ReplyReceiver::class.java)
             .putExtra("conversationId", message.conversationId)
+            .putExtra("messageId", message.id)
         val replyPending = android.app.PendingIntent.getBroadcast(
             app,
-            message.conversationId.hashCode() + 7,
+            ("reply-" + message.id).hashCode(),
             replyIntent,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE,
         )
@@ -1427,6 +1492,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (activeCall == null || callReconnectJob != null) return
         if (callReconnectAttempts >= 3) {
             callStatus = "failed"
+            callError = "Network has failed. Please check your connection."
             return
         }
         val attempt = callReconnectAttempts
@@ -1838,6 +1904,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun applyPerformanceSettings() {
+        val manager = callManager ?: return
+        viewModelScope.launch {
+            runCatching { withContext(manager.dispatcher) { manager.applyPerformanceSettings() } }
+        }
+    }
+
     fun clearError() { error = null }
 
     fun clearCallError() { callError = null }
@@ -1845,6 +1918,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun videoTracks(): List<CallManager.RemoteVideo> = callManager?.remoteVideos ?: emptyList()
 
     fun hasRemoteAudio(): Boolean = callManager?.hasRemoteAudio == true
+
+    fun isRemoteScreenSharing(): Boolean = callManager?.remoteScreenSharing == true
 
     fun localCameraTrack(): VideoTrack? = callManager?.localVideo
 
@@ -1929,6 +2004,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             "message.updated" -> decode<MessageFrame>(data)?.message?.let(::replaceMessage)
+            "read" -> {
+                val conversationId = data.optString("conversationId")
+                val userId = data.optString("userId")
+                val seq = data.optString("upToSeq")
+                if (conversationId.isNotBlank() && userId != me && seq.isNotBlank()) {
+                    applyPeerCursor(conversationId, seq, read = true)
+                }
+            }
+            "delivered" -> {
+                val conversationId = data.optString("conversationId")
+                val userId = data.optString("userId")
+                val seq = data.optString("upToSeq")
+                if (conversationId.isNotBlank() && userId != me && seq.isNotBlank()) {
+                    applyPeerCursor(conversationId, seq, read = false)
+                }
+            }
             "typing" -> {
                 val id = data.optString("conversationId")
                 val userId = data.optString("userId")
@@ -2016,6 +2107,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             "realtime.connected" -> {
                 realtimeConnected = true
+                updatePresence()
                 refreshConversations()
                 if (activeCall != null) {
                     refreshCallSummary()
@@ -2027,6 +2119,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             "realtime.disconnected" -> {
                 onlineUserIds = emptySet()
                 realtimeConnected = false
+                presenceJob?.cancel()
+                presenceJob = null
+                presenceState = null
             }
             "realtime.error" -> {
                 onlineUserIds = emptySet()
@@ -2094,7 +2189,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         conversations = conversations.toMutableList().also {
             it[index] = conversation.with(lastMessage = incoming, unreadCount = unread, latestSeq = latest)
         }
-        if (selectedId == id) viewModelScope.launch { markRead(id) }
+        if (!mine && !local) sendDelivered(id, incoming.seq)
+        if (selectedId == id && appForeground) viewModelScope.launch { markRead(id) }
     }
 
     private fun removeMessage(message: Message) {
@@ -2141,6 +2237,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val ci = conversations.indexOfFirst { it.id == message.conversationId }
         if (ci >= 0 && conversations[ci].lastMessage?.id == message.id) {
             conversations = conversations.toMutableList().also { it[ci] = it[ci].with(lastMessage = message) }
+        }
+    }
+
+    private fun applyPeerCursor(conversationId: String, seq: String, read: Boolean) {
+        val index = conversations.indexOfFirst { it.id == conversationId }
+        if (index < 0) return
+        val current = conversations[index]
+        val incoming = seq.toLongOrNull() ?: 0L
+        val nextRead = if (read) maxOf(current.peerLastReadSeq.toLongOrNull() ?: 0L, incoming).toString()
+            else current.peerLastReadSeq
+        val nextDelivered = maxOf(
+            current.peerLastDeliveredSeq.toLongOrNull() ?: 0L,
+            incoming,
+        ).toString()
+        conversations = conversations.toMutableList().also {
+            it[index] = current.with(peerLastReadSeq = nextRead, peerLastDeliveredSeq = nextDelivered)
         }
     }
 

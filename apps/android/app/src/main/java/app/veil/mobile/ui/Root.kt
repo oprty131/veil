@@ -20,11 +20,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import android.content.Intent
 import java.io.File
 import androidx.compose.ui.Alignment
@@ -46,6 +49,16 @@ import app.veil.mobile.ui.theme.VeilViolet
 
 @Composable
 fun VeilRoot(model: AppModel) {
+    // Veil ships a single English layout. Force the same left-to-right order as
+    // iOS even on devices whose system locale is RTL, otherwise rows, sheets
+    // and the call dock silently mirror themselves.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        VeilRootContent(model)
+    }
+}
+
+@Composable
+private fun VeilRootContent(model: AppModel) {
     val context = LocalContext.current
     var crashLog by remember {
         mutableStateOf(

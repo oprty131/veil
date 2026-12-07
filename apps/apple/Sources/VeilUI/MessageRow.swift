@@ -14,8 +14,7 @@ struct MessageRow: View {
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
     var onRequestDelete: (() -> Void)? = nil
-    var firstInGroup: Bool = true
-    var lastInGroup: Bool = true
+    var receiptStatus: String? = nil
     @State private var gallery: GalleryRequest?
 
     private var mine: Bool { message.senderId == model.me }
@@ -30,27 +29,9 @@ struct MessageRow: View {
     }
 
     private var alignment: HorizontalAlignment { mine ? .trailing : .leading }
-    private var hasMedia: Bool { !message.attachments.isEmpty }
-    /// Media cards have a fixed width; leave them enough room on a phone
-    /// instead of squeezing the card behind a 44 pt spacer.
-    private var minSpacer: CGFloat { hasMedia ? 8 : 44 }
-    private var bubbleRadius: CGFloat { mediaOnly ? 14 : 18 }
-    private var bubbleHorizontalPadding: CGFloat {
-        if mediaOnly { return 0 }
-        return hasMedia ? 6 : 12
-    }
-    private var bubbleVerticalPadding: CGFloat {
-        if mediaOnly { return 0 }
-        return hasMedia ? 6 : 8
-    }
-    /// Consecutive bubbles sit closer together; the first/last of a group keep
-    /// breathing room so the thread reads as blocks of conversation.
-    private var groupVerticalPadding: CGFloat {
-        if firstInGroup && lastInGroup { return 4 }
-        if firstInGroup { return 3 }
-        if lastInGroup { return 6 }
-        return 1
-    }
+    /// Media cards have a fixed Discord-like width; leave them enough room on
+    /// a phone instead of squeezing the 306 pt card behind a 44 pt spacer.
+    private var minSpacer: CGFloat { message.attachments.isEmpty ? 44 : 8 }
 
     var body: some View {
         if message.type == "call" && !deleted {
@@ -60,84 +41,71 @@ struct MessageRow: View {
             if mine {
                 Spacer(minLength: minSpacer)
             } else {
-                if lastInGroup {
-                    AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
-                } else {
-                    Color.clear.frame(width: 30, height: 1)
-                }
+                AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
             }
-            VStack(alignment: alignment, spacing: 2) {
-                if !mine, firstInGroup {
-                    Text(sender?.displayName ?? name)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(VeilTheme.violet)
-                        .lineLimit(1)
-                        .padding(.horizontal, 4)
-                        .padding(.bottom, 1)
-                }
+            VStack(alignment: alignment, spacing: 3) {
+                Text(sender?.displayName ?? name)
+                    .font(.system(.caption2, design: .rounded, weight: .semibold))
+                    .foregroundStyle(mine ? VeilTheme.mint : VeilTheme.violet)
+                    .padding(.horizontal, 4)
 
                 if deleted {
                     Text("This message was deleted")
                         .font(.system(.caption, design: .rounded))
                         .italic()
                         .foregroundStyle(VeilTheme.muted.opacity(0.65))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
                 } else {
-                    VStack(alignment: alignment, spacing: hasMedia ? 6 : 5) {
+                    VStack(alignment: alignment, spacing: 6) {
                         if let replyId = message.replyTo {
                             replyQuote(replyId)
                         }
                         content
                     }
-                    .padding(.horizontal, bubbleHorizontalPadding)
-                    .padding(.vertical, bubbleVerticalPadding)
-                    .background {
-                        if !mediaOnly {
-                            if mine {
-                                LinearGradient(
-                                    colors: [VeilTheme.violet.opacity(0.42), VeilTheme.violetDeep.opacity(0.28)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            } else {
-                                VeilTheme.elevated.opacity(0.92)
+                        .padding(.horizontal, mediaOnly ? 0 : 10)
+                        .padding(.vertical, mediaOnly ? 0 : 7)
+                        .background {
+                            if !mediaOnly {
+                                if mine {
+                                    LinearGradient(colors: [VeilTheme.violet.opacity(0.34), VeilTheme.violet.opacity(0.18)],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                                } else {
+                                    VeilTheme.elevated.opacity(0.78)
+                                }
                             }
                         }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
-                            .stroke(
-                                mediaOnly ? Color.clear : (mine ? VeilTheme.violet.opacity(0.26) : Color.white.opacity(0.055)),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(color: .black.opacity(mediaOnly ? 0 : 0.12), radius: 8, y: 3)
+                        .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous)
+                            .stroke(mediaOnly ? Color.clear : (mine ? VeilTheme.violet.opacity(0.24) : VeilTheme.border), lineWidth: 1))
                 }
 
-                if lastInGroup {
-                    HStack(spacing: 5) {
-                        Text(footerStamp)
+                HStack(spacing: 5) {
+                    Text(footerStamp)
+                        .font(.system(size: 8, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted.opacity(0.65))
+                    if message.editedAt != nil {
+                        Text("edited")
                             .font(.system(size: 8, design: .rounded))
-                            .foregroundStyle(VeilTheme.muted.opacity(0.65))
-                        if message.editedAt != nil {
-                            Text("edited")
-                                .font(.system(size: 8, design: .rounded))
-                                .foregroundStyle(VeilTheme.muted.opacity(0.55))
-                        }
+                            .foregroundStyle(VeilTheme.muted.opacity(0.55))
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.top, 1)
+                    if let receiptStatus {
+                        Text(receiptStatus)
+                            .font(.system(size: 8, weight: .medium, design: .rounded))
+                            .foregroundStyle(receiptStatus == "Seen" ? VeilTheme.mint.opacity(0.9) : VeilTheme.muted.opacity(0.7))
+                    }
                 }
+                .padding(.horizontal, 4)
             }
-            if !mine {
-                Spacer(minLength: 26)
+            if mine {
+                AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
+            } else {
+                Spacer(minLength: minSpacer)
             }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .padding(.vertical, groupVerticalPadding)
+        .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
@@ -401,10 +369,6 @@ struct MessageRow: View {
                     Text(caption)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text.opacity(0.94))
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, mediaOnly ? 0 : 2)
-                        .padding(.vertical, mediaOnly ? 2 : 0)
                 }
             }
         case "call":
@@ -499,10 +463,20 @@ struct ReplySwipeModifier: ViewModifier {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10)
                         .onChanged { value in
+                            // The left edge belongs to DM navigation. Starting
+                            // a reply gesture there would fight the exit swipe.
+                            if value.startLocation.x <= 54 {
+                                if drag != 0 || axis != nil {
+                                    drag = 0
+                                    armed = false
+                                    axis = -1
+                                }
+                                return
+                            }
                             let dx = value.translation.width * sign
                             let dy = abs(value.translation.height)
-                            if axis == nil, abs(dx) + dy > 9 {
-                                axis = dx > 0 && dx > dy * 1.2 ? 1 : -1
+                            if axis == nil, abs(dx) + dy > 8 {
+                                axis = dx > 0 && dx > dy * 1.18 ? 1 : -1
                             }
                             guard axis == 1 else {
                                 if drag != 0 {
@@ -528,6 +502,9 @@ struct ReplySwipeModifier: ViewModifier {
                             axis = nil
                             if shouldReply {
                                 InteractionSounds.replyActivated()
+                                #if os(iOS)
+                                InteractionHaptics.replyActivated()
+                                #endif
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {
                                     drag = 58
                                 }

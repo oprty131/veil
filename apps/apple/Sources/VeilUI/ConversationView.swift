@@ -12,6 +12,9 @@ struct ConversationView: View {
     private var peerOnline: Bool { peer.map { model.onlineUserIds.contains($0.id) } ?? false }
     private var title: String { conversation.displayTitle(me: model.me) }
     private var messages: [Message] { model.messages[conversation.id] ?? [] }
+    private var lastOutgoingId: String? {
+        messages.last(where: { $0.senderId == model.me && $0.deletedAt == nil })?.id
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -208,16 +211,15 @@ struct ConversationView: View {
                         if index == 0 || !sameDay(messages[index - 1], message) {
                             DayDivider(iso: message.createdAt)
                         }
-                        let previous = index > 0 ? messages[index - 1] : nil
-                        let next = index + 1 < messages.count ? messages[index + 1] : nil
                         MessageRow(
                             message: message,
                             conversation: conversation,
                             highlighted: highlighted == message.id,
                             onJump: { id in jump(to: id, proxy: proxy) },
                             onRequestDelete: { deleteTarget = message },
-                            firstInGroup: !(previous.map { sameGroup($0, message) } ?? false),
-                            lastInGroup: !(next.map { sameGroup(message, $0) } ?? false)
+                            receiptStatus: message.id == lastOutgoingId
+                                ? model.receiptStatus(conversation: conversation, message: message)
+                                : nil
                         )
                         .id(message.id)
                     }
@@ -399,14 +401,7 @@ struct ConversationView: View {
         return Calendar.current.isDate(da, inSameDayAs: db)
     }
 
-    /// Consecutive messages from the same person within a short window are one
-    /// visual group. The next group carries the avatar and sender label again.
-    private func sameGroup(_ a: Message, _ b: Message) -> Bool {
-        guard a.senderId == b.senderId, a.type != "call", b.type != "call" else { return false }
-        guard let first = VeilFormat.date(a.createdAt), let second = VeilFormat.date(b.createdAt) else { return false }
-        let gap = abs(second.timeIntervalSince(first))
-        return gap < 5 * 60 && Calendar.current.isDate(first, inSameDayAs: second)
-    }
+
 }
 
 struct DayDivider: View {
@@ -483,34 +478,54 @@ private struct StartCallPrompt: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
+            Color.black.opacity(0.58).ignoresSafeArea()
             VStack(spacing: 0) {
-                Text("Ready to start a call?")
+                Image(systemName: mode == "video" ? "video.fill" : "phone.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(VeilTheme.violet)
+                    .frame(width: 52, height: 52)
+                    .background(VeilTheme.violet.opacity(0.12), in: Circle())
+                    .overlay(Circle().stroke(VeilTheme.violet.opacity(0.22), lineWidth: 1))
+                Text(mode == "video" ? "Start a video call" : "Start a voice call")
                     .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color(hex: 0xF2F3F5))
-                Text("Enjoy this moment. Then jump in when you're ready.")
-                    .font(.system(size: 14, design: .rounded))
-                    .foregroundStyle(Color(hex: 0xD5D8DC))
+                    .foregroundStyle(VeilTheme.text)
+                    .padding(.top, 14)
+                Text("You'll join a private, encrypted room. You can leave at any time.")
+                    .font(.system(size: 13, design: .rounded))
+                    .foregroundStyle(VeilTheme.muted)
                     .multilineTextAlignment(.center)
-                    .padding(.top, 8)
-                    .padding(.bottom, 18)
+                    .lineSpacing(2)
+                    .padding(.top, 6)
+                    .padding(.bottom, 20)
                 Button(action: onStart) {
-                    Text("Start Call")
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(Color(hex: 0x248E4C), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    HStack(spacing: 8) {
+                        Image(systemName: mode == "video" ? "video.fill" : "phone.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Start call")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(Color(hex: 0x100A1C))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(hex: 0xC4B5FD), VeilTheme.violet],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .shadow(color: VeilTheme.violet.opacity(0.28), radius: 14, y: 5)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("start-call-start")
                 Button(action: onCancel) {
-                    Text("Cancel")
-                        .font(.system(size: 16, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white)
+                    Text("Not now")
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundStyle(VeilTheme.muted)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(Color(hex: 0x4E5058), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .frame(height: 44)
+                        .background(VeilTheme.elevated.opacity(0.8), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("start-call-cancel")
@@ -518,8 +533,20 @@ private struct StartCallPrompt: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 22)
-            .frame(width: 320)
-            .background(Color(hex: 0x2B2D31), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(width: 330)
+            .background(
+                LinearGradient(
+                    colors: [VeilTheme.panel, VeilTheme.elevated.opacity(0.98)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
         }
         .accessibilityIdentifier("start-call-confirm")
     }

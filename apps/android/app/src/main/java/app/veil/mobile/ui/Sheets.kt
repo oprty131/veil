@@ -224,6 +224,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     var profileSaving by remember { mutableStateOf(false) }
     var relayEdit by remember { mutableStateOf(model.pushRelay) }
     var showRelayEdit by remember { mutableStateOf(false) }
+    var perfPicker by remember { mutableStateOf<String?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadAvatar(uri)
     }
@@ -403,6 +404,17 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 checked = model.phoneCalls,
             ) { model.changePhoneCalls(it) }
 
+            Text("PERFORMANCE", color = VeilMuted, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+            PerformanceRow("Call and video quality", qualityTitle(model.callQuality)) { perfPicker = "call" }
+            PerformanceRow("Screen-sharing quality", qualityTitle(model.screenQuality)) { perfPicker = "screen" }
+            PerformanceRow("Performance preference", modeTitle(model.performanceMode)) { perfPicker = "mode" }
+            Text(
+                "Balanced is recommended. Lower settings reduce heat and battery use on older phones; higher settings use more bandwidth when the network allows it.",
+                color = VeilMuted.copy(alpha = 0.72f),
+                fontSize = 9.sp,
+                lineHeight = 13.sp,
+            )
+
             if (java.io.File(context.filesDir, "last_crash.txt").exists()) {
                 TextButton(
                     onClick = {
@@ -482,6 +494,93 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             },
         )
     }
+    perfPicker?.let { picker ->
+        val options = when (picker) {
+            "call" -> listOf("automatic" to "Automatic", "standard" to "Standard", "high" to "High", "maximum" to "Maximum")
+            "screen" -> listOf("automatic" to "Automatic", "standard" to "Standard", "high" to "High", "maximum" to "Maximum")
+            else -> listOf("performance" to "Performance", "balanced" to "Balanced", "quality" to "Quality")
+        }
+        val current = when (picker) {
+            "call" -> model.callQuality
+            "screen" -> model.screenQuality
+            else -> model.performanceMode
+        }
+        AlertDialog(
+            onDismissRequest = { perfPicker = null },
+            containerColor = VeilPanel,
+            title = {
+                Text(
+                    when (picker) {
+                        "call" -> "Call and video quality"
+                        "screen" -> "Screen-sharing quality"
+                        else -> "Performance preference"
+                    },
+                    color = VeilText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEach { (value, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (value == current) VeilViolet.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable {
+                                    when (picker) {
+                                        "call" -> model.changeCallQuality(value)
+                                        "screen" -> model.changeScreenQuality(value)
+                                        else -> model.changePerformanceMode(value)
+                                    }
+                                    perfPicker = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, color = if (value == current) VeilViolet else VeilText, fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { perfPicker = null }) { Text("Done", color = VeilViolet) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PerformanceRow(title: String, value: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .background(VeilElevated.copy(alpha = 0.5f))
+            .clickable(onClick = onClick)
+            .padding(11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.TouchApp, contentDescription = null, tint = VeilMuted, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(title, color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.weight(1f))
+        Text(value, color = VeilViolet, fontSize = 10.sp)
+    }
+}
+
+private fun qualityTitle(value: String): String = when (value) {
+    "standard" -> "Standard"
+    "high" -> "High"
+    "maximum" -> "Maximum"
+    else -> "Automatic"
+}
+
+private fun modeTitle(value: String): String = when (value) {
+    "performance" -> "Performance"
+    "quality" -> "Quality"
+    else -> "Balanced"
 }
 
 @Composable

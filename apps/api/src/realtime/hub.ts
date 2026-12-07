@@ -2,8 +2,8 @@ import type { WsServerFrame } from "@veil/protocol";
 import type { Cache } from "../cache.js";
 import { q } from "../db/index.js";
 import { cachedMemberIds } from "../services/conversations.js";
-import { isOnline, markOnline, markOffline, onlineUsers } from "../services/presence.js";
-import { callSummary, leaveCall } from "../services/calls.js";
+import { isOnline, markOffline, onlineUsers } from "../services/presence.js";
+import { callSummary, disconnectCall } from "../services/calls.js";
 import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
 import { randomUUID } from "node:crypto";
 
@@ -27,12 +27,31 @@ export class Hub {
   private byUser = new Map<string, Set<Client>>();
   private byId = new Map<string, Client>();
   private heartbeat: NodeJS.Timeout;
+  private presenceSweep: NodeJS.Timeout;
+  private announcedOnline = new Set<string>();
   private disconnectTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(private cache: Cache) {
     cache.onBus((msg) => this.deliverLocal(msg.userIds, msg.frame));
     this.heartbeat = setInterval(() => this.watchdog(), 30_000);
     this.heartbeat.unref?.();
+    // Presence heartbeats have a 60-second TTL. This sweep makes the offline
+    // transition happen even when a process dies without closing its socket.
+    this.presenceSweep = setInterval(() => void this.sweepPresence(), 15_000);
+    this.presenceSweep.unref?.();
+  }
+
+  private async sweepPresence(): Promise<void> {
+    for (const userId of [...this.announcedOnline]) {
+      if (await isOnline(userId)) continue;
+      this.announcedOnline.delete(userId);
+      await this.presence(userId, false).catch(() => undefined);
+    }
+  }
+
+  markAnnounced(userId: string, online: boolean): void {
+    if (online) this.announcedOnline.add(userId);
+    else this.announcedOnline.delete(userId);
   }
 
   add(client: Client): void {
@@ -119,8 +138,9 @@ export class Hub {
         this.disconnectTimers.delete(key);
       }
     }
-    await markOnline(client.userId, client.sessionId);
-    await this.presence(client.userId, true);
+    // Connecting a socket does not mean the user is active. Background push
+    // and refresh sockets connect too; only an explicit foreground presence
+    // heartbeat may announce them as online.
     const peers = await q<{ user_id: string }>(
       "select distinct m2.user_id from conversation_members m1 " +
         "join conversation_members m2 on m2.conversation_id = m1.conversation_id " +
@@ -137,12 +157,15 @@ export class Hub {
   async onDisconnect(client: Client): Promise<void> {
     this.remove(client.id);
     if (this.socketsFor(client.userId).length > 0) return;
-    await markOffline(client.userId);
-    await this.presence(client.userId, false);
+    const stillOnline = await markOffline(client.userId, client.sessionId);
+    if (!stillOnline) {
+      this.announcedOnline.delete(client.userId);
+      await this.presence(client.userId, false);
+    }
 
-    // Closing the app used to leave the other side connected to a ghost. If
-    // the process does not come back within one minute, drop the participant
-    // from any live call so the room can finish cleanly.
+    // Closing the app used to leave the other side connected to a ghost. Drop
+    // the participant after a short reconnect grace, but keep the room dormant
+    // so they can intentionally rejoin for a few minutes.
     const calls = await q<{ id: string; conversation_id: string }>(
       "select c.id, c.conversation_id from calls c " +
         "join call_participants cp on cp.call_id = c.id " +
@@ -156,7 +179,7 @@ export class Hub {
         this.disconnectTimers.delete(key);
         void (async () => {
           if (this.socketsFor(client.userId).length > 0) return;
-          const result = await leaveCall(call.id, client.userId).catch(() => null);
+          const result = await disconnectCall(call.id, client.userId).catch(() => null);
           if (!result) return;
           const updated = result.call;
           const ids = await cachedMemberIds(this.cache, call.conversation_id).catch(() => []);
@@ -177,7 +200,7 @@ export class Hub {
             } catch { /* the ended state is still authoritative */ }
           }
         })();
-      }, 60_000);
+      }, 20_000);
       timer.unref?.();
       this.disconnectTimers.set(key, timer);
     }
@@ -189,6 +212,7 @@ export class Hub {
 
   close(): void {
     clearInterval(this.heartbeat);
+    clearInterval(this.presenceSweep);
     for (const timer of this.disconnectTimers.values()) clearTimeout(timer);
     this.disconnectTimers.clear();
     for (const client of this.byId.values()) client.socket.close(1001, "server shutting down");

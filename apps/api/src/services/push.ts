@@ -192,27 +192,36 @@ async function sendFcm(
         },
         body: JSON.stringify({
           message: {
-            // Keep the data payload for the tap target and conversation id,
-            // and include a notification payload so Android can display a
-            // heads-up banner even when the Veil process was killed and FCM
-            // cannot start the messaging service in time.
+            // Messages are data-only so VeilMessagingService can build one
+            // rich notification with an inline reply action. Calls keep a
+            // notification payload because ringing must survive a suspended
+            // process and does not need remote input.
             token,
             data,
-            notification: {
-              title: payload.title.slice(0, 120),
-              body: payload.body.slice(0, 400),
-            },
-            android: {
-              priority: "HIGH",
-              ttl: "3600s",
-              notification: {
-                channel_id: channel,
-                tag,
-                click_action: "app.veil.OPEN_CONVERSATION",
-                icon: "ic_stat_veil",
-                sound: "default",
-              },
-            },
+            ...(channel === "calls-v2"
+              ? {
+                  notification: {
+                    title: payload.title.slice(0, 120),
+                    body: payload.body.slice(0, 400),
+                  },
+                  android: {
+                    priority: "HIGH",
+                    ttl: "3600s",
+                    notification: {
+                      channel_id: channel,
+                      tag,
+                      click_action: "app.veil.OPEN_CONVERSATION",
+                      icon: "ic_stat_veil",
+                      sound: "default",
+                    },
+                  },
+                }
+              : {
+                  android: {
+                    priority: "HIGH",
+                    ttl: "3600s",
+                  },
+                }),
           },
         }),
       },

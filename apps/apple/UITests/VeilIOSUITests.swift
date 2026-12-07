@@ -185,6 +185,10 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(failed.buttons["call-reconnect-button"].waitForExistence(timeout: 10),
                       "failed call must offer a way to reconnect or leave")
         XCTAssertTrue(failed.buttons["call-leave-button"].exists)
+        XCTAssertTrue(
+            failed.staticTexts["Network has failed. Please check your connection."].waitForExistence(timeout: 5),
+            "failed calls must show the exact network error"
+        )
         attach(failed.screenshot(), name: "11-call-reconnect")
         failed.terminate()
     }
@@ -195,7 +199,7 @@ final class VeilIOSUITests: XCTestCase {
         let voice = app.buttons["call-voice-button"]
         XCTAssertTrue(voice.waitForExistence(timeout: 6), "voice call button missing")
         voice.tap()
-        XCTAssertTrue(app.staticTexts["Ready to start a call?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Start a voice call"].waitForExistence(timeout: 5))
         attach(app.screenshot(), name: "10-start-call-prompt")
         let cancel = app.buttons["start-call-cancel"]
         if cancel.exists { cancel.tap() }

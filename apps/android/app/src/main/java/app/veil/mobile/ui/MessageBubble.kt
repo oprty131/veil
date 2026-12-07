@@ -79,8 +79,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -292,11 +294,13 @@ fun MessageBubble(
     model: AppModel,
     highlighted: Boolean = false,
     onJumpTo: ((String) -> Unit)? = null,
+    receiptStatus: String? = null,
 ) {
     val mine = message.senderId == model.me
     val sender = conversation.members.firstOrNull { it.id == message.senderId }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
     val deleted = message.deletedAt != null
     val text = message.body.text?.takeIf { it.isNotBlank() }
@@ -305,6 +309,8 @@ fun MessageBubble(
     var swipe by remember(message.id) { mutableStateOf(0f) }
     var swipeDragging by remember(message.id) { mutableStateOf(false) }
     var swipeArmed by remember(message.id) { mutableStateOf(false) }
+    var swipeAllowed by remember(message.id) { mutableStateOf(true) }
+    val edgeGestureWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 38.dp.toPx() }
     val replyDirection = if (mine) -1f else 1f
     val swipeOffset by androidx.compose.animation.core.animateFloatAsState(
         targetValue = swipe * replyDirection,
@@ -365,13 +371,17 @@ fun MessageBubble(
                 .offset { androidx.compose.ui.unit.IntOffset(swipeOffset.toInt(), 0) }
                 .pointerInput(message.id, mine) {
                     detectHorizontalDragGestures(
-                        onDragStart = {
-                            swipeDragging = true
+                        onDragStart = { start ->
+                            // A horizontal drag that begins in the left-edge
+                            // back zone belongs to DM navigation, never Reply.
+                            swipeAllowed = start.x > edgeGestureWidth
+                            swipeDragging = swipeAllowed
                             swipeArmed = false
                         },
                         onDragEnd = {
                             if (swipe >= swipeTrigger) {
                                 runCatching { SoundEffects.replyActivated(context) }
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 model.reply(message)
                             }
                             swipeDragging = false
@@ -384,6 +394,7 @@ fun MessageBubble(
                             swipe = 0f
                         },
                     ) { change, amount ->
+                        if (!swipeAllowed) return@detectHorizontalDragGestures
                         // The direction matches the message side: incoming
                         // bubbles move right, outgoing bubbles move left.
                         val next = (swipe + amount * replyDirection).coerceIn(0f, swipeLimit)
@@ -595,6 +606,15 @@ fun MessageBubble(
                 }
                 if (stamp.isNotBlank()) {
                     Text(stamp, color = VeilMuted.copy(alpha = 0.65f), fontSize = 8.sp)
+                }
+                if (receiptStatus != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        receiptStatus,
+                        color = if (receiptStatus == "Seen") VeilMint.copy(alpha = 0.9f) else VeilMuted.copy(alpha = 0.7f),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
         }

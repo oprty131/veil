@@ -1,5 +1,26 @@
 import Foundation
 import AVFoundation
+#if os(iOS)
+import UIKit
+#endif
+
+#if os(iOS)
+/// Deliberately light, one-shot feedback. `prepare()` is called immediately
+/// before impact so the first send does not feel delayed.
+enum InteractionHaptics {
+    static func messageSent() {
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.65)
+    }
+
+    static func replyActivated() {
+        let generator = UIImpactFeedbackGenerator(style: .rigid)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.55)
+    }
+}
+#endif
 
 private final class InteractionSoundBundleToken {}
 

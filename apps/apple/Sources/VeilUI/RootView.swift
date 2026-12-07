@@ -17,10 +17,10 @@ public struct RootView: View {
         }
         .environmentObject(model)
         .preferredColorScheme(.dark)
-        .onAppear { model.isAppActive = scenePhase == .active }
+        .onAppear { model.setAppActive(scenePhase == .active) }
         .onChange(of: scenePhase) { phase in
             let wasInactive = !model.isAppActive
-            model.isAppActive = phase == .active
+            model.setAppActive(phase == .active)
             if phase == .active, wasInactive { model.appBecameActive() }
         }
         .onChange(of: model.activeCall?.id) { _ in evaluateJoinSound() }
@@ -153,6 +153,8 @@ struct VeilLoadingDots: View {
 struct InAppBannerView: View {
     @EnvironmentObject private var model: AppModel
     let banner: InAppBanner
+    @State private var dragY: CGFloat = 0
+    @State private var dragging = false
 
     var body: some View {
         VStack {
@@ -175,14 +177,6 @@ struct InAppBannerView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Button { model.dismissInAppBanner() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0xB5BAC1))
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -190,7 +184,32 @@ struct InAppBannerView: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color.white.opacity(0.06), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .onTapGesture { model.openInAppBanner() }
+            .offset(y: dragY)
+            .rotationEffect(.degrees(Double(dragY / 30)), anchor: .top)
+            .opacity(1 - min(abs(dragY) / 220, 0.7))
+            .animation(dragging ? .linear(duration: 0.04) : .spring(response: 0.34, dampingFraction: 0.82), value: dragY)
+            .onTapGesture {
+                if !dragging, abs(dragY) < 3 { model.openInAppBanner() }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        dragging = true
+                        dragY = value.translation.height
+                    }
+                    .onEnded { value in
+                        dragging = false
+                        let projected = value.predictedEndTranslation.height
+                        if abs(projected) > 80 || abs(value.translation.height) > 48 {
+                            withAnimation(.easeIn(duration: 0.16)) {
+                                dragY = value.translation.height < 0 ? -240 : 240
+                            }
+                            model.dismissInAppBanner()
+                        } else {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) { dragY = 0 }
+                        }
+                    }
+            )
             .padding(.horizontal, 12)
             .padding(.top, 8)
             Spacer()

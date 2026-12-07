@@ -252,6 +252,13 @@ private fun CallStage(
     val tracks = model.videoTracks()
     val revision = model.callRevision
     val call = model.activeCall
+    var screenFullscreen by remember(call?.id) { mutableStateOf(false) }
+    val fullscreenTrack = tracks.firstOrNull { it.screen }
+        ?.takeIf { model.isRemoteScreenSharing() }
+    LaunchedEffect(fullscreenTrack) {
+        if (fullscreenTrack == null) screenFullscreen = false
+    }
+    BackHandler(enabled = screenFullscreen) { screenFullscreen = false }
     // The user may have opened another DM after minimizing; the call UI must
     // keep using the room's own conversation.
     val conversation = model.conversations.firstOrNull { it.id == call?.conversationId }
@@ -329,8 +336,43 @@ private fun CallStage(
         remoteJoined = remoteJoined,
         remoteMediaJoined = remoteMediaJoined,
         remoteState = remote?.state,
+        remoteScreenSharing = model.isRemoteScreenSharing(),
         participantCount = participantCount,
+        onFullscreenScreen = { screenFullscreen = true },
     )
+    if (screenFullscreen && fullscreenTrack != null) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable { screenFullscreen = false },
+        ) {
+            CallVideo(
+                fullscreenTrack.track,
+                model.callEglContext,
+                model.callRevision,
+                Modifier.fillMaxSize(),
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { screenFullscreen = false }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    androidx.compose.material.icons.Icons.Filled.Close,
+                    contentDescription = "Exit fullscreen",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -365,7 +407,9 @@ private fun CallStageLayout(
     remoteJoined: Boolean = false,
     remoteMediaJoined: Boolean = remoteJoined,
     remoteState: String? = null,
+    remoteScreenSharing: Boolean = false,
     participantCount: Int = 2,
+    onFullscreenScreen: () -> Unit = {},
     initialExpanded: Boolean = false,
     initialVoicePage: Int = 0,
 ) {
@@ -742,7 +786,7 @@ private fun CallStageLayout(
                             onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
                         )
                     } else {
-                        val screen = remoteTracks.firstOrNull { it.screen }
+                        val screen = remoteTracks.firstOrNull { it.screen }?.takeIf { remoteScreenSharing }
                         val remoteCamera = remoteTracks.firstOrNull { !it.screen }
                         Column(Modifier.fillMaxSize()) {
                             if (screen != null) {
@@ -751,7 +795,8 @@ private fun CallStageLayout(
                                         .weight(1.35f)
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xFF17191D)),
+                                        .background(Color(0xFF17191D))
+                                        .clickable(onClick = onFullscreenScreen),
                                 ) {
                                     CallVideo(
                                         screen.track,

@@ -18,6 +18,7 @@ public final class CallController {
     /// participant. Used to restore the participant's colour only when media
     /// flows, not merely when they press Answer.
     public private(set) var hasRemoteAudio = false
+    public private(set) var remoteScreenSharing = false
     public private(set) var localCameraTrack: LKRTCVideoTrack?
 
     private weak var model: AppModel?
@@ -45,6 +46,9 @@ public final class CallController {
     private var screenSource: LKRTCVideoSource?
     private var screenTrack: LKRTCVideoTrack?
     private var screenCapturer: LKRTCVideoCapturer?
+    private var videoSender: LKRRTCRtpSender?
+    private var screenSender: LKRRTCRtpSender?
+    private var lastSentScreenFrame: TimeInterval = 0
     /// Incremented for every connection teardown. Old peer callbacks must never
     /// change the status of a newly rebuilt call.
     private var epoch = 0
@@ -70,6 +74,7 @@ public final class CallController {
         subRemoteSet = false
         pendingCandidates.removeAll()
         remoteVideoTracks = []
+        remoteScreenSharing = false
         localCameraTrack = nil
         model.updateCallStatus("connecting")
         do {
@@ -133,6 +138,13 @@ public final class CallController {
             } else {
                 pendingCandidates[kind, default: []].append(data)
             }
+        case "media-state":
+            let sharing = signal["screen"] as? Bool ?? false
+            remoteScreenSharing = sharing
+            if !sharing {
+                remoteVideoTracks.removeAll { isScreenTrack($0.1) }
+            }
+            model?.bumpCallRevision()
         default:
             break
         }
@@ -186,7 +198,8 @@ public final class CallController {
                 screenSource = source
                 screenTrack = track
                 screenCapturer = capturer
-                pub.add(track, streamIds: ["veil"])
+                screenSender = pub.add(track, streamIds: ["veil"])
+                applyEncodingParameters(sender: screenSender, profile: VeilPerformanceSettings.profile, screen: true)
                 publishOffer()
             }
             screenTrack?.isEnabled = true
@@ -194,6 +207,14 @@ public final class CallController {
         } else {
             stopScreenCapture()
             screenTrack?.isEnabled = false
+            if let sender = screenSender {
+                _ = pub?.removeTrack(sender)
+            }
+            screenSender = nil
+            screenTrack = nil
+            screenSource = nil
+            screenCapturer = nil
+            publishOffer()
         }
         #else
         throw CallError.screenShareUnavailable
@@ -205,14 +226,18 @@ public final class CallController {
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable else { return }
         recorder.isMicrophoneEnabled = false
+        let profile = VeilPerformanceSettings.profile
         recorder.startCapture { [weak self] sample, type, error in
             guard error == nil, type == .video,
                   let self,
                   let source = self.screenSource,
                   let capturer = self.screenCapturer,
                   let pixel = CMSampleBufferGetImageBuffer(sample) else { return }
-            let buffer = LKRTCCVPixelBuffer(pixelBuffer: pixel)
             let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            let interval = 1.0 / Double(max(profile.screenFps, 1))
+            guard self.lastSentScreenFrame == 0 || time - self.lastSentScreenFrame >= interval else { return }
+            self.lastSentScreenFrame = time
+            let buffer = LKRTCCVPixelBuffer(pixelBuffer: pixel)
             let frame = LKRTCVideoFrame(buffer: buffer, rotation: ._0,
                                         timeStampNs: Int64(time * 1_000_000_000))
             source.capturer(capturer, didCapture: frame)
@@ -228,6 +253,27 @@ public final class CallController {
         guard capturer != nil else { return }
         cameraPosition = cameraPosition == .front ? .back : .front
         await startCapture()
+    }
+
+    private func applyEncodingParameters(sender: LKRRTCRtpSender?, profile: VeilMediaProfile, screen: Bool) {
+        guard let sender else { return }
+        let params = sender.parameters
+        if let encoding = params.encodings.first {
+            encoding.maxBitrateBps = NSNumber(value: screen ? profile.screenBitrate : profile.maxBitrate)
+            encoding.maxFramerate = NSNumber(value: screen ? profile.screenFps : profile.fps)
+        }
+        sender.parameters = params
+    }
+
+    /// Apply changed Settings without rebuilding the call. Camera resolution
+    /// changes restart the capturer; bitrate/fps changes apply live.
+    public func applyPerformanceSettings() async {
+        let profile = VeilPerformanceSettings.profile
+        applyEncodingParameters(sender: videoSender, profile: profile, screen: false)
+        applyEncodingParameters(sender: screenSender, profile: profile, screen: true)
+        if let videoTrack, videoTrack.isEnabled {
+            await startCapture()
+        }
     }
 
     public func disconnect(notifyServer: Bool = false) async {
@@ -262,6 +308,7 @@ public final class CallController {
         audioTrack = nil
         videoTrack = nil
         videoSource = nil
+        videoSender = nil
         localCameraTrack = nil
         #if os(iOS)
         stopScreenCapture()
@@ -269,8 +316,11 @@ public final class CallController {
         screenTrack = nil
         screenSource = nil
         screenCapturer = nil
+        screenSender = nil
+        lastSentScreenFrame = 0
         factory = nil
         remoteVideoTracks = []
+        remoteScreenSharing = false
         model?.bumpCallRevision()
     }
 
@@ -410,16 +460,24 @@ public final class CallController {
         model?.sendCallSignal(payload, callId: id)
     }
 
+    fileprivate func isScreenTrack(_ track: LKRTCVideoTrack) -> Bool {
+        track.trackId.lowercased().contains("screen")
+    }
+
     fileprivate func addRemote(_ track: LKRTCVideoTrack, epoch: Int) {
         guard epoch == self.epoch else { return }
         if remoteVideoTracks.contains(where: { $0.1.trackId == track.trackId }) { return }
         remoteVideoTracks.append(("Guest", track))
+        if isScreenTrack(track) { remoteScreenSharing = true }
         model?.bumpCallRevision()
     }
 
     fileprivate func removeRemote(_ track: LKRTCVideoTrack, epoch: Int) {
         guard epoch == self.epoch else { return }
         remoteVideoTracks.removeAll { $0.1.trackId == track.trackId }
+        if isScreenTrack(track), !remoteVideoTracks.contains(where: { isScreenTrack($0.1) }) {
+            remoteScreenSharing = false
+        }
         model?.bumpCallRevision()
     }
 
@@ -464,7 +522,8 @@ public final class CallController {
         videoSource = source
         videoTrack = track
         localCameraTrack = track
-        pub.add(track, streamIds: ["veil"])
+        videoSender = pub.add(track, streamIds: ["veil"])
+        applyEncodingParameters(sender: videoSender, profile: VeilPerformanceSettings.profile, screen: false)
         capturer = LKRTCCameraVideoCapturer(delegate: source)
         await startCapture()
         model?.bumpCallRevision()
@@ -483,12 +542,13 @@ public final class CallController {
             model?.reportCallError("The camera is unavailable. Close other camera apps and try again.")
             return
         }
+        let profile = VeilPerformanceSettings.profile
         var formats = LKRTCCameraVideoCapturer.supportedFormats(for: device)
         if formats.isEmpty { formats = device.formats }
         let format = formats
             .filter {
                 let size = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
-                return size.width <= 1280 && size.height <= 720
+                return size.width <= profile.maxWidth && size.height <= profile.maxHeight
             }
             .max { lhs, rhs in
                 let a = CMVideoFormatDescriptionGetDimensions(lhs.formatDescription)
@@ -499,7 +559,7 @@ public final class CallController {
             model?.reportCallError("This camera has no supported video format.")
             return
         }
-        let fps = min(30, Int(format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30))
+        let fps = min(profile.fps, Int(format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30))
         await capturer.stopCapture()
         capturer.startCapture(with: device, format: format, fps: fps) { [weak self] error in
             if let error {

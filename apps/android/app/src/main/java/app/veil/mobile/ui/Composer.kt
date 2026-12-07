@@ -23,6 +23,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.core.content.FileProvider
 import androidx.compose.ui.draw.rotate
@@ -102,6 +104,7 @@ import java.io.File
 @Composable
 fun Composer(model: AppModel) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -188,8 +191,12 @@ fun Composer(model: AppModel) {
 
     fun submit() {
         if (model.editing != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             model.submitEdit(model.draft)
             return
+        }
+        if (pending.isNotEmpty() || model.draft.isNotBlank()) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         if (pending.isNotEmpty()) {
             // The bubble appears instantly; the upload runs behind it with its
