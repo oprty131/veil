@@ -50,32 +50,46 @@ struct EdgeSwipeBack: UIViewRepresentable {
 struct WindowEdgeBack: UIViewRepresentable {
     let onBack: () -> Void
 
-    final class EdgeView: UIView {
+    final class EdgeView: UIView, UIGestureRecognizerDelegate {
         var onBack: (() -> Void)?
-        private var pan: UIScreenEdgePanGestureRecognizer?
+        private var pan: UIPanGestureRecognizer?
+        private var startX: CGFloat = 0
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard let window else { return }
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self, let window, self.pan == nil else { return }
-                let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.handle(_:)))
-                gesture.edges = .left
-                // The conversation's own scroll/reply gestures continue to
-                // work during the swipe; only a completed edge pan navigates.
+                let gesture = UIPanGestureRecognizer(target: self, action: #selector(self.handle(_:)))
+                gesture.maximumNumberOfTouches = 1
+                // Window-level so the message ScrollView cannot win the touch
+                // race. A plain pan works for both physical edge swipes and the
+                // simulator/UI-test drag that starts just inside the edge.
                 gesture.cancelsTouchesInView = false
-                gesture.delaysTouchesBegan = false
+                gesture.delegate = self
                 window.addGestureRecognizer(gesture)
                 self.pan = gesture
             }
         }
 
-        @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
-            guard gesture.state == .ended, let view = gesture.view else { return }
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func handle(_ gesture: UIPanGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            let point = gesture.location(in: view)
+            if gesture.state == .began {
+                startX = point.x
+                return
+            }
+            guard gesture.state == .ended else { return }
             let translation = gesture.translation(in: view)
-            // A shallow horizontal edge swipe is enough; vertical movement is
-            // ignored so scrolling from the edge never closes the DM.
-            if translation.x > 42, abs(translation.y) < 180 {
+            // A shallow rightward swipe that began inside the left edge zone.
+            if startX <= 64, translation.x > 42, abs(translation.y) < 180 {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onBack?()
             }

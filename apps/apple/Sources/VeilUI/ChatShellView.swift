@@ -30,8 +30,12 @@ struct ChatShellView: View {
                     ConversationView(conversation: conversation)
                         .id(conversation.id)
                         .offset(x: backOffset)
-                        .background(WindowEdgeBack { leaveConversation() })
                         .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .background {
+                if model.selectedConversation != nil {
+                    WindowEdgeBack { leaveConversation() }
                 }
             }
             .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.selectedId)

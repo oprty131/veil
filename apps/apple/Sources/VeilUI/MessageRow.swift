@@ -463,6 +463,9 @@ struct ReplySwipeModifier: ViewModifier {
                         .onChanged { value in
                             let dx = value.translation.width * sign
                             let dy = abs(value.translation.height)
+                            // A fresh touch must be able to arm the cue again even
+                            // if the previous row's spring-out is still running.
+                            if axis == nil { armed = false }
                             if axis == nil, abs(dx) + dy > 8 {
                                 axis = dx > 0 && dx > dy * 1.18 ? 1 : -1
                             }

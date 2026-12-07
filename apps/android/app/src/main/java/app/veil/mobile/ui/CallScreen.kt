@@ -1070,6 +1070,32 @@ private fun OngoingCallBar(
                         )
                     },
             ) {
+                val pulseTransition = rememberInfiniteTransition(label = "floating-call-pulse")
+                val pulse by pulseTransition.animateFloat(
+                    initialValue = 0.98f,
+                    targetValue = 1.10f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1600, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "floating-call-pulse-scale",
+                )
+                val pulseAlpha by pulseTransition.animateFloat(
+                    initialValue = 0.50f,
+                    targetValue = 0.12f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1600, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "floating-call-pulse-alpha",
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(58.dp)
+                        .scale(pulse)
+                        .border(2.dp, DiscordGreen.copy(alpha = pulseAlpha), CircleShape),
+                )
                 Avatar(
                     name = model.currentUser?.displayName ?: "You",
                     url = model.currentUser?.avatarUrl,
