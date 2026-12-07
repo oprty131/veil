@@ -319,7 +319,7 @@ public final class AppModel: ObservableObject {
             let alone = environment["VEIL_UITEST_CALL_ALONE"] == "1"
             let age: TimeInterval = alone ? 20 : 2
             let callStart = Date().addingTimeInterval(-age)
-            activeCall = CallSummary(
+            let call = CallSummary(
                 id: "uitest-call",
                 conversationId: "uitest-conversation",
                 initiatorId: meUser.id,
@@ -338,6 +338,8 @@ public final class AppModel: ObservableObject {
                 endedAt: nil,
                 createdAt: formatter.string(from: callStart)
             )
+            ongoingCalls[call.conversationId] = call
+            activeCall = call
             callStatus = "connected"
             micEnabled = false
             cameraEnabled = false
@@ -1615,8 +1617,12 @@ public final class AppModel: ObservableObject {
         if let call { CallKitManager.shared.end(callId: call.id) }
         #endif
         // `call.end` is per-participant on the server now: the other side keeps
-        // the room while they are still connected.
-        if let core, let call { _ = try? await core.send("call.end", ["id": call.id]) }
+        // the room while they are still connected. Apply the response so the
+        // live card appears or disappears without waiting for another frame.
+        if let core, let call,
+           let updated = try? await core.sendDecodable(CallSummary.self, command: "call.end", ["id": call.id]) {
+            applyCallState(updated)
+        }
         endCallMutation()
     }
 

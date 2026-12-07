@@ -1915,6 +1915,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             withTimeoutOrNull(15_000) {
                 callLifecycle.withLock {
                     runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+                        .onSuccess { updated -> applyCallState(updated) }
                 }
             }
         }

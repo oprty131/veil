@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,6 +206,79 @@ func (c *testClient) run(t *testing.T) {
 	}
 }
 
+func TestSFUForwardsScreenTrackAddedAfterJoin(t *testing.T) {
+	api, apiSrv := newTestAPI()
+	defer apiSrv.Close()
+	cfg := Config{
+		Addr: "127.0.0.1:0", PublicIP: "127.0.0.1", APIURL: apiSrv.URL + "/callback",
+		APISecret: "api-secret", SharedSecret: "test-secret", UDPPortMin: 52000, UDPPortMax: 52100,
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	sfuSrv := httptest.NewServer(srv.Handler())
+	defer sfuSrv.Close()
+
+	a := newTestClient(t, "alice", sfuSrv.URL, apiSrv.URL, api.register("alice"))
+	b := newTestClient(t, "bob", sfuSrv.URL, apiSrv.URL, api.register("bob"))
+	for _, c := range []*testClient{a, b} {
+		c.post(t, signalData{Type: "join"})
+	}
+	time.Sleep(250 * time.Millisecond)
+
+	// Screen capture starts after the call is already connected. Adding this
+	// track must trigger a fresh pub offer and a forwarded subscriber track.
+	track, err := webrtc.NewTrackLocalStaticSample(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000},
+		"veil-screen",
+		"veil",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pub.AddTrack(track); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := a.pub.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.pub.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	a.post(t, signalData{Type: "offer", PC: "pub", SDP: offer.SDP})
+
+	go func() {
+		for i := 0; i < 200; i++ {
+			if err := track.WriteSample(media.Sample{Data: bytes.Repeat([]byte{0x10}, 80), Duration: 33 * time.Millisecond}); err != nil {
+				return
+			}
+			time.Sleep(33 * time.Millisecond)
+		}
+	}()
+
+	select {
+	case remote := <-b.gotTrack:
+		if remote.Kind() != webrtc.RTPCodecTypeVideo {
+			t.Fatalf("wanted video, got %s", remote.Kind())
+		}
+		if !strings.Contains(remote.ID(), "veil-screen") {
+			t.Fatalf("unexpected forwarded track id %q", remote.ID())
+		}
+		packet, _, err := remote.ReadRTP()
+		if err != nil {
+			t.Fatalf("read remote rtp: %v", err)
+		}
+		if packet == nil || len(packet.Payload) == 0 {
+			t.Fatalf("empty screen rtp")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting for forwarded screen track")
+	}
+}
+
 func TestMediaStateBroadcastAndStop(t *testing.T) {
 	api, apiSrv := newTestAPI()
 	defer apiSrv.Close()
@@ -257,6 +331,44 @@ func TestMediaStateBroadcastAndStop(t *testing.T) {
 		case <-deadline:
 			t.Fatal("screen=false was not sent after the publisher disconnected")
 		}
+	}
+}
+
+func TestScreenExtensionPeerRelaysMediaState(t *testing.T) {
+	api, apiSrv := newTestAPI()
+	defer apiSrv.Close()
+	cfg := Config{
+		Addr: "127.0.0.1:0", PublicIP: "127.0.0.1", APIURL: apiSrv.URL + "/callback",
+		APISecret: "api-secret", SharedSecret: "test-secret", UDPPortMin: 52000, UDPPortMax: 52100,
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	alice := api.register("alice")
+	if err := srv.join("call-screen", "bob:screen", "broadcast-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.join("call-screen", "alice", "session-a"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	for len(alice) > 0 {
+		<-alice
+	}
+	if err := srv.handlePeerSignal("call-screen", "bob:screen", signalData{
+		Type: "media-state", Screen: ptr(true), Session: "broadcast-a",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case data := <-alice:
+		if data.Type != "media-state" || data.Screen == nil || !*data.Screen {
+			t.Fatalf("wanted screen=true from the extension peer, got %+v", data)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("media-state from a screen extension peer was not relayed")
 	}
 }
 
