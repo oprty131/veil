@@ -205,6 +205,61 @@ func (c *testClient) run(t *testing.T) {
 	}
 }
 
+func TestMediaStateBroadcastAndStop(t *testing.T) {
+	api, apiSrv := newTestAPI()
+	defer apiSrv.Close()
+	cfg := Config{
+		Addr: "127.0.0.1:0", PublicIP: "127.0.0.1", APIURL: apiSrv.URL + "/callback",
+		APISecret: "api-secret", SharedSecret: "test-secret", UDPPortMin: 52000, UDPPortMax: 52100,
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	bob := api.register("bob")
+	if err := srv.join("call-media", "alice", "session-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.join("call-media", "bob", "session-b"); err != nil {
+		t.Fatal(err)
+	}
+	// Drain the join notifications before looking for the media state.
+	time.Sleep(50 * time.Millisecond)
+	for len(bob) > 0 {
+		<-bob
+	}
+	if err := srv.handlePeerSignal("call-media", "alice", signalData{
+		Type: "media-state", Screen: ptr(true), Session: "session-a",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case data := <-bob:
+		if data.Type != "media-state" || data.Screen == nil || !*data.Screen {
+			t.Fatalf("wanted screen=true, got %+v", data)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("media-state was not relayed")
+	}
+	if err := srv.handlePeerSignal("call-media", "alice", signalData{
+		Type: "leave", Session: "session-a",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case data := <-bob:
+			if data.Type == "media-state" && data.Screen != nil && !*data.Screen {
+				return
+			}
+		case <-deadline:
+			t.Fatal("screen=false was not sent after the publisher disconnected")
+		}
+	}
+}
+
 func TestSFUForwardsAudio(t *testing.T) {
 	api, apiSrv := newTestAPI()
 	defer apiSrv.Close()
