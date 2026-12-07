@@ -51,6 +51,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var peerTyping: Set<String> = []
     @Published public private(set) var mediaPaths: [String: URL] = [:]
     @Published public var draft = ""
+    /// Drafts belong to the conversation they were typed in. Switching DMs
+    /// must neither leak one draft into another nor silently destroy it.
+    private var drafts: [String: String] = [:]
     @Published public var errorMessage: String?
     @Published public var searchText = ""
     @Published public private(set) var searchUsers: [User] = []
@@ -427,8 +430,13 @@ public final class AppModel: ObservableObject {
 
     public func select(_ conversation: Conversation) async {
         if selectedId != conversation.id {
+            let previousId = selectedId
+            if let previousId { drafts[previousId] = draft }
             selectedId = conversation.id
-            draft = ""
+            draft = drafts[conversation.id] ?? ""
+            replyingTo = nil
+            replyingAttachmentId = nil
+            editing = nil
         }
         if messages[conversation.id] == nil {
             await loadConversation(conversation.id)
@@ -529,7 +537,7 @@ public final class AppModel: ObservableObject {
             replyTo: target?.id,
             createdAt: ISO8601DateFormatter().string(from: Date())
         )
-        draft = ""
+        if selectedId == id { draft = "" }
         insert(optimistic)
         await sendText(text, conversationId: id, clientId: clientId, optimistic: optimistic,
                        replyTo: target?.id, replyAttachmentId: attachmentTarget)
@@ -894,8 +902,9 @@ public final class AppModel: ObservableObject {
         guard let core, let message = editing else { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
+        let conversationId = message.conversationId
         editing = nil
-        draft = ""
+        if selectedId == conversationId { draft = "" }
         do {
             let updated = try await core.sendDecodable(Message.self, command: "message.edit", ["id": message.id, "text": value])
             replaceMessage(updated)
@@ -1040,7 +1049,14 @@ public final class AppModel: ObservableObject {
             if !conversations.contains(where: { $0.id == conversation.id }) {
                 conversations.insert(conversation, at: 0)
             }
-            selectedId = conversation.id
+            if selectedId != conversation.id {
+                if let previousId = selectedId { drafts[previousId] = draft }
+                selectedId = conversation.id
+                draft = drafts[conversation.id] ?? ""
+                replyingTo = nil
+                replyingAttachmentId = nil
+                editing = nil
+            }
             await loadConversation(conversation.id)
         } catch {
             errorMessage = error.localizedDescription
@@ -1063,8 +1079,12 @@ public final class AppModel: ObservableObject {
     }
 
     public func closeConversation() {
+        if let current = selectedId { drafts[current] = draft }
         selectedId = nil
         draft = ""
+        replyingTo = nil
+        replyingAttachmentId = nil
+        editing = nil
     }
 
     public func uploadAvatar(data: Data, filename: String, mime: String) async throws {
@@ -1119,6 +1139,7 @@ public final class AppModel: ObservableObject {
         hasMore = [:]
         selectedId = nil
         draft = ""
+        drafts.removeAll()
         searchText = ""
         searchUsers = []
         searchHits = []
@@ -1667,13 +1688,13 @@ public final class AppModel: ObservableObject {
         if ProcessInfo.processInfo.environment["VEIL_UITEST"] == "1" { return }
         #endif
         guard phase == .ready, session != nil, activeCall == nil, incomingCall == nil,
-              !restoringCall, let core else { return }
+              callStatus == "idle", !callTransitionBusy, !restoringCall, let core else { return }
         restoringCall = true
         defer { restoringCall = false }
         guard let calls = try? await core.sendDecodable([CallSummary].self, command: "call.active") else { return }
         // The user may have started a call while the REST request was in
         // flight; never overwrite it with a stale room.
-        guard activeCall == nil, incomingCall == nil else { return }
+        guard activeCall == nil, incomingCall == nil, callStatus == "idle", !callTransitionBusy else { return }
         guard let call = calls.first(where: { call in
             let state = call.participants.first(where: { $0.userId == me })?.state
             if call.status == "ringing", call.initiatorId != me {
@@ -1969,6 +1990,7 @@ public final class AppModel: ObservableObject {
             hasMore = [:]
             selectedId = nil
             draft = ""
+            drafts.removeAll()
             searchText = ""
             searchUsers = []
             searchHits = []

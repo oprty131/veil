@@ -29,16 +29,17 @@ final class VeilIOSUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 10), "chat did not open at the newest message")
         XCTAssertTrue(newest.isHittable, "newest message is off-screen after opening")
+        XCTAssertFalse(app.buttons["jump-to-latest"].exists, "jump button is visible while already at the latest message")
 
         for _ in 0..<4 { app.swipeDown() }
         let jump = app.buttons["jump-to-latest"]
         XCTAssertTrue(jump.waitForExistence(timeout: 5), "jump-to-latest button did not appear after scrolling up")
         jump.tap()
-        XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Newest message"))
-                .firstMatch.waitForExistence(timeout: 5),
-            "jump did not return to the newest message"
-        )
+        let returned = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest message")
+        ).firstMatch
+        XCTAssertTrue(returned.waitForExistence(timeout: 5), "jump did not return to the newest message")
+        waitForDisappearance(jump, timeout: 5, "jump button stayed visible at the latest message")
     }
 
     func testLeftEdgeSwipeLeavesConversation() {
@@ -204,7 +205,9 @@ final class VeilIOSUITests: XCTestCase {
         let app = launch()
         openConversation(app)
 
-        let composer = app.textFields["message-composer"]
+        let composer = app.descendants(matching: .any)
+            .matching(identifier: "message-composer")
+            .firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 10), "message composer missing")
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), "keyboard did not open")
@@ -215,7 +218,7 @@ final class VeilIOSUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 5))
         newest.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6), "keyboard did not dismiss on message tap")
+        waitForDisappearance(app.keyboards.firstMatch, timeout: 6, "keyboard did not dismiss on message tap")
         XCTAssertEqual(composer.value as? String, "draft stays here", "dismissing the keyboard lost the draft")
     }
 
@@ -235,7 +238,7 @@ final class VeilIOSUITests: XCTestCase {
         XCTAssertTrue(callButton.waitForExistence(timeout: 4))
         XCTAssertEqual(callButton.label, "End call", "active call must turn the header call button into End call")
         callButton.tap()
-        XCTAssertTrue(bubble.waitForNonExistence(timeout: 5), "ending the call left the floating avatar behind")
+        waitForDisappearance(bubble, timeout: 5, "ending the call left the floating avatar behind")
         XCTAssertEqual(app.buttons["call-voice-button"].label, "Voice call", "the header call button did not return to its neutral action")
     }
 
@@ -262,6 +265,14 @@ final class VeilIOSUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func waitForDisappearance(_ element: XCUIElement, timeout: TimeInterval, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: element
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, message)
     }
 
     func testNotificationToggleChangesAndPersists() {

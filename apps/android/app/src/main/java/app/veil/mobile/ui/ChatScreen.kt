@@ -165,6 +165,21 @@ private fun ConversationListScreen(model: AppModel, onSearch: () -> Unit, onSett
                 Text("VEIL", color = VeilText, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
                 Text("PRIVATE MESSAGES", color = VeilMuted, fontSize = 8.sp, letterSpacing = 1.2.sp)
             }
+            if (model.activeCall != null) {
+                IconButton(onClick = { model.endCall() }) {
+                    Box(
+                        modifier = Modifier.size(30.dp).clip(CircleShape).background(VeilDanger),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.CallEnd,
+                            contentDescription = "End call",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
             IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search", tint = VeilMuted)
             }
@@ -483,11 +498,20 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     if (callActive) model.endCall() else confirmCallMode = "audio"
                 },
             ) {
-                Icon(
-                    if (callActive) Icons.Filled.CallEnd else Icons.Outlined.Call,
-                    contentDescription = if (callActive) "End call" else "Voice call",
-                    tint = if (callActive) VeilDanger else VeilMuted,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (callActive) VeilDanger else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (callActive) Icons.Filled.CallEnd else Icons.Outlined.Call,
+                        contentDescription = if (callActive) "End call" else "Voice call",
+                        tint = if (callActive) Color.White else VeilMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             IconButton(enabled = !callBusy, onClick = { confirmCallMode = "video" }) {
                 Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)

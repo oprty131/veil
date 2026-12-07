@@ -182,6 +182,7 @@ struct ConversationView: View {
     @State private var atBottom = true
     @State private var showJump = false
     @State private var scrollDistance: CGFloat = 0
+    @State private var bottomMarkerVisible = true
     @State private var newBelow = 0
     @State private var viewportHeight: CGFloat = 0
     @State private var showSearch = false
@@ -234,8 +235,19 @@ struct ConversationView: View {
                     Color.clear
                         .frame(height: 1)
                         .id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
+                        .onAppear {
+                            atBottom = true
+                            bottomMarkerVisible = true
+                            if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
+                        }
+                        .onDisappear {
+                            atBottom = false
+                            bottomMarkerVisible = false
+                            // Lazy stacks release the marker once the bottom is
+                            // well outside the viewport; that is already proof
+                            // the reader is far enough up to want the control.
+                            if !showJump { withAnimation(.easeOut(duration: 0.16)) { showJump = true } }
+                        }
                         .background(
                             GeometryReader { marker in
                                 Color.clear.preference(
@@ -266,18 +278,20 @@ struct ConversationView: View {
                 guard viewportHeight > 0 else { return }
                 let distance = max(0, maxY - viewportHeight)
                 scrollDistance = distance
-                // Hysteresis keeps a tiny finger wobble from flashing the
-                // jump button. The button only appears after a deliberate
-                // scroll away from the newest message.
-                if atBottom {
-                    if distance > 140 { atBottom = false }
-                } else if distance < 60 {
-                    atBottom = true
-                }
-                if distance >= 280 {
-                    if !showJump { withAnimation(.easeOut(duration: 0.16)) { showJump = true } }
-                } else if distance <= 60 {
-                    if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
+                if bottomMarkerVisible {
+                    // Hysteresis keeps a tiny finger wobble from flashing the
+                    // jump button. The button only appears after a deliberate
+                    // scroll away from the newest message.
+                    if atBottom {
+                        if distance > 120 { atBottom = false }
+                    } else if distance < 60 {
+                        atBottom = true
+                    }
+                    if distance >= 200 {
+                        if !showJump { withAnimation(.easeOut(duration: 0.16)) { showJump = true } }
+                    } else if distance <= 60 {
+                        if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
+                    }
                 }
                 if atBottom, newBelow != 0 { newBelow = 0 }
             }

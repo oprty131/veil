@@ -486,9 +486,24 @@ test("calls: start, accept, SFU signaling, end", async () => {
   });
   const conv = (await api("/v1/conversations", { token: alice.accessToken })).find((c: any) => c.kind === "direct");
 
+  // Incoming calls are server events, not a locally invented ringing state.
+  const bobFrames: any[] = [];
+  const bobWs = new WebSocket(base.replace("http", "ws") + "/v1/ws?token=" + bob.accessToken);
+  bobWs.on("message", (raw) => bobFrames.push(JSON.parse(raw.toString())));
+  await once(bobWs, "open");
+  await waitFor(() => bobFrames.some((f) => f.t === "ready"), 5000, "bob ready");
+
   const call = await api("/v1/calls", { token: alice.accessToken, body: { conversationId: conv.id, mode: "video" } });
   assert.equal(call.status, "ringing");
   assert.ok(call.version > 0, "new calls start with a positive state version");
+  await waitFor(
+    () => bobFrames.some((f) => f.t === "call.ring" && f.call.id === call.id),
+    5000,
+    "server call.ring",
+  );
+  const ring = bobFrames.find((f) => f.t === "call.ring" && f.call.id === call.id);
+  assert.equal(ring.call.participants.find((p: any) => p.userId === bob.user.id)?.state, "invited");
+
   assert.ok(["sfu", "mesh"].includes(call.provider));
   if (call.provider === "sfu") assert.ok(call.roomName);
   else assert.equal(call.roomName, null);
@@ -497,6 +512,12 @@ test("calls: start, accept, SFU signaling, end", async () => {
   assert.equal(accepted.status, "active");
   assert.ok(accepted.version > call.version, "accept advances the call version");
   assert.ok(accepted.startedAt);
+  await waitFor(
+    () => bobFrames.some((f) => f.t === "call.state" && f.call.id === call.id && f.call.status === "active"),
+    5000,
+    "server call.state after accept",
+  );
+  bobWs.close();
 
   assert.equal(accepted.participants.length, 2);
 

@@ -165,6 +165,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var archiveStatus by mutableStateOf<ArchiveStatus?>(null)
         private set
     var draft by mutableStateOf("")
+    private val drafts = mutableMapOf<String, String>()
     var serverUrl by mutableStateOf(store.serverUrl)
     var error by mutableStateOf<String?>(null)
 
@@ -523,8 +524,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun select(conversation: Conversation) {
-        selectedId = conversation.id
-        draft = ""
+        if (selectedId != conversation.id) {
+            selectedId?.let { drafts[it] = draft }
+            selectedId = conversation.id
+            draft = drafts[conversation.id] ?: ""
+            replyingTo = null
+            editing = null
+        }
         if (messages[conversation.id] == null) {
             viewModelScope.launch { loadConversation(conversation.id) }
         } else {
@@ -532,7 +538,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearSelection() { selectedId = null }
+    fun clearSelection() {
+        selectedId?.let { drafts[it] = draft }
+        selectedId = null
+        draft = ""
+        replyingTo = null
+        editing = null
+    }
 
     fun loadConversation(id: String) {
         if (loadingConversation == id) return
@@ -616,7 +628,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             replyTo = target?.id,
             createdAt = Instant.now().toString(),
         )
-        draft = ""
+        if (selectedId == id) draft = ""
         insert(optimistic)
         viewModelScope.launch {
             sendText(text, id, clientId, optimistic, target?.id, attachmentTarget)
@@ -942,8 +954,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val message = editing ?: return
         val value = text.trim()
         if (value.isEmpty()) return
+        val conversationId = message.conversationId
         editing = null
-        draft = ""
+        if (selectedId == conversationId) draft = ""
         viewModelScope.launch {
             runCatching { call<Message>("message.edit", mapOf("id" to message.id, "text" to value)) }
                 .onSuccess { replaceMessage(it) }
@@ -1319,8 +1332,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { call<Conversation>("chat.createDirect", mapOf("userId" to user.id)) }.onSuccess { conversation ->
                 if (conversations.none { it.id == conversation.id }) conversations = listOf(conversation) + conversations
-                selectedId = conversation.id
-                loadConversation(conversation.id)
+                select(conversation)
             }.onFailure { error = messageOf(it) }
         }
     }
@@ -1869,6 +1881,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         hasMore = emptyMap()
         selectedId = null
         draft = ""
+        drafts.clear()
         searchUsers = emptyList()
         searchHits = emptyList()
         archiveStatus = null
