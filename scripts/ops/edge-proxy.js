@@ -7,7 +7,7 @@
 const http = require("node:http");
 const net = require("node:net");
 
-const API_TARGETS = (process.env.API_TARGETS || "127.0.0.1:8080,127.0.0.1:8081")
+const API_TARGETS = (process.env.API_TARGETS || "127.0.0.1:8082")
   .split(",")
   .map((entry) => {
     const [host, port] = entry.trim().split(":");

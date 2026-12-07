@@ -3,7 +3,7 @@
 # no data ever lands on Oracle's disk.
 # Only claim to be alive when at least one local API worker can serve.
 alive=0
-for port in 8080 8081; do
+for port in 8082; do
   if curl -fsS -m 3 "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then
     alive=1
     break

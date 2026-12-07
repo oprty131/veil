@@ -1,7 +1,7 @@
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 
-const BASE = "http://127.0.0.1:8080";
+const BASE = "http://127.0.0.1:8082";
 const sfx = Math.random().toString(36).slice(2, 7);
 
 async function api(path, { method = "GET", token, body, raw } = {}) {

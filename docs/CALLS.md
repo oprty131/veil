@@ -139,7 +139,7 @@ Oracle `/etc/veil-sfu.env`:
 ```text
 SFU_LISTEN=127.0.0.1:7880
 SFU_PUBLIC_IP=79.76.99.240
-SFU_API_CALLBACK_URL=https://api.peeky.cc/internal/sfu/event
+SFU_API_CALLBACK_URL=http://127.0.0.1:8082/internal/sfu/event
 SFU_API_SECRET=<same as SFU_CALLBACK_SECRET>
 SFU_SHARED_SECRET=<same as SFU_SHARED_SECRET>
 SFU_UDP_PORT_MIN=50000

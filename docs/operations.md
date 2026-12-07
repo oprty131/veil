@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | API (`api.peeky.cc`) | Oracle (primary) | Named Cloudflare Tunnel; two local workers behind the edge router |
 | Telegram media gateway | Oracle | Port 8787 |
-| Edge router | Oracle | Port 8790: `/v1/*`, `/healthz`, `/readyz`, `/downloads/*` round-robin over workers 8080/8082; everything else → gateway 8787 |
+| Edge router | Oracle | Port 8790: `/v1/*`, `/healthz`, `/readyz`, `/downloads/*` single active worker 8082 (8080/8081/8083 have conflicting local services); everything else → gateway 8787 |
 | Postgres / Valkey | remote managed | shared by both API hosts |
 | Media | Telegram only | no media, cache or backups on Oracle disk |
 | Downloads site / release files | Cloudflare Workers (`veil-site`, `veil-media`) | `veil.peeky.cc`, `dl.peeky.cc` (same worker, `/downloads/*` proxied to the API), `media.peeky.cc` |
@@ -74,7 +74,7 @@ instead of refetching a daily-changing signed URL.
 ## Hosting
 
 Oracle is the only host: `api.peeky.cc` (named Cloudflare Tunnel) → edge router
-8790 → API workers 8080/8082, Telegram gateway on 8787. Instabox and the old
+8790 → API worker 8082, Telegram gateway on 8787. Instabox and the old
 heartbeat/failover pair are retired.
 
 `x-veil-node` on every response tells you which worker answered:
@@ -85,11 +85,12 @@ curl -sD - -o /dev/null https://api.peeky.cc/healthz | grep x-veil-node
 
 ## Services
 
-Oracle (systemd): `veil-api@8080`, `veil-api@8082`, `veil-telegram`,
+Oracle (systemd): `veil-api@8082`, `veil-telegram`,
 `veil-edge-router`, `veil-edge-tunnel`. The repo lives in `/home/opc/Veil`;
 the runtime copy is `/opt/veil-api` (systemd cannot read env files under
-`/home` with SELinux enforcing). Port 8081 is taken by an unrelated service,
-so the second worker uses 8082.
+`/home` with SELinux enforcing). Only worker 8082 is enabled; ports 8080 and
+8081 are occupied by unrelated local services, so the edge router and the SFU
+callback must both target 8082.
 
 The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
 ~1 s startup. `systemctl --user restart veil-api` rebuilds it first.
@@ -104,7 +105,7 @@ The API runs the esbuild bundle (`dist/index.js`), not `tsx`: ~110 MB RSS and
    sudo cp apps/api/dist/index.js /opt/veil-api/apps/api/dist/index.js
    sudo rm -rf /opt/veil-api/apps/api/dist/migrations
    sudo cp -r apps/api/dist/migrations /opt/veil-api/apps/api/dist/
-   sudo systemctl restart veil-api@8080 veil-api@8082
+   sudo systemctl restart veil-api@8082
    ```
 5. Apps: bump versions, run the release workflows, publish hashes.
 
@@ -135,7 +136,7 @@ Cloudflare → Caching → Tiered Cache if the dashboard offers it.
 `/etc/veil-sfu.env` must point `SFU_API_CALLBACK_URL` at the local API worker:
 
 ```
-SFU_API_CALLBACK_URL=http://127.0.0.1:8080/internal/sfu/event
+SFU_API_CALLBACK_URL=http://127.0.0.1:8082/internal/sfu/event
 ```
 
 The `/internal/sfu/event` route is intentionally not exposed through the edge
