@@ -47,3 +47,5 @@ opencode.json
 # is the separately tracked apps/android/app/google-services.json.
 /google-services.json
 shalo-*-firebase-adminsdk-*.json
+
+apps/android/.kotlin/
