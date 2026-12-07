@@ -215,7 +215,27 @@ class CallManager(
             "media-state" -> {
                 val sharing = data.optBoolean("screen", false)
                 remoteScreenSharing = sharing
-                expectScreenTrack = sharing && remoteVideos.none { it.screen }
+                if (sharing && remoteVideos.none { it.screen }) {
+                    // Late joiners can receive the already-published screen
+                    // track before media-state. With a camera track present
+                    // there are two video tracks; the newest one is the share.
+                    val clueCount = remoteVideos.count { !it.screen }
+                    val canIdentify = clueCount >= 2 || videoTrack == null
+                    val candidate = remoteVideos.lastOrNull { !it.screen }
+                    if (canIdentify && candidate != null) {
+                        remoteVideos = remoteVideos.map { entry ->
+                            if (entry.track == candidate.track) {
+                                RemoteVideo("Screen share", entry.track, true)
+                            } else entry
+                        }
+                        expectScreenTrack = false
+                        onTracksChanged()
+                    } else {
+                        expectScreenTrack = true
+                    }
+                } else {
+                    expectScreenTrack = sharing && remoteVideos.none { it.screen }
+                }
                 if (!sharing) {
                     remoteVideos = remoteVideos.filterNot { it.screen }
                     onTracksChanged()

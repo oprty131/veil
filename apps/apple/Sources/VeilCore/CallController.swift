@@ -145,8 +145,21 @@ public final class CallController {
         case "media-state":
             let sharing = signal["screen"] as? Bool ?? false
             remoteScreenSharing = sharing
-            expectScreenTrack = sharing &&
-                !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" })
+            if sharing && !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" }) {
+                let clueCount = remoteVideoTracks.filter { !isScreenTrack($0.1) && $0.0 != "Screen share" }.count
+                if clueCount >= 2 || !videoMode,
+                   let index = remoteVideoTracks.lastIndex(where: { !isScreenTrack($0.1) && $0.0 != "Screen share" }) {
+                    let track = remoteVideoTracks[index].1
+                    remoteVideoTracks[index] = ("Screen share", track)
+                    expectScreenTrack = false
+                    model?.bumpCallRevision()
+                } else {
+                    expectScreenTrack = true
+                }
+            } else {
+                expectScreenTrack = sharing &&
+                    !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" })
+            }
             if !sharing {
                 remoteVideoTracks.removeAll { isScreenTrack($0.1) || $0.0 == "Screen share" }
             }

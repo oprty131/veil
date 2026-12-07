@@ -939,6 +939,9 @@ struct OngoingCallBubble: View {
     }
 
     private func clamped(_ point: CGPoint, _ bounds: CGRect, _ proxy: GeometryProxy) -> CGPoint {
+        guard point.x.isFinite, point.y.isFinite else {
+            return CGPoint(x: bounds.midX, y: bounds.midY)
+        }
         let halfW = clusterSize.width / 2
         let halfH = clusterSize.height / 2
         return CGPoint(
