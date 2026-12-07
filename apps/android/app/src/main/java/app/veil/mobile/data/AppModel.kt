@@ -44,6 +44,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import coil.imageLoader
@@ -91,6 +93,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val embedCache = mutableMapOf<String, EmbedInfo?>()
     private var lastTypingSent: Long = 0L
     private val ignoredCallIds = mutableSetOf<String>()
+    private val callVersions = mutableMapOf<String, Long>()
+    private val callLifecycle = Mutex()
     private var searchJob: Job? = null
     private var pendingConversationId: String? = null
     private var callManager: CallManager? = null
@@ -402,6 +406,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             if (ongoing != null) {
                 if (activeCall == null && incomingCall == null && callStatus == "idle") {
+                    recordCallVersion(ongoing)
                     activeCall = ongoing
                     callMinimized = false
                     callStatus = "connecting"
@@ -433,6 +438,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     candidate.participants.any { it.userId == myId && it.state == "invited" }
             } ?: return@launch
             if (activeCall == null && incomingCall == null && callStatus == "idle") {
+                recordCallVersion(mine)
                 incomingCall = mine
                 callStatus = "ringing"
                 callRevision++
@@ -497,7 +503,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val id = activeCall?.id ?: return
         viewModelScope.launch {
             runCatching { call<Call>("call.get", mapOf("id" to id)) }.onSuccess { updated ->
-                if (activeCall?.id == id) {
+                if (activeCall?.id == id && acceptsCallState(updated)) {
                     activeCall = updated
                     maybePlayJoinSound(updated)
                     callRevision++
@@ -1450,21 +1456,105 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         reconnectCall()
     }
 
+    private fun recordCallVersion(call: Call) {
+        callVersions[call.id] = maxOf(callVersions[call.id] ?: -1L, call.version)
+    }
+
+    private fun acceptsCallState(call: Call): Boolean {
+        val known = callVersions[call.id] ?: -1L
+        if (call.version < known) return false
+        callVersions[call.id] = call.version
+        return true
+    }
+
     private fun maybePlayJoinSound(call: Call?) {
         if (call == null) {
             soundCallId = null
             knownJoinedCallUsers = emptySet()
             return
         }
-        if (soundCallId != call.id) {
-            soundCallId = call.id
-            knownJoinedCallUsers = emptySet()
-        }
         val joined = call.participants.filter { it.state == "joined" }.map { it.userId }.toSet()
+        if (soundCallId != call.id) {
+            // Seed the room as already heard when it first appears (including
+            // a call restored after a cold start). Only a later transition is
+            // a genuine join that deserves a chime.
+            soundCallId = call.id
+            knownJoinedCallUsers = joined
+            return
+        }
         val newcomers = joined - knownJoinedCallUsers
         knownJoinedCallUsers = joined
         if (call.status == "active" && newcomers.isNotEmpty()) {
             runCatching { SoundEffects.callJoined(getApplication<Application>()) }
+        }
+    }
+
+    private fun applyCallState(call: Call) {
+        if (!acceptsCallState(call)) return
+        if (call.id in ignoredCallIds) return
+        val myId = me ?: return
+        val mineState = call.participants.firstOrNull { it.userId == myId }?.state
+        if (mineState == "missed") {
+            if (incomingCall?.id == call.id) {
+                incomingTimeoutJob?.cancel()
+                incomingCall = null
+                if (activeCall == null) callStatus = "idle"
+                cancelCallNotification(call.id)
+                callRevision++
+            }
+            return
+        }
+        val departed = mineState == "left" || mineState == "declined"
+        when (call.status) {
+            "ringing" -> {
+                if (departed) return
+                if (call.initiatorId == myId) {
+                    if (activeCall?.id == call.id || activeCall == null) {
+                        activeCall = call
+                        if (callStatus == "idle" || callStatus == "starting" || callStatus == "ringing") {
+                            callStatus = "connecting"
+                        }
+                        maybePlayJoinSound(call)
+                        callRevision++
+                    }
+                } else if (activeCall == null && mineState == "invited") {
+                    incomingCall = call
+                    callStatus = "ringing"
+                    callMinimized = false
+                    callRevision++
+                    scheduleIncomingTimeout(call.id)
+                }
+            }
+            "active" -> {
+                // The hang-up state also reaches the person who just left, so
+                // never let it resurrect their call screen.
+                if (departed) return
+                if (mineState != null && mineState != "joined") return
+                incomingTimeoutJob?.cancel()
+                val isNewRoom = activeCall?.id != call.id
+                activeCall = call
+                if (isNewRoom || incomingCall?.id == call.id) {
+                    incomingCall = null
+                    if (callStatus == "idle" || callStatus == "starting") callStatus = "connecting"
+                }
+                maybePlayJoinSound(call)
+                callRevision++
+            }
+            "ended", "declined", "missed", "cancelled" -> {
+                incomingTimeoutJob?.cancel()
+                callReconnectJob?.cancel()
+                callReconnectJob = null
+                callReconnectAttempts = 0
+                if (activeCall?.id == call.id) {
+                    clearCallState(notifyServer = false)
+                }
+                if (incomingCall?.id == call.id) {
+                    incomingCall = null
+                    if (activeCall == null) callStatus = "idle"
+                    cancelCallNotification(call.id)
+                    callRevision++
+                }
+            }
         }
     }
 
@@ -1492,24 +1582,45 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         callError = null
         callStatus = "starting"
         viewModelScope.launch {
-            runCatching {
-                val call = call<Call>(
-                    "call.start",
-                    mapOf("conversationId" to conversation.id, "mode" to mode),
-                )
-                activeCall = call
-                callMinimized = false
-                maybePlayJoinSound(call)
-                callRevision++
-                CallService.start(
-                    getApplication(),
-                    conversation.displayTitle(me),
-                    call.mode == "video",
-                )
-                if (call.provider != "sfu") {
-                    runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
-                    throw IllegalStateException("This server has no media server configured, so native calls cannot connect.")
+            val call = try {
+                withTimeoutOrNull(20_000) {
+                    callLifecycle.withLock {
+                        call<Call>(
+                            "call.start",
+                            mapOf("conversationId" to conversation.id, "mode" to mode),
+                        )
+                    }
                 }
+            } catch (failure: Throwable) {
+                val message = messageOf(failure)
+                callError = message
+                callStatus = "idle"
+                error = message
+                return@launch
+            }
+            if (call == null) {
+                callStatus = "idle"
+                error = "The call server did not respond."
+                return@launch
+            }
+            recordCallVersion(call)
+            ignoredCallIds.remove(call.id)
+            activeCall = call
+            callMinimized = false
+            maybePlayJoinSound(call)
+            callRevision++
+            CallService.start(
+                getApplication(),
+                conversation.displayTitle(me),
+                call.mode == "video",
+            )
+            if (call.provider != "sfu") {
+                runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+                clearCallState()
+                error = "This server has no media server configured, so native calls cannot connect."
+                return@launch
+            }
+            runCatching {
                 micEnabled = true
                 cameraEnabled = call.mode == "video"
                 screenSharing = false
@@ -1527,15 +1638,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { failure ->
                 val message = messageOf(failure)
                 callError = message
-                if (activeCall != null) {
-                    callStatus = "reconnecting"
-                    scheduleCallReconnect()
-                } else {
-                    callStatus = "idle"
-                    error = message
-                    callManager?.disconnect(notifyServer = false)
-                    CallService.stop(getApplication())
-                }
+                callStatus = "reconnecting"
+                scheduleCallReconnect()
             }
         }
     }
@@ -1559,18 +1663,39 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         callError = null
         callStatus = "connecting"
         viewModelScope.launch {
-            runCatching {
-                val accepted = call<Call>("call.accept", mapOf("id" to call.id))
+            val accepted = try {
+                withTimeoutOrNull(20_000) {
+                    callLifecycle.withLock {
+                        call<Call>("call.accept", mapOf("id" to call.id))
+                    }
+                }
+            } catch (failure: Throwable) {
+                val message = messageOf(failure)
+                callError = message
+                callStatus = "idle"
                 incomingCall = null
-                activeCall = accepted
-                callMinimized = false
-                maybePlayJoinSound(accepted)
-                callRevision++
-                CallService.start(
-                    getApplication(),
-                    conversations.firstOrNull { it.id == accepted.conversationId }?.displayTitle(me) ?: "Veil call",
-                    accepted.mode == "video",
-                )
+                error = message
+                return@launch
+            }
+            if (accepted == null) {
+                callStatus = "idle"
+                incomingCall = null
+                error = "The call server did not respond."
+                return@launch
+            }
+            recordCallVersion(accepted)
+            ignoredCallIds.remove(accepted.id)
+            incomingCall = null
+            activeCall = accepted
+            callMinimized = false
+            maybePlayJoinSound(accepted)
+            callRevision++
+            CallService.start(
+                getApplication(),
+                conversations.firstOrNull { it.id == accepted.conversationId }?.displayTitle(me) ?: "Veil call",
+                accepted.mode == "video",
+            )
+            runCatching {
                 micEnabled = true
                 cameraEnabled = accepted.mode == "video"
                 screenSharing = false
@@ -1581,16 +1706,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     manager.connect(accepted.id, accepted.mode == "video", servers)
                 }
             }.onFailure { failure ->
-                val message = messageOf(failure)
-                callError = message
-                if (activeCall != null) {
-                    callStatus = "reconnecting"
-                    scheduleCallReconnect()
-                } else {
-                    callStatus = "idle"
-                    incomingCall = null
-                    error = message
-                }
+                callError = messageOf(failure)
+                callStatus = "reconnecting"
+                scheduleCallReconnect()
             }
         }
     }
@@ -1607,7 +1725,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // Stop the local UI immediately. The server rejection is best-effort;
         // a slow/expired token must never leave a ringing call on screen.
         viewModelScope.launch {
-            runCatching { call<Call>("call.reject", mapOf("id" to call.id)) }
+            withTimeoutOrNull(15_000) {
+                callLifecycle.withLock {
+                    runCatching { call<Call>("call.reject", mapOf("id" to call.id)) }
+                }
+            }
         }
     }
 
@@ -1622,10 +1744,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         ignoredCallIds.add(call.id)
         cancelCallNotification(call.id)
         // Hang up locally first so the call screen/audio stop immediately even
-        // if the server request hangs or the access token expired.
+        // if the server request hangs or the access token expired. Server-side
+        // mutations are serialized so a new call cannot race this leave.
         clearCallState()
         viewModelScope.launch {
-            runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+            withTimeoutOrNull(15_000) {
+                callLifecycle.withLock {
+                    runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+                }
+            }
         }
     }
 
@@ -1711,7 +1838,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         notificationManager()?.cancel(("call-" + callId).hashCode())
     }
 
-    private fun clearCallState() {
+    private fun clearCallState(notifyServer: Boolean = true) {
         incomingTimeoutJob?.cancel()
         callReconnectJob?.cancel()
         callReconnectJob = null
@@ -1720,7 +1847,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         activeCall?.let { cancelCallNotification(it.id) }
         incomingCall?.let { cancelCallNotification(it.id) }
         CallService.stop(getApplication())
-        callManager?.disconnect()
+        callManager?.disconnect(notifyServer)
         activeCall = null
         incomingCall = null
         callStatus = "idle"
@@ -1734,6 +1861,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun clearLocalSession() {
         ignoredCallIds.clear()
+        callVersions.clear()
         cancelVoiceRecording()?.delete()
         session = null
         conversations = emptyList()
@@ -1818,37 +1946,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     ignoredCallIds.remove(call.id)
                 }
-                if (call.id in ignoredCallIds) return@let
-                if (call.initiatorId != me && call.status == "ringing" && activeCall == null) {
-                    incomingCall = call
-                    callStatus = "ringing"
-                    callMinimized = false
-                    callRevision++
-                    scheduleIncomingTimeout(call.id)
-                }
+                applyCallState(call)
             }
             "call.signal" -> callManager?.handleSignalFrame(data)
-            "call.state" -> decode<CallFrame>(data)?.call?.let { call ->
-                if (activeCall?.id == call.id) {
-                    activeCall = call
-                    if (call.status == "ended" || call.status == "declined" || call.status == "missed") {
-                        clearCallState()
-                    } else {
-                        maybePlayJoinSound(call)
-                        callRevision++
-                    }
-                } else if (incomingCall?.id == call.id) {
-                    if (call.status == "ringing") {
-                        incomingCall = call
-                        callRevision++
-                    } else {
-                        incomingCall = null
-                        callStatus = "idle"
-                        cancelCallNotification(call.id)
-                        callRevision++
-                    }
-                }
-            }
+            "call.state" -> decode<CallFrame>(data)?.call?.let(::applyCallState)
             "upload.finished" -> {
                 val uploadId = data.optString("uploadId")
                 val send = pendingSends[uploadId]

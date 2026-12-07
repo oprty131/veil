@@ -20,7 +20,7 @@ struct MediaGrid: View {
         #if os(macOS)
         360
         #else
-        min(316, UIScreen.main.bounds.width * 0.78)
+        min(316, max(172, UIScreen.main.bounds.width - 116))
         #endif
     }
 

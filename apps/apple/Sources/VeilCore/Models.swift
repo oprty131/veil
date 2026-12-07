@@ -302,6 +302,7 @@ public struct CallSummary: Codable, Identifiable, Hashable, Sendable {
     public let mode: String
     public let provider: String
     public let status: String
+    public var version: Int? = nil
     public let participants: [Participant]
     public let roomName: String?
     public let startedAt: String?

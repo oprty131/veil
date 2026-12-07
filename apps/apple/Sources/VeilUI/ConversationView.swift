@@ -1,5 +1,8 @@
 import SwiftUI
 import VeilCore
+#if os(iOS)
+import UIKit
+#endif
 
 struct ConversationView: View {
     @EnvironmentObject private var model: AppModel
@@ -132,16 +135,26 @@ struct ConversationView: View {
             }
             .buttonStyle(.plain)
             .help("Search this conversation")
-            Button { confirmCallMode = "audio" } label: {
-                Image(systemName: "phone")
+            Button {
+                if model.activeCall != nil {
+                    Task { await model.endCall() }
+                } else {
+                    confirmCallMode = "audio"
+                }
+            } label: {
+                Image(systemName: model.activeCall != nil ? "phone.down.fill" : "phone")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(VeilTheme.mint)
+                    .foregroundStyle(model.activeCall != nil ? .white : VeilTheme.muted)
                     .frame(width: 30, height: 30)
-                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+                    .background(
+                        model.activeCall != nil ? VeilTheme.danger : VeilTheme.elevated.opacity(0.65),
+                        in: Circle()
+                    )
             }
             .buttonStyle(.plain)
-            .disabled(model.activeCall != nil || model.incomingCall != nil || model.callStatus != "idle")
-            .help("Voice call")
+            .disabled(model.activeCall == nil && (model.incomingCall != nil || model.callStatus != "idle"))
+            .help(model.activeCall != nil ? "End call" : "Voice call")
+            .accessibilityLabel(model.activeCall != nil ? "End call" : "Voice call")
             .accessibilityIdentifier("call-voice-button")
             Button { confirmCallMode = "video" } label: {
                 Image(systemName: "video")
@@ -157,12 +170,18 @@ struct ConversationView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.ultraThinMaterial.opacity(0.55))
+        #if os(iOS)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { VeilKeyboard.dismiss() })
+        #endif
     }
 
     @State private var highlighted: String?
     @State private var reveal = false
     @State private var positioned = false
     @State private var atBottom = true
+    @State private var showJump = false
+    @State private var scrollDistance: CGFloat = 0
     @State private var newBelow = 0
     @State private var viewportHeight: CGFloat = 0
     @State private var showSearch = false
@@ -188,12 +207,16 @@ struct ConversationView: View {
                         if index == 0 || !sameDay(messages[index - 1], message) {
                             DayDivider(iso: message.createdAt)
                         }
+                        let previous = index > 0 ? messages[index - 1] : nil
+                        let next = index + 1 < messages.count ? messages[index + 1] : nil
                         MessageRow(
                             message: message,
                             conversation: conversation,
                             highlighted: highlighted == message.id,
                             onJump: { id in jump(to: id, proxy: proxy) },
-                            onRequestDelete: { deleteTarget = message }
+                            onRequestDelete: { deleteTarget = message },
+                            firstInGroup: !(previous.map { sameGroup($0, message) } ?? false),
+                            lastInGroup: !(next.map { sameGroup(message, $0) } ?? false)
                         )
                         .id(message.id)
                     }
@@ -241,9 +264,22 @@ struct ConversationView: View {
             }
             .onPreferenceChange(BottomMarkerKey.self) { maxY in
                 guard viewportHeight > 0 else { return }
-                let next = maxY <= viewportHeight + 48
-                if next != atBottom { atBottom = next }
-                if next, newBelow != 0 { newBelow = 0 }
+                let distance = max(0, maxY - viewportHeight)
+                scrollDistance = distance
+                // Hysteresis keeps a tiny finger wobble from flashing the
+                // jump button. The button only appears after a deliberate
+                // scroll away from the newest message.
+                if atBottom {
+                    if distance > 140 { atBottom = false }
+                } else if distance < 60 {
+                    atBottom = true
+                }
+                if distance >= 280 {
+                    if !showJump { withAnimation(.easeOut(duration: 0.16)) { showJump = true } }
+                } else if distance <= 60 {
+                    if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
+                }
+                if atBottom, newBelow != 0 { newBelow = 0 }
             }
             .opacity(reveal ? 1 : 0)
             .task(id: messages.count) {
@@ -272,10 +308,18 @@ struct ConversationView: View {
                     // Sending always brings the new bubble into view, even if
                     // the reader had scrolled up. Incoming messages only follow
                     // when the reader is already near the latest messages.
-                    scroll(proxy, animated: true)
+                    if latest.senderId == model.me { atBottom = true }
+                    withAnimation(.easeOut(duration: 0.16)) { showJump = false }
                     newBelow = 0
+                    scroll(proxy, animated: true)
                 } else {
                     newBelow += 1
+                    // A new message is concrete evidence that the reader has
+                    // something newer below, even if they were only a little
+                    // above the bottom.
+                    if scrollDistance > 60, !showJump {
+                        withAnimation(.easeOut(duration: 0.16)) { showJump = true }
+                    }
                 }
             }
             .onChange(of: model.activeCall?.id) { _ in
@@ -285,9 +329,11 @@ struct ConversationView: View {
                 if atBottom { scroll(proxy, animated: true) }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !atBottom {
+                if showJump {
                     Button {
+                        atBottom = true
                         newBelow = 0
+                        withAnimation(.easeOut(duration: 0.16)) { showJump = false }
                         scroll(proxy, animated: true)
                     } label: {
                         ZStack(alignment: .topTrailing) {
@@ -313,11 +359,13 @@ struct ConversationView: View {
                     .accessibilityIdentifier("jump-to-latest")
                     .padding(.trailing, 16)
                     .padding(.bottom, 12)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
             #if os(iOS)
             .scrollDismissesKeyboard(.interactively)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { VeilKeyboard.dismiss() })
             #endif
         }
     }
@@ -335,6 +383,15 @@ struct ConversationView: View {
     private func sameDay(_ a: Message, _ b: Message) -> Bool {
         guard let da = VeilFormat.date(a.createdAt), let db = VeilFormat.date(b.createdAt) else { return false }
         return Calendar.current.isDate(da, inSameDayAs: db)
+    }
+
+    /// Consecutive messages from the same person within a short window are one
+    /// visual group. The next group carries the avatar and sender label again.
+    private func sameGroup(_ a: Message, _ b: Message) -> Bool {
+        guard a.senderId == b.senderId, a.type != "call", b.type != "call" else { return false }
+        guard let first = VeilFormat.date(a.createdAt), let second = VeilFormat.date(b.createdAt) else { return false }
+        let gap = abs(second.timeIntervalSince(first))
+        return gap < 5 * 60 && Calendar.current.isDate(first, inSameDayAs: second)
     }
 }
 
@@ -387,6 +444,22 @@ private struct BottomMarkerKey: PreferenceKey {
         value = nextValue()
     }
 }
+
+#if os(iOS)
+/// Resign the first responder without touching the draft. Used by the
+/// conversation header and message background so tapping outside the composer
+/// closes the keyboard while leaving every control and gesture functional.
+enum VeilKeyboard {
+    static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+}
+#endif
 
 
 private struct StartCallPrompt: View {

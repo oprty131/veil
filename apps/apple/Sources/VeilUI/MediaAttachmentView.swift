@@ -56,7 +56,10 @@ struct MediaAttachmentView: View {
         #if os(macOS)
         380
         #else
-        min(316.0, UIScreen.main.bounds.width * 0.78)
+        // The bubble also owns horizontal padding and shares the row with an
+        // avatar and margins. Budget those explicitly so media can never push
+        // a short screen wider than the viewport.
+        min(316.0, max(172.0, UIScreen.main.bounds.width - 116))
         #endif
     }
 

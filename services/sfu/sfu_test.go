@@ -14,6 +14,42 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
+func TestStaleSessionCannotCloseNewPeer(t *testing.T) {
+	cfg := Config{
+		Addr: "127.0.0.1:0", PublicIP: "127.0.0.1", APIURL: "http://127.0.0.1:1/callback",
+		APISecret: "api-secret", SharedSecret: "test-secret", UDPPortMin: 52000, UDPPortMax: 52100,
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	if err := srv.join("call-2", "alice", "session-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.join("call-2", "alice", "session-new"); err != nil {
+		t.Fatal(err)
+	}
+	// A delayed leave from the connection that was just replaced must not
+	// close the peer created by the new join.
+	if err := srv.handlePeerSignal("call-2", "alice", signalData{Type: "leave", Session: "session-old"}); err != nil {
+		t.Fatal(err)
+	}
+	room := srv.rooms.get("call-2")
+	peer := room.getPeer("alice")
+	if peer == nil || peer.session != "session-new" {
+		t.Fatal("stale leave removed the new session peer")
+	}
+	// The same ordering rule applies to SDP and ICE frames.
+	if err := srv.handlePeerSignal("call-2", "alice", signalData{
+		Type: "offer", PC: "pub", Session: "session-old", SDP: "v=0",
+	}); err == nil {
+		t.Fatal("stale offer from the old session was accepted")
+	}
+	peer.close()
+}
+
 type testAPI struct {
 	mu      sync.Mutex
 	clients map[string]chan signalData

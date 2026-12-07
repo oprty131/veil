@@ -85,6 +85,8 @@ class CallManager(
     }
 
     private var callId: String? = null
+    private var sessionId: String? = null
+    @Volatile private var epoch = 0
     private var factory: PeerConnectionFactory? = null
     private var audioModule: JavaAudioDeviceModule? = null
     private var audioFocus: AudioFocusRequest? = null
@@ -103,7 +105,9 @@ class CallManager(
     private var pub: PeerConnection? = null
     private var sub: PeerConnection? = null
     private var joined = false
+    @Volatile private var connected = false
     private var joinTimeout: Job? = null
+    private var connectTimeout: Job? = null
     private var videoMode = false
     private var iceServers: List<PeerConnection.IceServer> = emptyList()
     @Volatile private var pubRemoteSet = false
@@ -129,9 +133,11 @@ class CallManager(
         // replaces an existing peer on join.
         disconnect(notifyServer)
         callId = id
+        sessionId = java.util.UUID.randomUUID().toString()
         videoMode = video
         this.iceServers = iceServers
         joined = false
+        connected = false
         pubRemoteSet = false
         subRemoteSet = false
         synchronized(pendingCandidates) { pendingCandidates.clear() }
@@ -160,11 +166,14 @@ class CallManager(
             return
         }
         if (id != callId) return
+        val incomingSession = data.optString("session")
+        if (incomingSession.isNotBlank() && sessionId != null && incomingSession != sessionId) return
         when (data.optString("type")) {
             "joined" -> {
                 joined = true
                 joinTimeout?.cancel()
                 joinTimeout = null
+                startConnectTimeout(id)
                 publish()
             }
             "offer" -> {
@@ -213,6 +222,24 @@ class CallManager(
         val id = frame.optString("callId")
         val data = frame.optJSONObject("data") ?: return
         onSignal(id, data)
+    }
+
+    /**
+     * `joined` only proves the SFU accepted the signaling session. If ICE never
+     * connects, the screen used to sit on "Connecting" forever. Fail into the
+     * normal reconnect path after a bounded media setup window.
+     */
+    private fun startConnectTimeout(id: String) {
+        if (connected) return
+        val expected = epoch
+        connectTimeout?.cancel()
+        connectTimeout = scope.launch {
+            delay(15_000)
+            if (epoch == expected && callId == id && !connected) {
+                status("failed", "The media connection could not be established.")
+                disconnect(notifyServer = false)
+            }
+        }
     }
 
     fun setMicrophone(enabled: Boolean) {
@@ -297,20 +324,28 @@ class CallManager(
         }
         joinTimeout?.cancel()
         joinTimeout = null
+        connectTimeout?.cancel()
+        connectTimeout = null
+        epoch += 1
         val id = callId
         if (id != null && notifyServer) {
+            val session = sessionId
             runCatching {
+                val data = JSONObject().put("type", "leave")
+                if (!session.isNullOrBlank()) data.put("session", session)
                 sendFrame(
                     JSONObject()
                         .put("t", "call.signal")
                         .put("callId", id)
                         .put("to", "sfu")
-                        .put("data", JSONObject().put("type", "leave")),
+                        .put("data", data),
                 )
             }
         }
         callId = null
+        sessionId = null
         joined = false
+        connected = false
         pubRemoteSet = false
         subRemoteSet = false
         synchronized(pendingCandidates) { pendingCandidates.clear() }
@@ -430,7 +465,7 @@ class CallManager(
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
         }
-        return factory?.createPeerConnection(config, Observer(kind))
+        return factory?.createPeerConnection(config, Observer(kind, epoch))
             ?: throw IllegalStateException("WebRTC factory is not ready.")
     }
 
@@ -581,6 +616,7 @@ class CallManager(
 
     private fun send(data: JSONObject) {
         val id = callId ?: return
+        sessionId?.takeIf { it.isNotBlank() }?.let { data.put("session", it) }
         val frame = JSONObject()
             .put("t", "call.signal")
             .put("callId", id)
@@ -619,12 +655,14 @@ class CallManager(
         override fun onSetFailure(error: String?) = fail("SDP error: $error")
     }
 
-    private inner class Observer(private val kind: String) : PeerConnection.Observer {
+    private inner class Observer(private val kind: String, private val observerEpoch: Int) : PeerConnection.Observer {
+        private fun current(): Boolean = observerEpoch == epoch && callId != null
         override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) = Unit
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) = Unit
         override fun onIceCandidate(candidate: IceCandidate?) {
+            if (!current()) return
             val value = candidate ?: return
             send(
                 JSONObject()
@@ -640,14 +678,19 @@ class CallManager(
             )
         }
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
-        override fun onAddStream(stream: MediaStream?) = collect(stream)
+        override fun onAddStream(stream: MediaStream?) {
+            if (!current()) return
+            collect(stream)
+        }
         override fun onRemoveStream(stream: MediaStream?) {
+            if (!current()) return
             if (stream?.audioTracks?.isNotEmpty() == true) hasRemoteAudio = false
             onTracksChanged()
         }
         override fun onDataChannel(channel: DataChannel?) = Unit
         override fun onRenegotiationNeeded() = Unit
         override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+            if (!current()) return
             streams?.forEach { stream ->
                 collect(stream)
                 if (stream.audioTracks.isNotEmpty()) {
@@ -657,6 +700,7 @@ class CallManager(
             }
         }
         override fun onTrack(transceiver: RtpTransceiver?) {
+            if (!current()) return
             when (val track = transceiver?.receiver?.track()) {
                 is VideoTrack -> addRemote(track)
                 null -> Unit
@@ -667,9 +711,15 @@ class CallManager(
             }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
+            if (!current()) return
             when (state) {
                 PeerConnection.PeerConnectionState.CONNECTED -> {
-                    if (kind == "pub") status("connected", null)
+                    if (kind == "pub") {
+                        connected = true
+                        connectTimeout?.cancel()
+                        connectTimeout = null
+                        status("connected", null)
+                    }
                 }
                 PeerConnection.PeerConnectionState.DISCONNECTED -> {
                     if (kind == "sub") hasRemoteAudio = false

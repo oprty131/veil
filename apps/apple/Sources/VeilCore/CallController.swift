@@ -31,9 +31,12 @@ public final class CallController {
     private var videoTrack: LKRTCVideoTrack?
     private var capturer: LKRTCCameraVideoCapturer?
     private var callId: String?
+    private var sessionId: String?
     private var joined = false
+    private var mediaConnected = false
     private var videoMode = false
     private var joinTimeout: Task<Void, Never>?
+    private var connectTimeout: Task<Void, Never>?
     private var cameraPosition: AVCaptureDevice.Position = .front
     private var iceServers: [IceServer] = []
     private var pubRemoteSet = false
@@ -58,9 +61,11 @@ public final class CallController {
         await disconnect(notifyServer: false)
         self.model = model
         self.callId = callId
+        self.sessionId = UUID().uuidString.lowercased()
         videoMode = mode == "video"
         self.iceServers = iceServers
         joined = false
+        mediaConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         pendingCandidates.removeAll()
@@ -100,11 +105,18 @@ public final class CallController {
 
     public func handle(signal: [String: Any], callId: String) {
         guard self.callId == callId else { return }
+        if let session = signal["session"] as? String, !session.isEmpty,
+           let current = sessionId, session != current {
+            // An answer from the previous connection must never mutate the
+            // peer connections that belong to the new call session.
+            return
+        }
         switch signal["type"] as? String {
         case "joined":
             joined = true
             joinTimeout?.cancel()
             joinTimeout = nil
+            startConnectTimeout(callId: callId)
             publishOffer()
         case "offer":
             guard signal["pc"] as? String == "sub", let sdp = signal["sdp"] as? String else { return }
@@ -126,8 +138,26 @@ public final class CallController {
         }
     }
 
-    public func setMicrophone(_ enabled: Bool) throws {
-        guard let audioTrack else { throw CallError.notConnected }
+    /// The SFU accepting `join` only means the signaling socket is paired. If
+    /// ICE never reaches `connected`, the UI would sit on "Connecting" forever.
+    /// Supervise the actual media connection and fail into the existing
+    /// reconnect path instead of pretending the call is still starting.
+    private func startConnectTimeout(callId: String) {
+        guard !mediaConnected else { return }
+        connectTimeout?.cancel()
+        let expectedEpoch = epoch
+        connectTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard let self, !Task.isCancelled,
+                  self.epoch == expectedEpoch,
+                  self.callId == callId,
+                  !self.mediaConnected else { return }
+            self.model?.handleCallConnectionFailure("The media connection could not be established.")
+            await self.disconnect()
+        }
+    }
+
+    public func setMicrophone(_ enabled: Bool) throws {        guard let audioTrack else { throw CallError.notConnected }
         audioTrack.isEnabled = enabled
     }
 
@@ -207,11 +237,15 @@ public final class CallController {
         iceGraceTask = nil
         joinTimeout?.cancel()
         joinTimeout = nil
+        connectTimeout?.cancel()
+        connectTimeout = nil
         if notifyServer, let id = callId {
             send(["type": "leave"], callId: id)
         }
         callId = nil
+        sessionId = nil
         joined = false
+        mediaConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         pendingCandidates.removeAll()
@@ -363,7 +397,11 @@ public final class CallController {
 
     private func send(_ data: [String: Any], callId: String? = nil) {
         guard let id = callId ?? self.callId else { return }
-        model?.sendCallSignal(data, callId: id)
+        var payload = data
+        if let sessionId, !sessionId.isEmpty {
+            payload["session"] = sessionId
+        }
+        model?.sendCallSignal(payload, callId: id)
     }
 
     fileprivate func addRemote(_ track: LKRTCVideoTrack, epoch: Int) {
@@ -482,6 +520,9 @@ public final class CallController {
             // Only the publisher connection proves that our media is flowing.
             // The subscriber can come up a moment earlier.
             if kind == "pub" {
+                mediaConnected = true
+                connectTimeout?.cancel()
+                connectTimeout = nil
                 iceGraceTask?.cancel()
                 iceGraceTask = nil
                 model?.updateCallStatus("connected")

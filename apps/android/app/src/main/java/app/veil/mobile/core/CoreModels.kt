@@ -113,6 +113,7 @@ data class Call(
     val mode: String,
     val provider: String,
     val status: String,
+    val version: Long = 0,
     val participants: List<CallParticipant> = emptyList(),
     val roomName: String? = null,
     val startedAt: String? = null,

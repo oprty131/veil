@@ -215,7 +215,6 @@ fun CallOverlay(model: AppModel) {
                 initialCenter = bubbleCenter,
                 onCenterChanged = { bubbleCenter = it },
                 onRestore = { model.callMinimized = false },
-                onEnd = { model.endCall() },
             )
         } else {
             BackHandler(enabled = call != null) { model.callMinimized = true }
@@ -909,7 +908,6 @@ private fun OngoingCallBar(
     initialCenter: Offset?,
     onCenterChanged: (Offset) -> Unit,
     onRestore: () -> Unit,
-    onEnd: () -> Unit,
 ) {
     val call = model.activeCall ?: return
     val density = LocalDensity.current
@@ -922,8 +920,8 @@ private fun OngoingCallBar(
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding(),
     ) {
-        val clusterW = with(density) { 96.dp.toPx() }
-        val clusterH = with(density) { 60.dp.toPx() }
+        val clusterW = with(density) { 68.dp.toPx() }
+        val clusterH = with(density) { 68.dp.toPx() }
         val maxW = with(density) { maxWidth.toPx() }
         val maxH = with(density) { maxHeight.toPx() }
         val marginX = with(density) { 14.dp.toPx() }
@@ -957,84 +955,66 @@ private fun OngoingCallBar(
                         (rendered.y - clusterH / 2).roundToInt(),
                     )
                 }
-                .width(96.dp)
-                .height(60.dp),
-            contentAlignment = Alignment.CenterStart,
+                .width(68.dp)
+                .height(68.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clickable(onClick = onRestore)
-                        .pointerInput(call.id) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    dragging = true
-                                    dragDistance = 0f
-                                    center = clamp(center)
-                                },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragDistance += amount.getDistance()
-                                    center = clamp(center + amount)
-                                },
-                                onDragEnd = {
-                                    dragging = false
-                                    val targetX = if (center.x < maxW / 2) {
-                                        marginX + clusterW / 2
-                                    } else {
-                                        maxW - marginX - clusterW / 2
-                                    }
-                                    center = clamp(Offset(targetX, center.y))
-                                    onCenterChanged(center)
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                },
-                            )
-                        },
-                ) {
-                    Avatar(
-                        name = model.currentUser?.displayName ?: "You",
-                        url = model.currentUser?.avatarUrl,
-                        size = 54.dp,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .border(2.5.dp, DiscordGreen, CircleShape),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (model.callStatus == "reconnecting") Color(0xFFE0A340) else DiscordGreen,
-                            )
-                            .border(1.5.dp, Color(0xFF17181C), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (model.callStatus == "reconnecting") Icons.Filled.Refresh else Icons.Filled.Call,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(9.dp),
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clickable(onClick = onRestore)
+                    .pointerInput(call.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                dragging = true
+                                dragDistance = 0f
+                                center = clamp(center)
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragDistance += amount.getDistance()
+                                center = clamp(center + amount)
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                val targetX = if (center.x < maxW / 2) {
+                                    marginX + clusterW / 2
+                                } else {
+                                    maxW - marginX - clusterW / 2
+                                }
+                                center = clamp(Offset(targetX, center.y))
+                                onCenterChanged(center)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                            },
                         )
-                    }
-                }
-                Spacer(Modifier.width(5.dp))
+                    },
+            ) {
+                Avatar(
+                    name = model.currentUser?.displayName ?: "You",
+                    url = model.currentUser?.avatarUrl,
+                    size = 54.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .border(2.5.dp, DiscordGreen, CircleShape),
+                )
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .align(Alignment.BottomEnd)
+                        .size(18.dp)
                         .clip(CircleShape)
-                        .background(DiscordRed)
-                        .clickable(onClick = onEnd),
+                        .background(
+                            if (model.callStatus == "reconnecting") Color(0xFFE0A340) else DiscordGreen,
+                        )
+                        .border(1.5.dp, Color(0xFF17181C), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Filled.CallEnd,
-                        contentDescription = "End call",
+                        if (model.callStatus == "reconnecting") Icons.Filled.Refresh else Icons.Filled.Call,
+                        contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp),
+                        modifier = Modifier.size(9.dp),
                     )
                 }
             }

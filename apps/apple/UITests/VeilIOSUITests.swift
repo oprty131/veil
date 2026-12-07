@@ -200,6 +200,45 @@ final class VeilIOSUITests: XCTestCase {
         if cancel.exists { cancel.tap() }
     }
 
+    func testTapOutsideComposerDismissesKeyboardAndKeepsDraft() {
+        let app = launch()
+        openConversation(app)
+
+        let composer = app.textFields["message-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "message composer missing")
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), "keyboard did not open")
+        composer.typeText("draft stays here")
+
+        let newest = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest message")
+        ).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 5))
+        newest.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6), "keyboard did not dismiss on message tap")
+        XCTAssertEqual(composer.value as? String, "draft stays here", "dismissing the keyboard lost the draft")
+    }
+
+    func testEndCallFromHeaderLeavesNoFloatingAvatar() {
+        let app = launchCall()
+        XCTAssertTrue(app.staticTexts["Test Peer"].waitForExistence(timeout: 10))
+        let minimize = app.buttons["call-minimize-button"]
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5))
+        minimize.tap()
+
+        let bubble = app.descendants(matching: .any)
+            .matching(identifier: "ongoing-call-bubble")
+            .firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 6), "floating call avatar missing")
+
+        let callButton = app.buttons["call-voice-button"]
+        XCTAssertTrue(callButton.waitForExistence(timeout: 4))
+        XCTAssertEqual(callButton.label, "End call", "active call must turn the header call button into End call")
+        callButton.tap()
+        XCTAssertTrue(bubble.waitForNonExistence(timeout: 5), "ending the call left the floating avatar behind")
+        XCTAssertEqual(app.buttons["call-voice-button"].label, "Voice call", "the header call button did not return to its neutral action")
+    }
+
     func testScreenshotGallery() {
         let app = launch()
         attach(app.screenshot(), name: "01-conversations")

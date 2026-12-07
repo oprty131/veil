@@ -91,6 +91,7 @@ export const CallDto = z.object({
   mode: CallMode,
   provider: z.enum(["sfu", "mesh"]),
   status: z.enum(["ringing", "active", "ended", "missed", "declined"]),
+  version: z.number().int().nonnegative().default(0),
   participants: z.array(z.object({
     userId: z.string(),
     state: z.enum(["invited", "joined", "left", "declined", "missed"]),

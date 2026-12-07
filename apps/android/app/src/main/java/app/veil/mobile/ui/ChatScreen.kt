@@ -13,6 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.offset
 import app.veil.mobile.ui.theme.VeilDanger
@@ -37,14 +39,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Videocam
@@ -67,11 +73,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -309,6 +317,7 @@ private fun ConversationRow(conversation: Conversation, model: AppModel, onClick
 @Composable
 private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var pendingMode by remember { mutableStateOf<String?>(null) }
     var confirmCallMode by remember { mutableStateOf<String?>(null) }
     var showDmSearch by remember(conversation.id) { mutableStateOf(false) }
@@ -343,16 +352,37 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val messages = model.messages[conversation.id].orEmpty()
     val listState = rememberLazyListState()
     var newBelow by remember(conversation.id) { mutableStateOf(0) }
+    var showJump by remember(conversation.id) { mutableStateOf(false) }
     var backDrag by remember(conversation.id) { mutableFloatStateOf(0f) }
     val peer = conversation.peer(model.me)
     val title = conversation.displayTitle(model.me)
     val callBusy = model.activeCall != null || model.incomingCall != null || model.callStatus != "idle"
+    val callActive = model.activeCall != null
     LaunchedEffect(model.activeCall?.id, model.incomingCall?.id) {
         if (model.activeCall != null || model.incomingCall != null) confirmCallMode = null
     }
 
-    LaunchedEffect(listState.firstVisibleItemIndex) {
-        if (listState.firstVisibleItemIndex <= 2) newBelow = 0
+    val density = LocalDensity.current
+    LaunchedEffect(listState, conversation.id) {
+        val showAfter = with(density) { 260.dp.toPx() }
+        snapshotFlow {
+            listState.layoutInfo to listState.firstVisibleItemScrollOffset
+        }.collect { (layout, offset) ->
+            val first = layout.visibleItemsInfo.firstOrNull() ?: return@collect
+            // In the reversed list index 0 is the newest row. Stay hidden near
+            // the bottom; require a deliberate climb before showing the
+            // control, and hide it again well before it starts jittering.
+            val index = first.index
+            val near = index <= 1
+            if (near) {
+                if (showJump) showJump = false
+                if (newBelow != 0) newBelow = 0
+                return@collect
+            }
+            val offsetPx = listState.firstVisibleItemScrollOffset
+            val far = index >= 4 || (index >= 2 && offsetPx >= showAfter)
+            if (!showJump && far) showJump = true
+        }
     }
     var lastSeenMessage by remember(conversation.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(conversation.id, messages.lastOrNull()?.id) {
@@ -370,23 +400,26 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         model.prefetchImages(messages)
         val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
         val first = lastSeenMessage == null
-        val nearBottom = listState.firstVisibleItemIndex <= 2
+        val nearBottom = listState.firstVisibleItemIndex <= 1
         val latestIsMine = messages.lastOrNull()?.senderId == model.me
         lastSeenMessage = latest
         // Sending always brings the new bubble into view. Incoming messages
         // follow only when the reader is already near the newest row.
         if (first) {
             newBelow = 0
+            showJump = false
             listState.scrollToItem(0)
         } else if (nearBottom || latestIsMine) {
             newBelow = 0
+            showJump = false
             listState.animateScrollToItem(0)
         } else {
             newBelow += 1
+            // A new message is concrete proof there is something newer below.
+            if (listState.firstVisibleItemIndex >= 2) showJump = true
         }
     }
 
-    val density = LocalDensity.current
     Column(
         Modifier
             .fillMaxSize()
@@ -423,6 +456,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(VeilPanel.copy(alpha = 0.82f))
+                .dismissKeyboardOnTap(focusManager)
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -443,8 +477,17 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             IconButton(onClick = { showDmSearch = true }) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search this DM", tint = VeilMuted)
             }
-            IconButton(enabled = !callBusy, onClick = { confirmCallMode = "audio" }) {
-                Icon(Icons.Outlined.Call, contentDescription = "Voice call", tint = if (callBusy) VeilMuted else VeilMint)
+            IconButton(
+                enabled = callActive || !callBusy,
+                onClick = {
+                    if (callActive) model.endCall() else confirmCallMode = "audio"
+                },
+            ) {
+                Icon(
+                    if (callActive) Icons.Filled.CallEnd else Icons.Outlined.Call,
+                    contentDescription = if (callActive) "End call" else "Voice call",
+                    tint = if (callActive) VeilDanger else VeilMuted,
+                )
             }
             IconButton(enabled = !callBusy, onClick = { confirmCallMode = "video" }) {
                 Icon(Icons.Outlined.Videocam, contentDescription = "Video call", tint = VeilMuted)
@@ -478,7 +521,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().dismissKeyboardOnTap(focusManager)) {
             // reverseLayout puts index 0 at the bottom, so a chat opens exactly
             // at its newest message with no visible jump or loading flash.
             LazyColumn(
@@ -509,13 +552,26 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     }
                 }
             }
-            if (listState.firstVisibleItemIndex > 2) {
+            val jumpProgress by animateFloatAsState(
+                targetValue = if (showJump) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "jump-to-latest-visibility",
+            )
+            if (jumpProgress > 0.01f) {
                 Box(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 10.dp)
+                        .graphicsLayer {
+                            alpha = jumpProgress
+                            scaleX = 0.86f + 0.14f * jumpProgress
+                            scaleY = 0.86f + 0.14f * jumpProgress
+                        },
                 ) {
                     SmallFloatingActionButton(
                         onClick = {
                             newBelow = 0
+                            showJump = false
                             scope.launch { listState.animateScrollToItem(0) }
                         },
                         containerColor = VeilViolet,
@@ -704,6 +760,33 @@ private fun TypingIndicator(peer: User?) {
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text("• • •", color = VeilMuted, fontSize = 10.sp, letterSpacing = 1.sp)
+        }
+    }
+}
+
+/**
+ * Watches taps in the initial pointer pass without consuming them. The tapped
+ * row, link, attachment or button still receives its own event; only the
+ * keyboard focus is cleared when the gesture was a tap rather than a scroll.
+ */
+private fun Modifier.dismissKeyboardOnTap(focusManager: FocusManager): Modifier = pointerInput(focusManager) {
+    awaitPointerEventScope {
+        while (true) {
+            val downEvent = awaitPointerEvent(PointerEventPass.Initial)
+            val down = downEvent.changes.firstOrNull { it.pressed } ?: continue
+            val origin = down.position
+            var moved = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if ((change.position - origin).getDistance() > viewConfiguration.touchSlop) {
+                    moved = true
+                }
+                if (!change.pressed) {
+                    if (!moved) focusManager.clearFocus()
+                    break
+                }
+            }
         }
     }
 }

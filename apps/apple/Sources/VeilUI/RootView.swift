@@ -37,20 +37,21 @@ public struct RootView: View {
         }
     }
 
-    /// One chime per genuine join transition. The set is updated even while
-    /// ringing so the same person does not chime again when answering, but a
-    /// person leaving and later rejoining does.
+    /// One chime per genuine join transition. Existing participants are seeded
+    /// when a room first appears (or is restored after a relaunch), so a
+    /// refresh can never replay the chime for someone who was already there.
     private func evaluateJoinSound() {
         guard let call = model.activeCall else {
             knownJoined = []
             soundCallId = nil
             return
         }
+        let joined = Set(call.participants.filter { $0.state == "joined" }.map(\.userId))
         if soundCallId != call.id {
             soundCallId = call.id
-            knownJoined = []
+            knownJoined = joined
+            return
         }
-        let joined = Set(call.participants.filter { $0.state == "joined" }.map(\.userId))
         let newcomers = joined.subtracting(knownJoined)
         knownJoined = joined
         guard call.status == "active", !newcomers.isEmpty else { return }

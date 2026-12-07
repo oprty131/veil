@@ -49,12 +49,13 @@ type PublishedTrack struct {
 }
 
 type Peer struct {
-	id     string
-	room   *Room
-	srv    *Server
-	pub    *webrtc.PeerConnection
-	sub    *webrtc.PeerConnection
-	closed atomic.Bool
+	id      string
+	session string
+	room    *Room
+	srv     *Server
+	pub     *webrtc.PeerConnection
+	sub     *webrtc.PeerConnection
+	closed  atomic.Bool
 
 	trackMu   sync.Mutex
 	subTracks map[string]*webrtc.RTPSender
@@ -142,6 +143,7 @@ type signalRequest struct {
 type signalData struct {
 	Type      string                   `json:"type"`
 	PC        string                   `json:"pc"`
+	Session   string                   `json:"session,omitempty"`
 	SDP       string                   `json:"sdp"`
 	Candidate *webrtc.ICECandidateInit `json:"candidate,omitempty"`
 }
@@ -181,11 +183,17 @@ func (s *Server) handleSignal(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePeerSignal(callID, userID string, data signalData) error {
 	switch data.Type {
 	case "join":
-		return s.join(callID, userID)
+		return s.join(callID, userID, data.Session)
 	case "leave":
 		if room := s.rooms.get(callID); room != nil {
 			if p := room.getPeer(userID); p != nil {
-				p.close()
+				// A leave is scoped to one client connection. Ending a call and
+				// immediately starting another used to reuse the room, so the
+				// delayed leave from the old connection could close the peer
+				// that had just joined. Ignore it unless it is the same session.
+				if data.Session == "" || p.session == "" || data.Session == p.session {
+					p.close()
+				}
 			}
 		}
 		return nil
@@ -198,26 +206,36 @@ func (s *Server) handlePeerSignal(callID, userID string, data signalData) error 
 		if p == nil {
 			return errors.New("participant is not joined")
 		}
+		if data.Session != "" && p.session != "" && data.Session != p.session {
+			return errors.New("stale call session")
+		}
 		return p.handleSignal(data)
 	default:
 		return fmt.Errorf("unknown signal type %q", data.Type)
 	}
 }
 
-func (s *Server) join(callID, userID string) error {
+func (s *Server) join(callID, userID, session string) error {
 	room := s.rooms.getOrCreate(callID)
 	// A mobile client can reconnect after an ICE failure without leaving the
 	// backend call. Replace its stale peer instead of returning early: the old
 	// path replied with no `joined` signal, so the client waited until its
 	// join timeout even though the SFU still held a dead peer connection.
-	if existing := room.getPeer(userID); existing != nil {
-		existing.close()
-	}
+	//
+	// Add the replacement before closing the old peer. Closing the only peer
+	// in a room removes that room from the manager, so the old order created a
+	// new peer inside an orphaned room and every subsequent offer was rejected
+	// with "call is not active" — the second call appeared stuck Connecting.
+	existing := room.getPeer(userID)
 	p, err := s.newPeer(room, userID)
 	if err != nil {
 		return err
 	}
+	p.session = session
 	room.addPeer(p)
+	if existing != nil {
+		existing.close()
+	}
 
 	// The subscriber PC is server-offered. Add tracks that already exist.
 	for _, t := range room.snapshotTracks() {
@@ -476,6 +494,9 @@ func (p *Peer) close() {
 }
 
 func (p *Peer) notify(data any) {
+	if message, ok := data.(map[string]any); ok && p.session != "" {
+		message["session"] = p.session
+	}
 	p.srv.notify(p.room.id, p.id, data)
 }
 

@@ -128,6 +128,7 @@ struct ComposerView: View {
                         .foregroundStyle(VeilTheme.text)
                         .lineLimit(1...6)
                         .focused($focused)
+                        .accessibilityIdentifier("message-composer")
                         .onSubmit { send() }
                         .onChange(of: model.draft) { value in
                             if !value.isEmpty { model.notifyTyping() }

@@ -70,6 +70,14 @@ public final class AppModel: ObservableObject {
     /// Calls the user dismissed locally. Late `call.ring`/`call.state` frames
     /// must not put the call screen back after a hang-up or decline.
     private var dismissedCallIds = Set<String>()
+    /// Highest call-state version seen per room. A delayed `call.state` frame
+    /// from before a rejoin must not close or overwrite the newer room state.
+    private var callVersions: [String: Int] = [:]
+    /// Serializes server-side call mutations (start/accept/decline/end). The UI
+    /// clears immediately, but a new REST call.start must not race an in-flight
+    /// call.end for a room the server may still consider open.
+    private var callTransitionBusy = false
+    private var callTransitionWaiters: [CheckedContinuation<Void, Never>] = []
     @Published public private(set) var incomingCall: CallSummary?
     @Published public private(set) var callStatus = "idle"
     @Published public private(set) var callError: String?
@@ -1170,6 +1178,42 @@ public final class AppModel: ObservableObject {
         await startCall(mode: "audio")
     }
 
+    /// Enter the single call-mutation lane. Permissions and media setup happen
+    /// outside it so opening Settings or connecting cannot block hanging up.
+    private func beginCallMutation() async {
+        if !callTransitionBusy {
+            callTransitionBusy = true
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            callTransitionWaiters.append(continuation)
+        }
+    }
+
+    private func endCallMutation() {
+        if callTransitionWaiters.isEmpty {
+            callTransitionBusy = false
+        } else {
+            callTransitionWaiters.removeFirst().resume()
+        }
+    }
+
+    private func recordCallVersion(_ call: CallSummary) {
+        guard let version = call.version else { return }
+        callVersions[call.id] = max(callVersions[call.id] ?? -1, version)
+    }
+
+    /// Returns false for a frame produced before a newer state for this room.
+    /// Equal versions are still applied so a retried fetch can refresh fields
+    /// that changed in the same transaction.
+    private func acceptsCallState(_ call: CallSummary) -> Bool {
+        guard let version = call.version else { return true }
+        let known = callVersions[call.id] ?? -1
+        guard version >= known else { return false }
+        callVersions[call.id] = version
+        return true
+    }
+
     private static func ensureMicrophonePermission() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return true
@@ -1215,28 +1259,34 @@ public final class AppModel: ObservableObject {
         reconnectAttempts = 0
         callMinimized = false
         callStatus = "starting"
+        await beginCallMutation()
+        let call: CallSummary
         do {
-            let call = try await core.sendDecodable(CallSummary.self, command: "call.start", [
+            call = try await core.sendDecodable(CallSummary.self, command: "call.start", [
                 "conversationId": conversation.id,
                 "mode": mode,
             ])
-            dismissedCallIds.remove(call.id)
-            activeCall = call
-            incomingCall = nil
-            micEnabled = true
-            cameraEnabled = mode == "video"
-            screenSharing = false
-            #if os(iOS)
-            CallKitManager.shared.startOutgoing(
-                callId: call.id,
-                handle: conversation.displayTitle(me: me),
-                video: mode == "video"
-            )
-            #endif
-            await connect(call, core: core)
         } catch {
+            endCallMutation()
             failCall(error.localizedDescription)
+            return
         }
+        endCallMutation()
+        recordCallVersion(call)
+        dismissedCallIds.remove(call.id)
+        activeCall = call
+        incomingCall = nil
+        micEnabled = true
+        cameraEnabled = mode == "video"
+        screenSharing = false
+        #if os(iOS)
+        CallKitManager.shared.startOutgoing(
+            callId: call.id,
+            handle: conversation.displayTitle(me: me),
+            video: mode == "video"
+        )
+        #endif
+        await connect(call, core: core)
     }
 
     public func acceptCall() async {
@@ -1254,18 +1304,24 @@ public final class AppModel: ObservableObject {
         reconnectAttempts = 0
         callMinimized = false
         callStatus = "connecting"
+        await beginCallMutation()
+        let accepted: CallSummary
         do {
-            let accepted = try await core.sendDecodable(CallSummary.self, command: "call.accept", ["id": call.id])
-            dismissedCallIds.remove(call.id)
-            incomingCall = nil
-            activeCall = accepted
-            micEnabled = true
-            cameraEnabled = accepted.mode == "video"
-            screenSharing = false
-            await connect(accepted, core: core)
+            accepted = try await core.sendDecodable(CallSummary.self, command: "call.accept", ["id": call.id])
         } catch {
+            endCallMutation()
             failCall(error.localizedDescription)
+            return
         }
+        endCallMutation()
+        recordCallVersion(accepted)
+        dismissedCallIds.remove(call.id)
+        incomingCall = nil
+        activeCall = accepted
+        micEnabled = true
+        cameraEnabled = accepted.mode == "video"
+        screenSharing = false
+        await connect(accepted, core: core)
     }
 
     public func declineCall() async {
@@ -1278,7 +1334,11 @@ public final class AppModel: ObservableObject {
         #if os(iOS)
         CallKitManager.shared.end(callId: call.id)
         #endif
-        if let core { _ = try? await core.send("call.reject", ["id": call.id]) }
+        if let core {
+            await beginCallMutation()
+            _ = try? await core.send("call.reject", ["id": call.id])
+            endCallMutation()
+        }
     }
 
     public func endCall() async {
@@ -1297,6 +1357,7 @@ public final class AppModel: ObservableObject {
         micEnabled = true
         cameraEnabled = false
         screenSharing = false
+        await beginCallMutation()
         await callController.disconnect(notifyServer: true)
         #if os(iOS)
         if let call { CallKitManager.shared.end(callId: call.id) }
@@ -1304,6 +1365,7 @@ public final class AppModel: ObservableObject {
         // `call.end` is per-participant on the server now: the other side keeps
         // the room while they are still connected.
         if let core, let call { _ = try? await core.send("call.end", ["id": call.id]) }
+        endCallMutation()
     }
 
     private func connect(_ call: CallSummary, core: VeilCoreClient) async {
@@ -1582,6 +1644,7 @@ public final class AppModel: ObservableObject {
         reconnectAttempts = 0
         callRefreshFailures = 0
         dismissedCallIds.removeAll()
+        callVersions.removeAll()
         callMinimized = false
         activeCall = nil
         incomingCall = nil
@@ -1619,6 +1682,7 @@ public final class AppModel: ObservableObject {
             return state == "joined" || (call.status == "ringing" && call.initiatorId == me)
         }) else { return }
         guard !dismissedCallIds.contains(call.id) else { return }
+        recordCallVersion(call)
         if call.status == "ringing", call.initiatorId != me {
             presentIncoming(call)
             return
@@ -1690,6 +1754,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func applyCallState(_ call: CallSummary) {
+        guard acceptsCallState(call) else { return }
         guard !dismissedCallIds.contains(call.id) else { return }
         let mineState = call.participants.first(where: { $0.userId == me })?.state
         // A missed invitation only stops this device ringing. It must never

@@ -18,6 +18,7 @@ type CallRow = {
   provider: "sfu" | "mesh";
   status: CallDto["status"];
   room_name: string | null;
+  version: string | number;
   created_at: Date;
   started_at: Date | null;
   ended_at: Date | null;
@@ -48,6 +49,7 @@ function callDto(row: CallRow): CallDto {
     mode: row.mode,
     provider: row.provider,
     status: row.status,
+    version: Number(row.version ?? 0),
     participants: parts.map((p) => ({ userId: p.user_id, state: p.state })),
     roomName: row.room_name,
     startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
@@ -156,8 +158,13 @@ export async function startCall(userId: string, conversationId: string, mode: "a
   if (!created) throw new Error("failed to create call");
 
   invalidateCallRouting(created.id);
-  return callDto({
+  // Read the row back so the inserted participant trigger's version is
+  // included. Returning the raw CTE row would give every new call version 0,
+  // which lets a later frame win over a genuinely newer one.
+  const fresh = await fetchCall(created.id);
+  return callDto(fresh ?? {
     ...created,
+    version: 0,
     participants: members.map((member) => ({ user_id: member, state: member === userId ? "joined" : "invited" })),
   });
 }

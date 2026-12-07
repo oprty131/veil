@@ -488,12 +488,14 @@ test("calls: start, accept, SFU signaling, end", async () => {
 
   const call = await api("/v1/calls", { token: alice.accessToken, body: { conversationId: conv.id, mode: "video" } });
   assert.equal(call.status, "ringing");
+  assert.ok(call.version > 0, "new calls start with a positive state version");
   assert.ok(["sfu", "mesh"].includes(call.provider));
   if (call.provider === "sfu") assert.ok(call.roomName);
   else assert.equal(call.roomName, null);
 
   const accepted = await api("/v1/calls/" + call.id + "/accept", { method: "POST", token: bob.accessToken });
   assert.equal(accepted.status, "active");
+  assert.ok(accepted.version > call.version, "accept advances the call version");
   assert.ok(accepted.startedAt);
 
   assert.equal(accepted.participants.length, 2);
@@ -534,6 +536,7 @@ test("calls: start, accept, SFU signaling, end", async () => {
   // side of the room, and no call log is written until the last person leaves.
   const aliceLeft = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
   assert.equal(aliceLeft.status, "active", "one participant leaving keeps the call open");
+  assert.ok(aliceLeft.version > accepted.version, "leaving advances the call version");
   assert.equal(
     aliceLeft.participants.find((p: any) => p.userId === alice.user.id)?.state,
     "left",
@@ -555,6 +558,7 @@ test("calls: start, accept, SFU signaling, end", async () => {
   });
   assert.equal(rejoined.id, call.id, "starting again rejoins the open room");
   assert.equal(rejoined.status, "active");
+  assert.ok(rejoined.version > aliceLeft.version, "rejoining advances the call version");
   assert.equal(
     rejoined.participants.find((p: any) => p.userId === alice.user.id)?.state,
     "joined",
@@ -564,10 +568,31 @@ test("calls: start, accept, SFU signaling, end", async () => {
 
   const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: bob.accessToken });
   assert.equal(ended.status, "ended");
+  assert.ok(ended.version > leftAgain.version, "the final hang-up advances the version");
   const history = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
   const callLog = history.messages.find((m: any) => m.type === "call" && m.body.callId === call.id);
   assert.ok(callLog, "ending a call leaves a call log message");
   assert.match(callLog.body.text, /^Call Ended · /);
+
+  // A new call after a completed call must be a fresh room, not a stale
+  // participant row from the previous session.
+  const next = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  assert.notEqual(next.id, call.id, "a finished call is not reused");
+  assert.equal(next.status, "ringing");
+  assert.equal(
+    next.participants.find((p: any) => p.userId === alice.user.id)?.state,
+    "joined",
+    "the new caller is joined in the new room",
+  );
+  assert.equal(
+    next.participants.find((p: any) => p.userId === bob.user.id)?.state,
+    "invited",
+    "the other participant is invited again",
+  );
+  await api("/v1/calls/" + next.id + "/end", { method: "POST", token: alice.accessToken });
 
   const ice = await api("/v1/calls/ice", { token: alice.accessToken });
   assert.ok(Array.isArray(ice.iceServers));
