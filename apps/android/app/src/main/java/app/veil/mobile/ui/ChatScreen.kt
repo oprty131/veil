@@ -378,10 +378,13 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val title = conversation.displayTitle(model.me)
     val localCall = model.activeCall?.takeIf { it.conversationId == conversation.id }
     val ongoing = model.ongoingCall(conversation.id)
+    val ongoingIsAudio = ongoing?.mode == "audio"
+    val ongoingIsVideo = ongoing?.mode == "video"
     val peerInCall = peer?.id?.let { model.isUserInCall(it) } == true
     val callBusy = model.activeCall != null || model.incomingCall != null || model.callStatus != "idle"
     val callActive = localCall != null
     val remoteCallActive = ongoing != null && !callActive
+    val liveCall = ongoing ?: localCall
     LaunchedEffect(model.activeCall?.id, model.incomingCall?.id, ongoing?.id) {
         if (model.activeCall != null || model.incomingCall != null || ongoing != null) confirmCallMode = null
     }
@@ -542,11 +545,11 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search this DM", tint = VeilMuted)
             }
             IconButton(
-                enabled = callActive || remoteCallActive || !callBusy,
+                enabled = callActive || ongoingIsAudio || (!callBusy && ongoing == null),
                 onClick = {
                     when {
                         callActive -> model.endCall()
-                        ongoing != null -> requestCall(ongoing.mode, forceApp = true)
+                        ongoingIsAudio -> requestCall("audio", forceApp = true)
                         else -> confirmCallMode = "audio"
                     }
                 },
@@ -557,7 +560,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                         .clip(CircleShape)
                         .background(
                             if (callActive) VeilDanger
-                            else if (remoteCallActive) VeilMint.copy(alpha = 0.18f)
+                            else if (ongoingIsAudio) VeilMint.copy(alpha = 0.18f)
                             else Color.Transparent,
                         ),
                     contentAlignment = Alignment.Center,
@@ -566,24 +569,24 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                         if (callActive) Icons.Filled.CallEnd else Icons.Outlined.Call,
                         contentDescription = when {
                             callActive -> "End call"
-                            remoteCallActive -> "Join ongoing call"
+                            ongoingIsAudio -> "Join ongoing audio call"
                             else -> "Voice call"
                         },
-                        tint = if (callActive) Color.White else if (remoteCallActive) VeilMint else VeilMuted,
+                        tint = if (callActive) Color.White else if (ongoingIsAudio) VeilMint else VeilMuted,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
             IconButton(
-                enabled = remoteCallActive || (!callActive && !callBusy),
+                enabled = ongoingIsVideo || (!callActive && !callBusy && ongoing == null),
                 onClick = {
-                    if (ongoing != null) requestCall(ongoing.mode, forceApp = true) else confirmCallMode = "video"
+                    if (ongoingIsVideo) requestCall("video", forceApp = true) else confirmCallMode = "video"
                 },
             ) {
                 Icon(
                     Icons.Outlined.Videocam,
-                    contentDescription = if (remoteCallActive) "Join ongoing call" else "Video call",
-                    tint = if (remoteCallActive) VeilMint else VeilMuted,
+                    contentDescription = if (ongoingIsVideo) "Join ongoing video call" else "Video call",
+                    tint = if (ongoingIsVideo) VeilMint else VeilMuted,
                 )
             }
         }
@@ -625,18 +628,15 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
-                if (!callActive && ongoing != null) {
-                    item(key = "remote-call-status") {
-                        RemoteOngoingCallCard(
-                            call = ongoing,
-                            peer = peer,
-                            onJoin = { requestCall(ongoing.mode, forceApp = true) },
-                        )
-                    }
-                }
-                model.activeCall?.takeIf { it.conversationId == conversation.id }?.let { active ->
+                liveCall?.let { active ->
                     item(key = "call-status") {
-                        OngoingCallCard(model, conversation, active)
+                        OngoingCallCard(
+                            model = model,
+                            conversation = conversation,
+                            call = active,
+                            onRestore = { model.callMinimized = false },
+                            onJoin = { requestCall(active.mode, forceApp = true) },
+                        )
                     }
                 }
                 if (model.typingIds.contains(conversation.id)) {
@@ -739,25 +739,13 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
 }
 
 @Composable
-private fun RemoteOngoingCallCard(call: Call, peer: User?, onJoin: () -> Unit) {
-    val state = peer?.let { user -> call.participants.firstOrNull { it.userId == user.id }?.state }
-    val detail = when (state) {
-        "joined" -> "${peer?.displayName ?: "They"} is in the call"
-        "invited" -> "Waiting for ${peer?.displayName ?: "them"} to join"
-        else -> if (call.mode == "video") "Video call in progress" else "Voice call in progress"
-    }
-    CallEventCard(
-        title = "Call ongoing",
-        subtitle = "$detail · Tap to join",
-        video = call.mode == "video",
-        peer = peer,
-        live = true,
-        onClick = onJoin,
-    )
-}
-
-@Composable
-private fun OngoingCallCard(model: AppModel, conversation: Conversation, call: Call) {
+private fun OngoingCallCard(
+    model: AppModel,
+    conversation: Conversation,
+    call: Call,
+    onRestore: () -> Unit,
+    onJoin: () -> Unit,
+) {
     var now by remember(call.id) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(call.id) {
         while (true) {
@@ -772,11 +760,16 @@ private fun OngoingCallCard(model: AppModel, conversation: Conversation, call: C
     val clock = "%d:%02d".format(elapsed / 60, elapsed % 60)
     val peer = conversation.peer(model.me)
     val state = peer?.let { p -> call.participants.firstOrNull { it.userId == p.id }?.state }
-    val detail = when {
-        model.callStatus == "reconnecting" -> "$clock · Reconnecting…"
-        state == "invited" -> "$clock · Waiting for ${peer?.displayName ?: "them"}"
-        state == "joined" -> "$clock · Tap to return"
-        else -> "$clock · You're alone"
+    val local = model.activeCall?.id == call.id
+    val detail = if (local) {
+        when {
+            model.callStatus == "reconnecting" -> "$clock · Reconnecting…"
+            state == "invited" -> "$clock · Waiting for ${peer?.displayName ?: "them"}"
+            state == "joined" -> "$clock · Tap to return"
+            else -> "$clock · You're alone"
+        }
+    } else {
+        if (state == "joined") "$clock · In progress · Tap to join" else "$clock · Tap to join"
     }
     CallEventCard(
         title = "Call ongoing",
@@ -784,7 +777,7 @@ private fun OngoingCallCard(model: AppModel, conversation: Conversation, call: C
         video = call.mode == "video",
         peer = peer,
         live = true,
-        onClick = { model.callMinimized = false },
+        onClick = if (local) onRestore else onJoin,
     )
 }
 

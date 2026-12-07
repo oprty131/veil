@@ -172,11 +172,15 @@ export async function startCall(userId: string, conversationId: string, mode: "a
 }
 
 export async function activeCalls(userId: string): Promise<CallDto[]> {
+  // Every member of the conversation can see that a room is live, even if
+  // they declined or missed the invitation. This is the same audience that
+  // receives the durable Call Ended log, so the live "Call ongoing" card is
+  // not limited to the people currently carrying the media session.
   const rows = await q<CallRow>(
     CALL_SELECT +
       "where c.status in ('ringing','active') and exists (" +
-      "  select 1 from call_participants p where p.call_id = c.id and p.user_id = $1 " +
-      "  and p.state in ('joined','invited')" +
+      "  select 1 from conversation_members m where m.conversation_id = c.conversation_id" +
+      "  and m.user_id = $1" +
       ") order by c.created_at desc limit 5",
     [userId],
   );

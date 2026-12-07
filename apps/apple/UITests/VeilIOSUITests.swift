@@ -62,6 +62,24 @@ final class VeilIOSUITests: XCTestCase {
                        "left-edge swipe did not return to the conversation list")
     }
 
+
+    func testOngoingCallVisibleWithoutJoining() {
+        let app = XCUIApplication()
+        app.launchEnvironment["VEIL_UITEST"] = "1"
+        app.launchEnvironment["VEIL_UITEST_CALL_REMOTE"] = "1"
+        app.launch()
+        openConversation(app)
+
+        let card = app.descendants(matching: .any)["active-call-status"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8), "live call card missing for a member who is not in the call")
+        XCTAssertTrue(app.staticTexts["Call ongoing"].exists)
+        let voice = app.buttons["call-voice-button"]
+        XCTAssertEqual(voice.label, "Join ongoing audio call")
+        let video = app.buttons["call-video-button"]
+        XCTAssertFalse(video.isEnabled, "video button must not turn into a join control for an audio call")
+        XCTAssertEqual(video.label, "Video call")
+    }
+
     func testDirectionalReplyGesturesWithoutLeavingTheChat() {
         let app = launch()
         openConversation(app)

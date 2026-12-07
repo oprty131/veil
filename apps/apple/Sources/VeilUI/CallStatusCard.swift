@@ -87,18 +87,27 @@ struct ActiveCallStatusRow: View {
         guard let peer else { return nil }
         return call.participants.first(where: { $0.userId == peer.id })?.state
     }
+    private var local: Bool { model.activeCall?.id == call.id }
     private var detail: String {
         let clock = Self.clock(elapsed)
-        if model.callStatus == "reconnecting" {
-            return "\(clock) · Reconnecting…"
+        if local {
+            if model.callStatus == "reconnecting" {
+                return "\(clock) · Reconnecting…"
+            }
+            switch peerState {
+            case "joined":
+                return "\(clock) · Tap to return"
+            case "invited":
+                return "\(clock) · Waiting for \(peer?.displayName ?? "them")"
+            default:
+                return "\(clock) · You're alone"
+            }
         }
         switch peerState {
         case "joined":
-            return "\(clock) · Tap to return"
-        case "invited":
-            return "\(clock) · Waiting for \(peer?.displayName ?? "them")"
+            return "\(clock) · In progress · Tap to join"
         default:
-            return "\(clock) · You're alone"
+            return "\(clock) · Tap to join"
         }
     }
 
@@ -110,10 +119,15 @@ struct ActiveCallStatusRow: View {
             peer: peer,
             live: true
         ) {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                model.callMinimized = false
+            if local {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    model.callMinimized = false
+                }
+            } else {
+                Task { await model.startCall(mode: call.mode, forceVeil: true) }
             }
         }
+        .accessibilityIdentifier("active-call-status")
         .onReceive(ticker) { now = $0 }
     }
 

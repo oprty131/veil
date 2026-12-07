@@ -758,6 +758,70 @@ test("calls: start, accept, SFU signaling, end", async () => {
   );
 });
 
+test("calls: ongoing state reaches every device and every conversation member", async () => {
+  const alice = await api("/v1/auth/login", {
+    body: { username: prefix + "_alice", password: "password-123", device: device("iPhone5") },
+  });
+  const aliceSecond = await api("/v1/auth/login", {
+    body: { username: prefix + "_alice", password: "password-123", device: device("iPad5") },
+  });
+  const bob = await api("/v1/auth/login", {
+    body: { username: prefix + "_bob", password: "password-123", device: device("Pixel5") },
+  });
+  const conv = (await api("/v1/conversations", { token: alice.accessToken }))
+    .find((c: any) => c.kind === "direct");
+
+  const secondFrames: any[] = [];
+  const secondWs = new WebSocket(base.replace("http", "ws") + "/v1/ws?token=" + aliceSecond.accessToken);
+  secondWs.on("message", (raw) => secondFrames.push(JSON.parse(raw.toString())));
+  await once(secondWs, "open");
+  await waitFor(() => secondFrames.some((f) => f.t === "ready"), 5000, "second device ready");
+
+  const call = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  await waitFor(
+    () => secondFrames.some((f) => f.t === "call.state" && f.call.id === call.id && f.call.status === "ringing"),
+    5000,
+    "call.state on the caller's second device",
+  );
+
+  const secondActive = await api("/v1/calls/active", { token: aliceSecond.accessToken });
+  assert.ok(secondActive.some((c: any) => c.id === call.id), "the second device sees the live room");
+
+  const joined = await api("/v1/calls", {
+    token: aliceSecond.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  assert.equal(joined.id, call.id, "the second device joins the existing room instead of creating one");
+
+  const rejected = await api("/v1/calls/" + call.id + "/reject", {
+    method: "POST",
+    token: bob.accessToken,
+  });
+  assert.equal(rejected.status, "active", "a decline leaves the room live for everyone else");
+  const bobActive = await api("/v1/calls/active", { token: bob.accessToken });
+  assert.ok(
+    bobActive.some((c: any) => c.id === call.id),
+    "a member who declined can still see the ongoing call card",
+  );
+
+  const ended = await api("/v1/calls/" + call.id + "/end", {
+    method: "POST",
+    token: alice.accessToken,
+  });
+  assert.equal(ended.status, "ended");
+  await waitFor(
+    () => secondFrames.some((f) => f.t === "call.state" && f.call.id === call.id && f.call.status === "ended"),
+    5000,
+    "ended state on the caller's second device",
+  );
+  const bobAfter = await api("/v1/calls/active", { token: bob.accessToken });
+  assert.equal(bobAfter.some((c: any) => c.id === call.id), false, "the live card disappears at the real end");
+  secondWs.close();
+});
+
 test("archive: messages move to Telegram and hydrate transparently", async () => {
   const { q, one } = await import("../src/db/index.js");
   const { archiveConversation, archiveStats } = await import("../src/services/archive.js");

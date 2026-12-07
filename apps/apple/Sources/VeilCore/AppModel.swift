@@ -346,6 +346,27 @@ public final class AppModel: ObservableObject {
                 callStatus = "failed"
                 callError = "Network has failed. Please check your connection."
             }
+        } else if environment["VEIL_UITEST_CALL_REMOTE"] == "1" {
+            let callStart = Date().addingTimeInterval(-4)
+            ongoingCalls["uitest-conversation"] = CallSummary(
+                id: "uitest-remote-call",
+                conversationId: "uitest-conversation",
+                initiatorId: peer.id,
+                mode: "audio",
+                provider: "sfu",
+                status: "active",
+                participants: [
+                    CallSummary.Participant(userId: meUser.id, state: "left"),
+                    CallSummary.Participant(userId: peer.id, state: "joined"),
+                ],
+                roomName: nil,
+                startedAt: formatter.string(from: callStart),
+                endedAt: nil,
+                createdAt: formatter.string(from: callStart)
+            )
+            activeCall = nil
+            incomingCall = nil
+            callStatus = "idle"
         }
     }
     #endif
@@ -1550,7 +1571,6 @@ public final class AppModel: ObservableObject {
     public func disconnectForAppClose() {
         let call = activeCall
         if let call { dismissedCallIds.insert(call.id) }
-        if let call { forgetOngoingCall(call) }
         if screenSharing { stopScreenShare() }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -1576,7 +1596,6 @@ public final class AppModel: ObservableObject {
     public func endCall() async {
         let call = activeCall
         if let call { dismissedCallIds.insert(call.id) }
-        if let call { forgetOngoingCall(call) }
         if screenSharing { stopScreenShare() }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -2041,14 +2060,17 @@ public final class AppModel: ObservableObject {
 
     private func applyCallState(_ call: CallSummary) {
         guard acceptsCallState(call) else { return }
-        guard !dismissedCallIds.contains(call.id) else { return }
         let mineState = call.participants.first(where: { $0.userId == me })?.state
+        // Track the live room before applying the local-dismissal guard. The
+        // "Call ongoing" card must remain visible to a member who declined,
+        // left, or ended on this device while somebody else is still in it.
         if call.status == "ringing" || call.status == "active" {
             rememberOngoing(call)
         } else if call.status == "ended" || call.status == "declined" ||
                     call.status == "missed" || call.status == "cancelled" {
             forgetOngoingCall(call)
         }
+        guard !dismissedCallIds.contains(call.id) else { return }
         // A missed invitation only stops this device ringing. It must never
         // clear the caller's active session or produce a Call Ended event.
         if mineState == "missed" {

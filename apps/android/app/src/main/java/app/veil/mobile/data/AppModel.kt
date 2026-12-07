@@ -1619,9 +1619,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyCallState(call: Call) {
         if (!acceptsCallState(call)) return
-        if (call.id in ignoredCallIds) return
         val myId = me ?: return
         val mineState = call.participants.firstOrNull { it.userId == myId }?.state
+        // The live-room card is for everyone in the conversation, including
+        // someone who declined or hung up on this device while the other
+        // person is still connected. Track it before the local dismiss guard.
         if (call.status == "ringing" || call.status == "active") {
             rememberOngoing(call)
         } else if (call.status == "ended" || call.status == "declined" ||
@@ -1629,6 +1631,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         ) {
             forgetOngoing(call)
         }
+        if (call.id in ignoredCallIds) return
         if (mineState == "missed") {
             if (incomingCall?.id == call.id) {
                 incomingTimeoutJob?.cancel()
@@ -2021,10 +2024,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         callReconnectJob = null
         callReconnectAttempts = 0
         maybePlayJoinSound(null)
-        activeCall?.let { call ->
-            cancelCallNotification(call.id)
-            forgetOngoing(call)
-        }
+        activeCall?.let { cancelCallNotification(it.id) }
         incomingCall?.let { cancelCallNotification(it.id) }
         CallService.stop(getApplication())
         callManager?.disconnect(notifyServer)
