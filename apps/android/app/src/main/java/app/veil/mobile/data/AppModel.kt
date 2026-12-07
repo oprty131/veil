@@ -518,6 +518,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun setAppForeground(active: Boolean) {
         appForeground = active
         updatePresence()
+        if (active) selectedId?.let { id -> viewModelScope.launch { markRead(id) } }
     }
 
     private fun updatePresence() {

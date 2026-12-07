@@ -384,7 +384,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 performancePicker(
                     title: "Call and video quality",
-                    detail: "Camera resolution, frame rate and bitrate",
+                    detail: "Capture changes apply on the next call; bitrate updates live",
                     selection: $callQuality
                 )
                 performancePicker(

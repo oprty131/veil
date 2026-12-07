@@ -63,7 +63,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var activeCall: CallSummary?
     @Published public var callMinimized = false
     @Published public var inAppBanner: InAppBanner?
-    public var isAppActive = true
+    /// Starts false so a background notification reply process cannot claim
+    /// foreground presence before the UI actually appears.
+    public var isAppActive = false
     private var presenceHeartbeat: Task<Void, Never>?
     private var presenceState: String?
     private var bannerTask: Task<Void, Never>?
@@ -398,6 +400,9 @@ public final class AppModel: ObservableObject {
     public func setAppActive(_ active: Bool) {
         isAppActive = active
         updatePresence()
+        if active, let selectedId {
+            Task { await markRead(selectedId) }
+        }
     }
 
     private func updatePresence() {

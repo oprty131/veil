@@ -409,7 +409,7 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             PerformanceRow("Screen-sharing quality", qualityTitle(model.screenQuality)) { perfPicker = "screen" }
             PerformanceRow("Performance preference", modeTitle(model.performanceMode)) { perfPicker = "mode" }
             Text(
-                "Balanced is recommended. Lower settings reduce heat and battery use on older phones; higher settings use more bandwidth when the network allows it.",
+                "Balanced is recommended. Bitrate changes apply live; capture resolution changes take effect on the next call or screen share.",
                 color = VeilMuted.copy(alpha = 0.72f),
                 fontSize = 9.sp,
                 lineHeight = 13.sp,

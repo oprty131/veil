@@ -185,8 +185,8 @@ struct InAppBannerView: View {
                 .stroke(Color.white.opacity(0.06), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .offset(y: dragY)
-            .rotationEffect(.degrees(Double(dragY / 30)), anchor: .top)
-            .opacity(1 - min(abs(dragY) / 220, 0.7))
+            .rotationEffect(.degrees(Double(dragY / 30.0)), anchor: .top)
+            .opacity(1 - min(abs(dragY) / 220.0, 0.7))
             .animation(dragging ? .linear(duration: 0.04) : .spring(response: 0.34, dampingFraction: 0.82), value: dragY)
             .onTapGesture {
                 if !dragging, abs(dragY) < 3 { model.openInAppBanner() }
