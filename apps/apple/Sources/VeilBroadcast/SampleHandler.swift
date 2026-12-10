@@ -32,6 +32,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var remoteDescriptionSet = false
     private var started = false
     private var failed = false
+    private var stopped = false
 
     private var frameBusy = false
     private var lastFrameTime: CFTimeInterval = 0
@@ -390,7 +391,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: - Teardown
 
     private func stopEverything() {
-        if !failed, started {
+        // Even a failed share must tell the SFU to drop this publisher. The old
+        // `!failed` guard meant a late failure left the other participant
+        // staring at a frozen screen after the broadcast had died.
+        if started, !stopped {
+            stopped = true
             sendSignal(["type": "media-state", "screen": false])
             sendSignal(["type": "leave"])
         }

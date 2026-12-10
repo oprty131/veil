@@ -4,6 +4,8 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { parse } from "../errors.js";
 import { appendScreenEvent, screenSessionForPeer } from "../services/screenShare.js";
+import { markMediaJoined } from "../services/calls.js";
+import { memberIds } from "../services/conversations.js";
 import type { Hub } from "../realtime/hub.js";
 
 const SfuEvent = z.object({
@@ -28,6 +30,19 @@ export function registerInternalRoutes(app: FastifyInstance, deps: { hub: Hub })
     const input = parse(SfuEvent, req.body);
     if (JSON.stringify(input.data).length > 128 * 1024) {
       return reply.status(400).send({ error: { code: "bad_request", message: "Signal payload too large" } });
+    }
+    // The media server has accepted this peer's publisher connection. Reconcile
+    // the backend participant row from that fact before relaying anything, so
+    // both clients receive the same joined-participant list.
+    if (input.data.type === "sfu-joined") {
+      const userId = input.userId.split(":")[0];
+      const call = await markMediaJoined(input.callId, userId).catch(() => null);
+      if (call) {
+        const ids = await memberIds(call.conversationId).catch(() => []);
+        if (ids.length) await deps.hub.deliver(ids, { t: "call.state", call }).catch(() => undefined);
+        await deps.hub.notifyCallPresence(userId).catch(() => undefined);
+      }
+      return reply.status(204).send();
     }
     // Signals for the Broadcast Upload Extension are stored on its
     // short-lived session instead of a WebSocket, because App Groups are not

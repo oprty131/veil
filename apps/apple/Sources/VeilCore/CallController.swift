@@ -20,6 +20,9 @@ public final class CallController {
     public private(set) var hasRemoteAudio = false
     public private(set) var remoteScreenSharing = false
     public private(set) var localCameraTrack: LKRTCVideoTrack?
+    /// True once the publisher ICE connection is established. Used to avoid
+    /// rebuilding a perfectly healthy call.
+    public var isMediaConnected: Bool { mediaConnected }
 
     private weak var model: AppModel?
     private var factory: LKRTCPeerConnectionFactory?
@@ -52,7 +55,8 @@ public final class CallController {
     /// Incremented for every connection teardown. Old peer callbacks must never
     /// change the status of a newly rebuilt call.
     private var epoch = 0
-    private var iceGraceTask: Task<Void, Never>?
+    private var pubIceGraceTask: Task<Void, Never>?
+    private var subIceGraceTask: Task<Void, Never>?
     private var lastIceState: [String: LKRTCIceConnectionState] = [:]
     private var remoteAudioTrackIds = Set<String>()
     /// Pion may rewrite forwarded track ids; media-state marks the next new
@@ -298,8 +302,10 @@ public final class CallController {
     public func disconnect(notifyServer: Bool = false) async {
         epoch += 1
         lastIceState.removeAll()
-        iceGraceTask?.cancel()
-        iceGraceTask = nil
+        pubIceGraceTask?.cancel()
+        pubIceGraceTask = nil
+        subIceGraceTask?.cancel()
+        subIceGraceTask = nil
         joinTimeout?.cancel()
         joinTimeout = nil
         connectTimeout?.cancel()
@@ -617,35 +623,59 @@ public final class CallController {
                 mediaConnected = true
                 connectTimeout?.cancel()
                 connectTimeout = nil
-                iceGraceTask?.cancel()
-                iceGraceTask = nil
+                pubIceGraceTask?.cancel()
+                pubIceGraceTask = nil
                 model?.updateCallStatus("connected")
+            } else {
+                subIceGraceTask?.cancel()
+                subIceGraceTask = nil
             }
         case .disconnected:
-            guard kind == "pub" else { return }
-            model?.updateCallStatus("reconnecting")
-            scheduleIceGrace(kind: kind)
+            // ICE frequently reports a transient `disconnected` during a
+            // healthy call (network switch, renegotiation, a bundle change).
+            // Do not flip the whole call to "Reconnecting" on that signal:
+            // wait for the grace window and only rebuild if it did not recover.
+            if kind == "pub" {
+                scheduleIceGrace(kind: kind, delay: 6)
+            } else {
+                scheduleIceGrace(kind: kind, delay: 8)
+            }
         case .failed:
-            // Pion closes a failed peer. Rebuild both connections while keeping
-            // the server-side participant alive so the other side stays in the
-            // room and a reconnect is possible without a new call.
-            model?.handleCallConnectionFailure("The media connection dropped. Reconnecting…")
-            scheduleIceGrace(kind: kind, delay: 0.4)
+            // A failed peer will not recover on its own. Give it a short grace
+            // so a simultaneous state callback does not start two rebuilds.
+            scheduleIceGrace(kind: kind, delay: kind == "pub" ? 1.2 : 6)
         default:
             break
         }
     }
 
-    private func scheduleIceGrace(kind: String, delay: Double = 4) {
-        iceGraceTask?.cancel()
+    private func scheduleIceGrace(kind: String, delay: Double) {
         let expectedEpoch = epoch
-        iceGraceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard let self, !Task.isCancelled, self.epoch == expectedEpoch, self.callId != nil else { return }
-            let state = self.lastIceState[kind]
-            guard state == .disconnected || state == .failed else { return }
-            self.model?.handleCallConnectionFailure("The media connection dropped. Reconnecting…")
-            await self.disconnect()
+        if kind == "pub" {
+            pubIceGraceTask?.cancel()
+            pubIceGraceTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, !Task.isCancelled, self.epoch == expectedEpoch,
+                      self.callId != nil else { return }
+                let state = self.lastIceState[kind]
+                guard state == .disconnected || state == .failed else { return }
+                self.model?.handleCallConnectionFailure("The media connection dropped.")
+                await self.disconnect()
+            }
+        } else {
+            subIceGraceTask?.cancel()
+            subIceGraceTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, !Task.isCancelled, self.epoch == expectedEpoch,
+                      self.callId != nil else { return }
+                let state = self.lastIceState[kind]
+                guard state == .disconnected || state == .failed else { return }
+                // The subscriber carries the remote peer's audio/video. If it
+                // cannot recover, rebuild both connections; keep the call
+                // status stable until this grace has actually expired.
+                self.model?.handleCallConnectionFailure("The media connection dropped.")
+                await self.disconnect()
+            }
         }
     }
 }

@@ -85,30 +85,30 @@ struct ActiveCallStatusRow: View {
     }
     private var peerState: String? {
         guard let peer else { return nil }
-        return call.participants.first(where: { $0.userId == peer.id })?.state
+        let rows = call.participants.filter { $0.userId != model.me }
+        if rows.contains(where: { $0.state == "joined" }) { return "joined" }
+        if let mine = rows.first(where: { $0.userId == peer.id })?.state { return mine }
+        return rows.first?.state
     }
     private var local: Bool { model.activeCall?.id == call.id }
     private var detail: String {
         let clock = Self.clock(elapsed)
         if local {
-            if model.callStatus == "reconnecting" {
-                return "\(clock) · Reconnecting…"
+            if model.callStatus == "reconnecting" || model.callStatus == "connecting" || model.callStatus == "starting" {
+                return "\(clock) · Connecting…"
             }
             switch peerState {
             case "joined":
-                return "\(clock) · Tap to return"
+                return "\(clock) · In progress"
             case "invited":
                 return "\(clock) · Waiting for \(peer?.displayName ?? "them")"
             default:
                 return "\(clock) · You're alone"
             }
         }
-        switch peerState {
-        case "joined":
-            return "\(clock) · In progress · Tap to join"
-        default:
-            return "\(clock) · Tap to join"
-        }
+        // A live room is informational here. Joining is the Call button's job;
+        // there is no "Tap to join" step and no separate Connect screen.
+        return "\(clock) · Ongoing Call"
     }
 
     var body: some View {
@@ -117,16 +117,13 @@ struct ActiveCallStatusRow: View {
             subtitle: detail,
             video: call.mode == "video",
             peer: peer,
-            live: true
-        ) {
-            if local {
+            live: true,
+            onTap: local ? {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     model.callMinimized = false
                 }
-            } else {
-                Task { await model.startCall(mode: call.mode, forceVeil: true) }
-            }
-        }
+            } : nil
+        )
         .accessibilityIdentifier("active-call-status")
         .onReceive(ticker) { now = $0 }
     }

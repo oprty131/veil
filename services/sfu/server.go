@@ -275,6 +275,11 @@ func (s *Server) join(callID, userID, session string) error {
 		}
 	}
 	p.notify(map[string]any{"type": "joined", "callId": callID, "peerId": userID})
+	// Tell the API that this participant's media connection is actually up.
+	// Participant state is then server-authoritative: the other side sees a
+	// joined peer even if a REST accept/join response was lost, and it never
+	// falsely reports "you're alone" while both media sessions are connected.
+	go s.notify(callID, userID, map[string]any{"type": "sfu-joined"})
 	return nil
 }
 

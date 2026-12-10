@@ -217,6 +217,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var callReconnectJob: Job? = null
     private var pendingCallEnd: Job? = null
     private var callReconnectAttempts = 0
+    private var reconnectInFlight = false
     private var soundCallId: String? = null
     private var knownJoinedCallUsers: Set<String> = emptySet()
     val callEglContext: EglBase.Context? get() = callManager?.eglContext
@@ -400,18 +401,25 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         conversations = sort(result.conversations)
         phase = Phase.Ready
         syncRealtimeService()
+        // Prefer the token Firebase reports now. Re-registering the cached
+        // value unconditionally could overwrite a fresh token with one from a
+        // previous install; the server then rejected it as invalid and every
+        // push failed. The cache is only a fallback when token acquisition
+        // itself fails.
+        val cachedPushToken = settings.getString("push.token", null)
         runCatching {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 if (task.isSuccessful) {
                     registerPushToken(task.result)
                 } else {
                     updatePushStatus("FCM unavailable: " + (task.exception?.message ?: "unknown error"))
+                    cachedPushToken?.let(::registerPushToken)
                 }
             }
         }.onFailure {
             updatePushStatus("FCM unavailable: " + messageOf(it))
+            cachedPushToken?.let(::registerPushToken)
         }
-        settings.getString("push.token", null)?.let(::registerPushToken)
         settings.getString("push.relay", null)?.let { registerPushToken(it, relay = true) }
         if (selectedId == null) {
             conversations.firstOrNull()?.let {
@@ -1406,6 +1414,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (!notifyMessages || !canNotify()) return
         // The app is open: use the in-app UI, not a system notification.
         if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
+        val marker = "notified." + message.id
+        if (settings.getBoolean(marker, false)) return
         val app = getApplication<Application>()
         ensureChannel(if (notifySound) "messages-v2" else "messages-v2-silent", "Messages", notifySound)
         val conversation = conversations.firstOrNull { it.id == message.conversationId }
@@ -1473,6 +1483,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // first message ever produced a heads-up banner and dismissing it made
         // later messages appear to stop.
         notificationManager()?.notify(("msg-" + message.id).hashCode(), notification)
+        settings.edit().putBoolean(marker, true).apply()
     }
 
     /**
@@ -1643,6 +1654,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun scheduleCallReconnect() {
         if (activeCall == null || callReconnectJob != null) return
+        if (callStatus == "connected" && callManager?.mediaConnected == true) {
+            callReconnectAttempts = 0
+            return
+        }
         if (callReconnectAttempts >= 3) {
             callStatus = "failed"
             callError = "Network has failed. Please check your connection."
@@ -1661,6 +1676,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun reconnectCall() {
         val local = activeCall ?: return
+        if (reconnectInFlight) return
+        // A retry timer that fired after a successful recovery must not tear
+        // down a healthy media session.
+        if (callStatus == "connected" && callManager?.mediaConnected == true) {
+            callReconnectJob?.cancel()
+            callReconnectJob = null
+            callReconnectAttempts = 0
+            return
+        }
+        reconnectInFlight = true
         viewModelScope.launch {
             try {
                 callStatus = "reconnecting"
@@ -1694,6 +1719,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
                 }
+                if (activeCall == null) return@launch
                 val callId = activeCall?.id ?: local.id
                 val mode = activeCall?.mode ?: local.mode
                 val servers = iceServersFor(callId)
@@ -1706,6 +1732,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 callError = messageOf(failure)
                 callStatus = "reconnecting"
                 scheduleCallReconnect()
+            } finally {
+                reconnectInFlight = false
             }
         }
     }
@@ -2235,6 +2263,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             "message.new", "message.ack" -> decode<MessageFrame>(data)?.message?.let { message ->
                 insert(message)
                 if (message.senderId != me && message.type != "call" && message.deletedAt == null) {
+                    // The socket still delivers while the process is alive.
+                    // Posting here is what makes notifications work in the
+                    // background even if FCM delivery is delayed or unavailable.
+                    notifyIncoming(message)
                     showInAppBanner(message)
                 }
             }

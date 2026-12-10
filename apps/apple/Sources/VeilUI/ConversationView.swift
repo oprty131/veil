@@ -161,10 +161,13 @@ struct ConversationView: View {
             } label: {
                 Image(systemName: inAnyCall ? "phone.down.fill" : "phone.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(inAnyCall ? .white : VeilTheme.muted)
+                    .foregroundStyle(inAnyCall ? .white
+                                     : (ongoingIsAudio ? VeilTheme.mint : VeilTheme.muted))
                     .frame(width: 30, height: 30)
                     .background(
-                        inAnyCall ? VeilTheme.danger : VeilTheme.elevated.opacity(0.65),
+                        inAnyCall ? VeilTheme.danger
+                            : (ongoingIsAudio ? VeilTheme.mint.opacity(0.18)
+                                              : VeilTheme.elevated.opacity(0.65)),
                         in: Circle()
                     )
             }
@@ -183,9 +186,12 @@ struct ConversationView: View {
             } label: {
                 Image(systemName: ongoingIsVideo ? "video.fill" : "video")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(VeilTheme.muted)
+                    .foregroundStyle(ongoingIsVideo ? VeilTheme.mint : VeilTheme.muted)
                     .frame(width: 30, height: 30)
-                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
+                    .background(
+                        ongoingIsVideo ? VeilTheme.mint.opacity(0.18) : VeilTheme.elevated.opacity(0.65),
+                        in: Circle()
+                    )
             }
             .buttonStyle(.plain)
             .disabled(inAnyCall || model.incomingCall != nil ||
@@ -243,9 +249,7 @@ struct ConversationView: View {
                             onRequestDelete: { deleteTarget = message },
                             receiptStatus: message.id == lastOutgoingId
                                 ? model.receiptStatus(conversation: conversation, message: message)
-                                : nil,
-                            isGroupStart: isGroupStart(at: index),
-                            isGroupEnd: isGroupEnd(at: index)
+                                : nil
                         )
                         .id(message.id)
                     }
@@ -436,30 +440,6 @@ struct ConversationView: View {
         guard let da = VeilFormat.date(a.createdAt), let db = VeilFormat.date(b.createdAt) else { return false }
         return Calendar.current.isDate(da, inSameDayAs: db)
     }
-
-    /// Messages from one sender form a visual group while they are close in
-    /// time and no system/call event interrupts them. Grouping drives avatars,
-    /// names, footer timestamps, and spacing, so the list is not a stack of
-    /// identical full rows.
-    private func isGroupStart(at index: Int) -> Bool {
-        guard index > 0 else { return true }
-        return !sameGroup(messages[index - 1], messages[index])
-    }
-
-    private func isGroupEnd(at index: Int) -> Bool {
-        guard index + 1 < messages.count else { return true }
-        return !sameGroup(messages[index], messages[index + 1])
-    }
-
-    private func sameGroup(_ a: Message, _ b: Message) -> Bool {
-        guard a.type != "call", b.type != "call",
-              a.senderId != nil, a.senderId == b.senderId,
-              sameDay(a, b),
-              let first = VeilFormat.date(a.createdAt),
-              let second = VeilFormat.date(b.createdAt) else { return false }
-        return abs(second.timeIntervalSince(first)) <= 300
-    }
-
 
 }
 

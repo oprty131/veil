@@ -6,14 +6,9 @@ import UIKit
 
 #if os(iOS)
 /// Deliberately light, one-shot feedback. `prepare()` is called immediately
-/// before impact so the first send does not feel delayed.
+/// before impact so the cue arrives with the gesture, not a frame later.
+/// Sending a normal message is silent and has no haptic/sound cue.
 enum InteractionHaptics {
-    static func messageSent() {
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.65)
-    }
-
     static func replyActivated() {
         let generator = UIImpactFeedbackGenerator(style: .rigid)
         generator.prepare()

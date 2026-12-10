@@ -73,6 +73,14 @@ final class VeilIOSUITests: XCTestCase {
         let card = app.descendants(matching: .any)["active-call-status"]
         XCTAssertTrue(card.waitForExistence(timeout: 8), "live call card missing for a member who is not in the call")
         XCTAssertTrue(app.staticTexts["Call ongoing"].exists)
+        let ongoing = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "Ongoing Call")
+        ).firstMatch
+        XCTAssertTrue(ongoing.waitForExistence(timeout: 4), "live card did not show Ongoing Call")
+        XCTAssertFalse(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Tap to join")).firstMatch.exists,
+            "a live call must not ask the user to tap to join"
+        )
         let voice = app.buttons["call-voice-button"]
         XCTAssertEqual(voice.label, "Join ongoing audio call")
         let video = app.buttons["call-video-button"]

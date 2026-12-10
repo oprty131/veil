@@ -54,6 +54,12 @@ class VeilMessagingService : FirebaseMessagingService() {
         val title = data["title"] ?: message.notification?.title ?: "Veil"
         val body = data["body"] ?: message.notification?.body ?: "New message"
         val conversationId = data["conversationId"].orEmpty()
+        val messageId = data["messageId"].orEmpty()
+        // The live socket also posts a local notification when the process is
+        // alive. FCM may deliver the same message moments later; the marker
+        // prevents a duplicate banner while still allowing the next message to
+        // alert normally.
+        if (messageId.isNotBlank() && settings.getBoolean("notified.$messageId", false)) return
         val launch = Intent(this, MainActivity::class.java)
             .putExtra("conversationId", conversationId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -63,7 +69,6 @@ class VeilMessagingService : FirebaseMessagingService() {
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val messageId = data["messageId"].orEmpty()
         val id = if (messageId.isNotBlank()) {
             ("msg-" + messageId).hashCode()
         } else {
@@ -102,5 +107,8 @@ class VeilMessagingService : FirebaseMessagingService() {
             .setDefaults(if (sound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
         manager.notify(id, notification)
+        if (messageId.isNotBlank()) {
+            settings.edit().putBoolean("notified.$messageId", true).apply()
+        }
     }
 }

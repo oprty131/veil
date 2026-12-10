@@ -590,7 +590,13 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(if (callActive) VeilDanger else Color.Transparent),
+                        .background(
+                            when {
+                                callActive -> VeilDanger
+                                ongoingIsAudio -> VeilMint.copy(alpha = 0.16f)
+                                else -> Color.Transparent
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -600,7 +606,11 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                             ongoingIsAudio -> "Join ongoing audio call"
                             else -> "Voice call"
                         },
-                        tint = if (callActive) Color.White else VeilMuted,
+                        tint = when {
+                            callActive -> Color.White
+                            ongoingIsAudio -> VeilMint
+                            else -> VeilMuted
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -614,7 +624,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 Icon(
                     Icons.Outlined.Videocam,
                     contentDescription = if (ongoingIsVideo) "Join ongoing video call" else "Video call",
-                    tint = VeilMuted,
+                    tint = if (ongoingIsVideo) VeilMint else VeilMuted,
                 )
             }
         }
@@ -663,7 +673,6 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                             conversation = conversation,
                             call = active,
                             onRestore = { model.callMinimized = false },
-                            onJoin = { requestCall(active.mode, forceApp = true) },
                         )
                     }
                 }
@@ -773,7 +782,6 @@ private fun OngoingCallCard(
     conversation: Conversation,
     call: Call,
     onRestore: () -> Unit,
-    onJoin: () -> Unit,
 ) {
     var now by remember(call.id) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(call.id) {
@@ -788,17 +796,24 @@ private fun OngoingCallCard(
     val elapsed = ((now - start) / 1000).coerceAtLeast(0)
     val clock = "%d:%02d".format(elapsed / 60, elapsed % 60)
     val peer = conversation.peer(model.me)
-    val state = peer?.let { p -> call.participants.firstOrNull { it.userId == p.id }?.state }
+    val state = if (call.participants.any { it.userId != model.me && it.state == "joined" }) {
+        "joined"
+    } else {
+        peer?.let { p -> call.participants.firstOrNull { it.userId == p.id }?.state }
+    }
     val local = model.activeCall?.id == call.id
     val detail = if (local) {
         when {
-            model.callStatus == "reconnecting" -> "$clock · Reconnecting…"
+            model.callStatus == "reconnecting" || model.callStatus == "connecting" ||
+                model.callStatus == "starting" -> "$clock · Connecting…"
             state == "invited" -> "$clock · Waiting for ${peer?.displayName ?: "them"}"
-            state == "joined" -> "$clock · Tap to return"
+            state == "joined" -> "$clock · In progress"
             else -> "$clock · You're alone"
         }
     } else {
-        if (state == "joined") "$clock · In progress · Tap to join" else "$clock · Tap to join"
+        // Informational only: the green Call button is the way to join.
+        // There is no "Tap to join" prompt or separate Connect screen.
+        "$clock · Ongoing Call"
     }
     CallEventCard(
         title = "Call ongoing",
@@ -806,7 +821,7 @@ private fun OngoingCallCard(
         video = call.mode == "video",
         peer = peer,
         live = true,
-        onClick = if (local) onRestore else onJoin,
+        onClick = if (local) onRestore else null,
     )
 }
 

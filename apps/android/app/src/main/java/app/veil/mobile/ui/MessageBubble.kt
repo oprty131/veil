@@ -308,7 +308,7 @@ fun MessageBubble(
     val mediaOnly = message.attachments.isNotEmpty() && text == null && caption == null
     var swipe by remember(message.id) { mutableStateOf(0f) }
     var swipeDragging by remember(message.id) { mutableStateOf(false) }
-    var swipeArmed by remember(message.id) { mutableStateOf(false) }
+    var swipeCuePlayed by remember(message.id) { mutableStateOf(false) }
     val replyDirection = if (mine) -1f else 1f
     val swipeOffset by androidx.compose.animation.core.animateFloatAsState(
         targetValue = swipe * replyDirection,
@@ -371,19 +371,19 @@ fun MessageBubble(
                     detectHorizontalDragGestures(
                         onDragStart = {
                             swipeDragging = true
-                            swipeArmed = false
+                            swipeCuePlayed = false
                         },
                         onDragEnd = {
                             if (swipe >= swipeTrigger) {
                                 model.reply(message)
                             }
                             swipeDragging = false
-                            swipeArmed = false
+                            swipeCuePlayed = false
                             swipe = 0f
                         },
                         onDragCancel = {
                             swipeDragging = false
-                            swipeArmed = false
+                            swipeCuePlayed = false
                             swipe = 0f
                         },
                     ) { change, amount ->
@@ -393,13 +393,14 @@ fun MessageBubble(
                         if (next > 0f) {
                             swipe = next
                             if (next >= swipeTrigger) {
-                                if (!swipeArmed) {
-                                    swipeArmed = true
+                                // Exactly one cue per gesture: crossing the
+                                // threshold repeatedly while wobbling must not
+                                // stack the same sound.
+                                if (!swipeCuePlayed) {
+                                    swipeCuePlayed = true
                                     runCatching { SoundEffects.replyActivated(context) }
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
-                            } else if (next < swipeTrigger - 8f) {
-                                swipeArmed = false
                             }
                             change.consume()
                         }

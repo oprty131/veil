@@ -291,7 +291,9 @@ private fun CallStage(
     var elapsed by remember(call?.id) { mutableStateOf(0L) }
     val myId = model.me
     val remote = call?.participants?.firstOrNull { it.userId != myId }
-    val remoteJoined = remote?.state == "joined"
+    // "Joined" means at least one other participant is actually connected,
+    // not merely that the first participant row happens to be invited/left.
+    val remoteJoined = call?.participants?.any { it.userId != myId && it.state == "joined" } == true
     val remoteMediaJoined = remoteJoined && (tracks.isNotEmpty() || model.hasRemoteAudio())
     val participantCount = call?.participants?.count { it.state == "joined" }
         ?.takeIf { it > 0 }
@@ -775,22 +777,40 @@ private fun CallStageLayout(
                         )
                     }
                 }
-                if (callStatus == "reconnecting" || callStatus == "failed") {
+                if (callStatus == "reconnecting") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.5.dp,
+                            color = DiscordMuted,
+                        )
+                        Text(
+                            "Connecting…",
+                            color = DiscordMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                if (callStatus == "failed") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 3.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (callStatus == "failed") Color(0xFFF23F43).copy(alpha = 0.14f)
-                                else Color(0xFF5865F2).copy(alpha = 0.14f),
-                            )
+                            .background(Color(0xFFF23F43).copy(alpha = 0.14f))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            callError ?: "Reconnecting…",
-                            color = if (callStatus == "failed") Color(0xFFFF9AA6) else DiscordMuted,
+                            callError ?: "The call could not connect.",
+                            color = Color(0xFFFF9AA6),
                             fontSize = 10.sp,
                             maxLines = 2,
                             modifier = Modifier.weight(1f),

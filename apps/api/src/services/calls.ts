@@ -322,6 +322,36 @@ export async function rejoinCall(callId: string, userId: string): Promise<CallDt
   return getCall(callId, userId);
 }
 
+/**
+ * The SFU reports a peer only after its media connection has actually been
+ * established. Promote that participant row to `joined` and publish the new
+ * authoritative call state. This is the final reconciliation step that keeps
+ * "You're alone" from appearing when both peers are connected: the media
+ * server, not a client's local optimistic state, says who is in the room.
+ */
+export async function markMediaJoined(callId: string, userId: string): Promise<CallDto | null> {
+  const row = await fetchCall(callId);
+  if (!row) return null;
+  if (row.status !== "ringing" && row.status !== "active") return null;
+  const mine = (row.participants ?? []).find((p) => p.user_id === userId);
+  if (!mine) return null;
+  if (mine.state !== "joined") {
+    await q(
+      "update call_participants set state = 'joined', left_at = null, " +
+        "joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2",
+      [callId, userId],
+    );
+    await q(
+      "update calls set status = 'active', started_at = coalesce(started_at, created_at), " +
+        "dormant_until = null, ended_at = null where id = $1 and status in ('ringing','active')",
+      [callId],
+    );
+    invalidateCallRouting(callId);
+  }
+  const fresh = await fetchCall(callId);
+  return fresh ? callDto(fresh) : null;
+}
+
 export async function rejectCall(
   callId: string,
   userId: string,

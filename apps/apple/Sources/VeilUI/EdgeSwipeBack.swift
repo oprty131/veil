@@ -45,15 +45,25 @@ struct EdgeSwipeBack: UIViewRepresentable {
 
 #if os(iOS)
 
-/// Attaches the edge gesture to the window, so the message ScrollView cannot
-/// win the gesture race. Place this as a zero-size background while a DM is open.
+/// Attaches the interactive back gesture to the window, so the message
+/// ScrollView cannot win the gesture race. The view tracks the drag in real
+/// time; the conversation shell follows the finger and decides on release
+/// whether the swipe actually leaves the DM.
 struct WindowEdgeBack: UIViewRepresentable {
-    let onBack: () -> Void
+    /// Called continuously with the horizontal drag distance from the edge.
+    let onChanged: (CGFloat) -> Void
+    /// Called once on release. Parameters: distance, horizontal velocity,
+    /// cancelled.
+    let onEnded: (CGFloat, CGFloat, Bool) -> Void
 
     final class EdgeView: UIView, UIGestureRecognizerDelegate {
-        var onBack: (() -> Void)?
+        var onChanged: ((CGFloat) -> Void)?
+        var onEnded: ((CGFloat, CGFloat, Bool) -> Void)?
         private var pan: UIPanGestureRecognizer?
         private var startX: CGFloat = 0
+        private var tracking = false
+        private var failed = false
+        private let edgeZone: CGFloat = 22
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -63,8 +73,10 @@ struct WindowEdgeBack: UIViewRepresentable {
                 let gesture = UIPanGestureRecognizer(target: self, action: #selector(self.handle(_:)))
                 gesture.maximumNumberOfTouches = 1
                 // Window-level so the message ScrollView cannot win the touch
-                // race. A plain pan works for both physical edge swipes and the
-                // simulator/UI-test drag that starts just inside the edge.
+                // race. Simultaneous recognition keeps vertical scrolling and
+                // row reply gestures working; this recognizer simply declines
+                // to track anything that is not an edge-originated horizontal
+                // drag.
                 gesture.cancelsTouchesInView = false
                 gesture.delegate = self
                 window.addGestureRecognizer(gesture)
@@ -82,16 +94,45 @@ struct WindowEdgeBack: UIViewRepresentable {
         @objc private func handle(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             let point = gesture.location(in: view)
-            if gesture.state == .began {
-                startX = point.x
-                return
-            }
-            guard gesture.state == .ended else { return }
             let translation = gesture.translation(in: view)
-            // A shallow rightward swipe that began inside the left edge zone.
-            if startX <= 64, translation.x > 42, abs(translation.y) < 180 {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                onBack?()
+            switch gesture.state {
+            case .began:
+                startX = point.x
+                tracking = false
+                failed = false
+            case .changed:
+                guard !failed else { return }
+                if !tracking {
+                    guard startX <= edgeZone else {
+                        failed = true
+                        return
+                    }
+                    let dx = translation.x
+                    let dy = abs(translation.y)
+                    // Lock to the dominant axis after a small slop. A vertical
+                    // scroll or a leftward drag never becomes a back swipe.
+                    if dx > 8, dx > dy * 1.15 {
+                        tracking = true
+                    } else if dy > 12 || dx < -8 {
+                        failed = true
+                        return
+                    } else {
+                        return
+                    }
+                }
+                onChanged?(max(0, translation.x))
+            case .ended, .cancelled, .failed:
+                if tracking {
+                    onEnded?(
+                        max(0, translation.x),
+                        gesture.velocity(in: view).x,
+                        gesture.state != .ended
+                    )
+                }
+                tracking = false
+                failed = false
+            default:
+                break
             }
         }
 
@@ -104,13 +145,16 @@ struct WindowEdgeBack: UIViewRepresentable {
         let view = EdgeView()
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
-        view.onBack = onBack
+        view.onChanged = onChanged
+        view.onEnded = onEnded
         return view
     }
 
     func updateUIView(_ view: EdgeView, context: Context) {
-        view.onBack = onBack
+        view.onChanged = onChanged
+        view.onEnded = onEnded
     }
 }
 
 #endif
+

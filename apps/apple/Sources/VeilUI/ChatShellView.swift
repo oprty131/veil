@@ -11,6 +11,7 @@ struct ChatShellView: View {
     @State private var showSettings = false
     @State private var backOffset: CGFloat = 0
     @State private var closingConversation = false
+    @State private var screenWidth: CGFloat = 0
 
     var body: some View {
         Group {
@@ -18,24 +19,40 @@ struct ChatShellView: View {
             // A plain conditional swap is more reliable than a hidden-toolbar
             // NavigationStack: some DMs could leave the stack stuck so the back
             // button stopped responding until the app was relaunched.
-            ZStack {
-                SidebarView(
-                    onSearch: { showSearch = true },
-                    onSettings: { showSettings = true }
-                )
-                .opacity(model.selectedConversation == nil ? 1 : 0)
-                .allowsHitTesting(model.selectedConversation == nil)
+            GeometryReader { proxy in
+                let width = max(1, proxy.size.width)
+                let reveal = model.selectedConversation == nil
+                    ? 1.0
+                    : Double(min(1, backOffset / max(1, width * 0.42)))
+                ZStack {
+                    SidebarView(
+                        onSearch: { showSearch = true },
+                        onSettings: { showSettings = true }
+                    )
+                    .opacity(reveal)
+                    .allowsHitTesting(model.selectedConversation == nil)
 
-                if let conversation = model.selectedConversation {
-                    ConversationView(conversation: conversation)
-                        .id(conversation.id)
-                        .offset(x: backOffset)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    if let conversation = model.selectedConversation {
+                        ConversationView(conversation: conversation)
+                            .id(conversation.id)
+                            .offset(x: backOffset)
+                            .transition(.move(edge: .trailing))
+                    }
                 }
-            }
-            .background {
-                if model.selectedConversation != nil {
-                    WindowEdgeBack { leaveConversation() }
+                .onAppear { screenWidth = width }
+                .onChange(of: proxy.size) { size in screenWidth = max(1, size.width) }
+                .background {
+                    if model.selectedConversation != nil {
+                        WindowEdgeBack(
+                            onChanged: { dx in
+                                guard !closingConversation else { return }
+                                backOffset = min(max(0, dx), max(1, screenWidth))
+                            },
+                            onEnded: { dx, velocity, cancelled in
+                                finishSwipe(distance: dx, velocity: velocity, cancelled: cancelled)
+                            }
+                        )
+                    }
                 }
             }
             .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.selectedId)
@@ -86,15 +103,36 @@ struct ChatShellView: View {
         }
     }
 
+    /// The visual card follows the finger while the gesture is live. Only a
+    /// deliberate horizontal edge pull — or a fast flick that already covered
+    /// real distance — may leave the DM. Anything else springs back.
+    private func finishSwipe(distance: CGFloat, velocity: CGFloat, cancelled: Bool) {
+        guard !closingConversation else { return }
+        let width = max(1, screenWidth)
+        let committed = !cancelled && (distance > width * 0.32 ||
+                                       (velocity > 650 && distance > 56))
+        if committed {
+            leaveConversation()
+        } else {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                backOffset = 0
+            }
+        }
+    }
+
     private func leaveConversation() {
         guard !closingConversation else { return }
         closingConversation = true
         let closingId = model.selectedId
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) {
-            backOffset = 420
+        let target = max(1, screenWidth)
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.92)) {
+            backOffset = target
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 170_000_000)
+            try? await Task.sleep(nanoseconds: 160_000_000)
             if model.selectedId == closingId { model.closeConversation() }
             backOffset = 0
             closingConversation = false

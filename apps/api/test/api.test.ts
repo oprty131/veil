@@ -795,6 +795,62 @@ test("calls: start, accept, SFU signaling, end", async () => {
   );
 });
 
+test("calls: SFU media join reconciles the participant list", async () => {
+  const { config } = await import("../src/config.js");
+  const alice = await api("/v1/auth/login", {
+    body: { username: prefix + "_alice", password: "password-123", device: device("iPhone-media") },
+  });
+  const bob = await api("/v1/auth/login", {
+    body: { username: prefix + "_bob", password: "password-123", device: device("Pixel-media") },
+  });
+  const conv = (await api("/v1/conversations", { token: alice.accessToken }))
+    .find((c: any) => c.kind === "direct");
+  const call = await api("/v1/calls", {
+    token: alice.accessToken,
+    body: { conversationId: conv.id, mode: "audio" },
+  });
+  assert.equal(
+    call.participants.find((p: any) => p.userId === bob.user.id)?.state,
+    "invited",
+  );
+  // Simulate the SFU reporting Bob's publisher connection up before (or
+  // instead of) a REST accept. This is the path that used to leave the caller
+  // showing "You're alone in this call" while both media sessions were live.
+  const internal = await fetch(base + "/internal/sfu/event", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-veil-sfu-secret": config.sfu.callbackSecret,
+    },
+    body: JSON.stringify({
+      callId: call.id,
+      userId: bob.user.id,
+      data: { type: "sfu-joined" },
+    }),
+  });
+  assert.equal(internal.status, 204);
+  const reconciled = await api("/v1/calls/" + call.id, { token: alice.accessToken });
+  assert.equal(reconciled.status, "active", "a media join activates the room");
+  assert.equal(
+    reconciled.participants.find((p: any) => p.userId === bob.user.id)?.state,
+    "joined",
+    "the SFU join callback marks the participant joined",
+  );
+  assert.equal(
+    reconciled.participants.filter((p: any) => p.state === "joined").length,
+    2,
+    "both participants are joined in the same server room",
+  );
+  const presence = await api("/v1/calls/presence", { token: bob.accessToken });
+  assert.ok(
+    presence.some((p: any) => p.userId === alice.user.id && p.callId === call.id),
+    "the caller's live call is visible to the peer",
+  );
+  await api("/v1/calls/" + call.id + "/end", { method: "POST", token: alice.accessToken });
+  const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: bob.accessToken });
+  assert.equal(ended.status, "ended");
+});
+
 test("calls: ongoing state reaches every device and every conversation member", async () => {
   const alice = await api("/v1/auth/login", {
     body: { username: prefix + "_alice", password: "password-123", device: device("iPhone5") },

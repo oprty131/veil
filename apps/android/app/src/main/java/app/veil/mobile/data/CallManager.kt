@@ -112,8 +112,11 @@ class CallManager(
     private var sub: PeerConnection? = null
     private var joined = false
     @Volatile private var connected = false
+    @Volatile private var subConnected = false
     private var joinTimeout: Job? = null
     private var connectTimeout: Job? = null
+    private var pubGraceJob: Job? = null
+    private var subGraceJob: Job? = null
     private var videoMode = false
     private var iceServers: List<PeerConnection.IceServer> = emptyList()
     @Volatile private var pubRemoteSet = false
@@ -130,6 +133,8 @@ class CallManager(
         private set
     val eglContext: EglBase.Context? get() = eglBase?.eglBaseContext
     val currentCallId: String? get() = callId
+    /** True while the publisher's ICE connection is healthy. */
+    val mediaConnected: Boolean get() = connected
 
     fun connect(
         id: String,
@@ -146,6 +151,7 @@ class CallManager(
         this.iceServers = iceServers
         joined = false
         connected = false
+        subConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         synchronized(pendingCandidates) { pendingCandidates.clear() }
@@ -402,6 +408,10 @@ class CallManager(
         joinTimeout = null
         connectTimeout?.cancel()
         connectTimeout = null
+        pubGraceJob?.cancel()
+        pubGraceJob = null
+        subGraceJob?.cancel()
+        subGraceJob = null
         epoch += 1
         val id = callId
         if (id != null && notifyServer) {
@@ -422,6 +432,7 @@ class CallManager(
         sessionId = null
         joined = false
         connected = false
+        subConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         synchronized(pendingCandidates) { pendingCandidates.clear() }
@@ -724,7 +735,34 @@ class CallManager(
         scope.launch { onStatus(value, message) }
     }
 
+    private fun scheduleConnectionGrace(kind: String, delayMs: Long) {
+        // The initial connect is supervised by `startConnectTimeout`; only an
+        // established call needs the flap-resistant grace path.
+        if (!connected) return
+        val expected = epoch
+        if (kind == "pub") {
+            if (pubGraceJob?.isActive == true) return
+            pubGraceJob = scope.launch {
+                delay(delayMs)
+                if (expected != epoch || callId == null) return@launch
+                // Recovered while waiting?
+                if (connected) return@launch
+                fail("The media connection dropped.")
+            }
+        } else {
+            if (subGraceJob?.isActive == true) return
+            subGraceJob = scope.launch {
+                delay(delayMs)
+                if (expected != epoch || callId == null) return@launch
+                if (subConnected) return@launch
+                hasRemoteAudio = false
+                fail("The media connection dropped.")
+            }
+        }
+    }
+
     private fun fail(message: String) {
+        connected = false
         status("failed", message)
     }
 
@@ -815,20 +853,49 @@ class CallManager(
             if (!current()) return
             when (state) {
                 PeerConnection.PeerConnectionState.CONNECTED -> {
-                    if (kind == "pub") {
-                        connected = true
-                        connectTimeout?.cancel()
-                        connectTimeout = null
-                        status("connected", null)
+                    when (kind) {
+                        "pub" -> {
+                            connected = true
+                            connectTimeout?.cancel()
+                            connectTimeout = null
+                            pubGraceJob?.cancel()
+                            pubGraceJob = null
+                            status("connected", null)
+                            if (!subConnected) scheduleConnectionGrace("sub", 8_000)
+                        }
+                        else -> {
+                            subConnected = true
+                            subGraceJob?.cancel()
+                            subGraceJob = null
+                        }
                     }
                 }
                 PeerConnection.PeerConnectionState.DISCONNECTED -> {
-                    if (kind == "sub") hasRemoteAudio = false
-                    status("reconnecting", null)
+                    // A subscriber or publisher can report `disconnected`
+                    // transiently while ICE restarts. Wait for the grace
+                    // window before surfacing a reconnect; the old code emitted
+                    // "reconnecting" on every flap and the UI blinked once a
+                    // second.
+                    when (kind) {
+                        "pub" -> scheduleConnectionGrace("pub", 6_000)
+                        else -> {
+                            subConnected = false
+                            scheduleConnectionGrace("sub", 8_000)
+                        }
+                    }
                 }
                 PeerConnection.PeerConnectionState.FAILED -> {
-                    if (kind == "sub") hasRemoteAudio = false
-                    fail("The media connection failed.")
+                    when (kind) {
+                        "pub" -> if (connected) {
+                            scheduleConnectionGrace("pub", 1_200)
+                        } else {
+                            fail("The media connection failed.")
+                        }
+                        else -> {
+                            subConnected = false
+                            scheduleConnectionGrace("sub", 6_000)
+                        }
+                    }
                 }
                 else -> Unit
             }

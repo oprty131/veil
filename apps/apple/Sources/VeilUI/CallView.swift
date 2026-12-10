@@ -36,7 +36,12 @@ struct CallView: View {
     private var connected: Bool { model.callStatus == "connected" }
     private var remoteState: String? {
         guard let me = model.me, let call = model.activeCall else { return nil }
-        return call.participants.first(where: { $0.userId != me })?.state
+        let others = call.participants.filter { $0.userId != me }
+        // A group room can contain several rows; any genuinely joined peer is
+        // authoritative. Falling back to the first row used to show "alone"
+        // when the first other participant was invited but another was live.
+        if others.contains(where: { $0.state == "joined" }) { return "joined" }
+        return others.first?.state
     }
     private var remoteParticipantJoined: Bool {
         if let state = remoteState { return state == "joined" }
@@ -255,7 +260,7 @@ struct CallView: View {
         } else if model.callStatus == "reconnecting" {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini).tint(Color(hex: 0xAAB4FF))
-                Text(model.callError ?? "Reconnecting…")
+                Text("Connecting…")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(Color(hex: 0xD5D8DC))
                     .lineLimit(1)

@@ -228,7 +228,14 @@ async function sendFcm(
     );
     if (!response.ok) {
       const detail = await response.text();
-      if (response.status === 404 && detail.includes("NotRegistered")) {
+      // FCM v1 reports a token that belongs to a removed/reinstalled app as
+      // 400 "not a valid FCM registration token" (older APIs used 404
+      // NotRegistered). Drop it so the next app launch registers a fresh one
+      // instead of every push failing forever.
+      if ((response.status === 404 || response.status === 400) &&
+          (detail.includes("NotRegistered") ||
+           detail.includes("UNREGISTERED") ||
+           detail.toLowerCase().includes("not a valid fcm registration token"))) {
         await q("delete from push_tokens where token = $1", [token]).catch(() => undefined);
       }
       console.error("[push] FCM returned", response.status, detail);

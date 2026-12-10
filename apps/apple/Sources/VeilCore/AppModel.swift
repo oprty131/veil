@@ -80,6 +80,10 @@ public final class AppModel: ObservableObject {
     private var incomingRingTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempts = 0
+    /// Guards against a second reconnect pass starting while a rebuild is
+    /// already in flight. Two overlapping rebuilds used to replace each other's
+    /// SFU peer and made the call look like it was reconnecting continuously.
+    private var reconnectInFlight = false
     private var callRefreshFailures = 0
     private var restoringCall = false
     /// Calls the user dismissed locally. Late `call.ring`/`call.state` frames
@@ -1691,11 +1695,23 @@ public final class AppModel: ObservableObject {
     /// hang-up during a brief network or ICE interruption.
     public func reconnectCall(auto: Bool = false) async {
         guard let core, activeCall != nil else { return }
+        guard !reconnectInFlight else { return }
         if auto, reconnectAttempts >= 3 {
             callStatus = "failed"
             callError = callError ?? "The call could not reconnect."
             return
         }
+        // Never tear down a call whose media connection is already healthy.
+        // A stale retry timer firing after a successful recovery used to cause
+        // exactly that loop.
+        if callStatus == "connected", callController.isMediaConnected {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectAttempts = 0
+            return
+        }
+        reconnectInFlight = true
+        defer { reconnectInFlight = false }
         reconnectTask?.cancel()
         reconnectTask = nil
         callStatus = "reconnecting"
@@ -1704,6 +1720,7 @@ public final class AppModel: ObservableObject {
         // `left`. Reconcile and explicitly rejoin before rebuilding media;
         // otherwise the screen reconnects while the other side sees us gone.
         guard let live = await reconcileCallParticipation() else { return }
+        guard activeCall != nil else { return }
         do {
             let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": live.id])
             await callController.connect(model: self, callId: live.id, mode: live.mode, iceServers: token.iceServers ?? [])
@@ -2011,6 +2028,10 @@ public final class AppModel: ObservableObject {
 
     private func scheduleCallReconnect() {
         guard activeCall != nil, reconnectTask == nil else { return }
+        guard !(callStatus == "connected" && callController.isMediaConnected) else {
+            reconnectAttempts = 0
+            return
+        }
         guard reconnectAttempts < 3 else {
             callStatus = "failed"
             callError = "Network has failed. Please check your connection."

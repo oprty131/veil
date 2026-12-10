@@ -59,7 +59,7 @@ class CallUiScreenshotTest {
         val peerName = args.getString("peerName")
         val bToken = args.getString("bToken")
         val conversationId = args.getString("conversationId")
-        val message = args.getString("notificationText") ?: "notification check"
+        val message = args.getString("notificationText") ?: ("notification check " + System.currentTimeMillis())
         // The emulator workflow has no production test credentials. Skip the
         // real-call screenshot pass instead of failing the deterministic suite;
         // when the four instrumentation arguments are supplied it runs in full.
@@ -77,6 +77,13 @@ class CallUiScreenshotTest {
         device.executeShellCommand("pm grant app.veil.mobile android.permission.RECORD_AUDIO")
         device.executeShellCommand("pm grant app.veil.mobile android.permission.CAMERA")
         device.executeShellCommand("pm grant app.veil.mobile android.permission.POST_NOTIFICATIONS")
+        // Instrumentation runs inside the app process, so the real preference
+        // path can be enabled without driving the settings sheet. This makes
+        // the push-delivery assertion below test the actual notification
+        // pipeline instead of an unset default.
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+            as app.veil.mobile.VeilApplication
+        app.model.changeNotifyMessages(true)
 
         compose.waitUntil(60_000) {
             compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size >= 2
@@ -132,8 +139,17 @@ class CallUiScreenshotTest {
 
         // End-to-end push check: background the real app, have the peer send a
         // REST message, and wait for Android's notification shade. This is the
-        // path that was missing `sendPush` on the REST route.
+        // path that was missing `sendPush` on the REST route and also the
+        // local-socket fallback when the process is still alive.
         if (!bToken.isNullOrBlank() && !conversationId.isNullOrBlank()) {
+            compose.waitUntil(60_000) {
+                app.model.pushStatus.startsWith("FCM registered") ||
+                    app.model.pushStatus.startsWith("Push registration failed") ||
+                    app.model.pushStatus.startsWith("FCM unavailable")
+            }
+            check(app.model.pushStatus.startsWith("FCM registered")) {
+                "Android push registration failed: ${app.model.pushStatus}"
+            }
             device.pressHome()
             Thread.sleep(8_000)
             val url = java.net.URL("https://api.peeky.cc/v1/conversations/$conversationId/messages")
@@ -152,6 +168,14 @@ class CallUiScreenshotTest {
             val arrived = device.wait(Until.hasObject(By.textContains(message)), 30_000)
             shot("05-android-notification.png")
             check(arrived) { "Push notification did not appear in the shade" }
+            // Tapping the notification must bring the app forward on the
+            // conversation that owns the message, not merely launch the app.
+            device.findObject(By.textContains(message))?.click()
+            device.wait(Until.hasObject(By.pkg("app.veil.mobile")), 15_000)
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText(message, useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             device.pressBack()
         }
     }
