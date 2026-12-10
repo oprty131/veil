@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -108,14 +109,14 @@ class CallUiScreenshotTest {
         // it here keeps the screenshot test deterministic while the normal
         // user path remains the drag handle.
         compose.onNodeWithContentDescription("Participants").performClick()
-        waitText("Share Your Screen", 15_000)
+        waitText("Deafen", 15_000)
         shot("02-call-menu.png")
 
-        compose.onNodeWithText("Voice Settings").performScrollTo().performClick()
-        waitText("INPUT", 15_000)
+        compose.onNodeWithTag("call-voice-settings").performScrollTo().performClick()
+        waitText("Input", 15_000)
         shot("03-voice-settings.png")
 
-        compose.onNodeWithText("Voice Processing").performScrollTo().performClick()
+        compose.onNodeWithText("Echo Cancellation").performScrollTo()
         waitText("Echo Cancellation", 15_000)
         shot("04-voice-processing.png")
 

@@ -138,6 +138,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
@@ -679,6 +680,7 @@ private fun CallStageLayout(
                             description = "Adjust your personal voice & video settings",
                             icon = Icons.Filled.Settings,
                             chevron = true,
+                            modifier = Modifier.testTag("call-voice-settings"),
                             onClick = { showVoiceSettings = true },
                         )
                     }
@@ -1642,9 +1644,10 @@ private fun SheetActionRow(
     onClick: () -> Unit,
     description: String? = null,
     chevron: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = if (description == null) 50.dp else 62.dp)
             .clickable(onClick = onClick)
