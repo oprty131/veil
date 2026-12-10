@@ -267,6 +267,14 @@ struct ConversationView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
+                #if os(iOS)
+                // UIKit passive observer: the SwiftUI preference route did not
+                // update reliably inside a lazy scroll view on iOS 18, so the
+                // jump button could stay hidden after a real scroll-up.
+                .background(ScrollMetricsReader { distance in
+                    updateScrollDistance(distance)
+                })
+                #else
                 // Measure the whole content, not only a lazy bottom row: the
                 // marker disappears once it is recycled, which used to make the
                 // jump button flash while the newest message was still visible.
@@ -278,6 +286,7 @@ struct ConversationView: View {
                         )
                     }
                 )
+                #endif
             }
             .coordinateSpace(name: "chatScroll")
             .scrollIndicators(.hidden)
@@ -292,28 +301,12 @@ struct ConversationView: View {
                 jump(to: id, proxy: proxy)
                 model.jumpRequest = nil
             }
+            #if os(macOS)
             .onPreferenceChange(BottomMarkerKey.self) { maxY in
                 guard viewportHeight > 0 else { return }
-                let distance = max(0, maxY - viewportHeight)
-                scrollDistance = distance
-                // Hysteresis: one threshold arms the "there is newer content"
-                // state, a lower one clears it. This stops tiny finger wobbles
-                // and layout rounding from flashing the control.
-                if distance <= 28 {
-                    atBottom = true
-                } else if distance > 96 {
-                    atBottom = false
-                }
-                if distance >= 160 {
-                    if !showJump, !suppressJump {
-                        withAnimation(.easeOut(duration: 0.16)) { showJump = true }
-                    }
-                } else if distance <= 64 {
-                    if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
-                }
-                if distance <= 28, suppressJump { suppressJump = false }
-                if atBottom, newBelow != 0 { newBelow = 0 }
+                updateScrollDistance(max(0, maxY - viewportHeight))
             }
+            #endif
             .opacity(reveal ? 1 : 0)
             .task(id: messages.count) {
                 guard !messages.isEmpty else {
@@ -418,6 +411,27 @@ struct ConversationView: View {
         }
     }
 
+    /// Shared by the iOS scroll-view observer and the macOS geometry
+    /// fallback. Hysteresis prevents small finger movements from flashing the
+    /// control while still showing it as soon as the reader is meaningfully up.
+    private func updateScrollDistance(_ distance: CGFloat) {
+        scrollDistance = distance
+        if distance <= 28 {
+            atBottom = true
+        } else if distance > 96 {
+            atBottom = false
+        }
+        if distance >= 160 {
+            if !showJump, !suppressJump {
+                withAnimation(.easeOut(duration: 0.16)) { showJump = true }
+            }
+        } else if distance <= 64 {
+            if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
+        }
+        if distance <= 28, suppressJump { suppressJump = false }
+        if atBottom, newBelow != 0 { newBelow = 0 }
+    }
+
     private func sameDay(_ a: Message, _ b: Message) -> Bool {
         guard let da = VeilFormat.date(a.createdAt), let db = VeilFormat.date(b.createdAt) else { return false }
         return Calendar.current.isDate(da, inSameDayAs: db)
@@ -500,6 +514,94 @@ private struct BottomMarkerKey: PreferenceKey {
 }
 
 #if os(iOS)
+/// Passive bridge to the enclosing `UIScrollView`. SwiftUI on iOS 16–18 does
+/// not expose a reliable content-offset notification across lazy content, so
+/// observe the real scroll view instead of inferring position from a recycled
+/// marker. The view never participates in hit testing.
+private struct ScrollMetricsReader: UIViewRepresentable {
+    let onChange: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ uiView: ObserverView, context: Context) {
+        uiView.onChange = onChange
+        uiView.attach()
+    }
+
+    final class ObserverView: UIView {
+        var onChange: ((CGFloat) -> Void)?
+        private var offsetObservation: NSKeyValueObservation?
+        private var sizeObservation: NSKeyValueObservation?
+        private var boundsObservation: NSKeyValueObservation?
+        private weak var scrollView: UIScrollView?
+        private var retries = 0
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+
+        required init?(coder: NSCoder) { return nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach()
+        }
+
+        func attach() {
+            if let scrollView {
+                report(scrollView)
+                return
+            }
+            guard let found = enclosingScrollView else {
+                // SwiftUI may insert the background before the scroll view is
+                // in the hierarchy. Retry a few frames, then stop.
+                guard retries < 8 else { return }
+                retries += 1
+                DispatchQueue.main.async { [weak self] in self?.attach() }
+                return
+            }
+            scrollView = found
+            offsetObservation = found.observe(\.contentOffset, options: [.new]) { [weak self, weak found] _, _ in
+                self?.report(found)
+            }
+            sizeObservation = found.observe(\.contentSize, options: [.new]) { [weak self, weak found] _, _ in
+                self?.report(found)
+            }
+            boundsObservation = found.observe(\.bounds, options: [.new]) { [weak self, weak found] _, _ in
+                self?.report(found)
+            }
+            report(found)
+        }
+
+        private var enclosingScrollView: UIScrollView? {
+            var view: UIView? = superview
+            while let current = view {
+                if let scrollView = current as? UIScrollView { return scrollView }
+                view = current.superview
+            }
+            return nil
+        }
+
+        private func report(_ scrollView: UIScrollView?) {
+            guard let scrollView else { return }
+            let distance = max(0, scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.height)
+            DispatchQueue.main.async { [weak self] in self?.onChange?(distance) }
+        }
+
+        deinit {
+            offsetObservation?.invalidate()
+            sizeObservation?.invalidate()
+            boundsObservation?.invalidate()
+        }
+    }
+}
+
 /// Resign the first responder without touching the draft. Used by the
 /// conversation header and message background so tapping outside the composer
 /// closes the keyboard while leaving every control and gesture functional.
