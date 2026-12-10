@@ -62,8 +62,8 @@ jobs:
           BOB_PEER="CI Bob ${SUFFIX}"
           ALICE_JSON=$(register "$ALICE_USER" "$ALICE_PEER")
           BOB_JSON=$(register "$BOB_USER" "$BOB_PEER")
-          ALICE_TOKEN=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["session"]["accessToken"])' <<<"$ALICE_JSON")
-          BOB_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["session"]["user"]["id"])' <<<"$BOB_JSON")
+          ALICE_TOKEN=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["accessToken"])' <<<"$ALICE_JSON")
+          BOB_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["user"]["id"])' <<<"$BOB_JSON")
           CONVERSATION_JSON=$(curl -fsS "$BASE/v1/conversations" \
             -H "authorization: Bearer $ALICE_TOKEN" \
             -H 'content-type: application/json' \
