@@ -92,6 +92,8 @@ class CallUiScreenshotTest {
             compose.onAllNodesWithContentDescription("Voice call").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Voice call").performClick()
+        waitText("Start a voice call", 10_000)
+        compose.onNodeWithText("Start call").performClick()
         compose.waitUntil(45_000) {
             compose.onAllNodesWithText("Ringing…", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("Ringing...", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
