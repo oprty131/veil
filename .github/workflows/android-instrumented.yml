@@ -15,6 +15,24 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.android/build-cache
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/veil-core
+      - name: Cache NDK
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-27.0.12077973-${{ runner.os }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -87,7 +105,7 @@ jobs:
           disable-animations: true
           script: |
             chmod +x apps/android/gradlew
-            ./apps/android/gradlew -p apps/android :app:connectedDebugAndroidTest --no-daemon -Dorg.gradle.jvmargs=-Xmx3g -Pandroid.testInstrumentationRunnerArguments.username="$VEIL_TEST_USERNAME" -Pandroid.testInstrumentationRunnerArguments.password="$VEIL_TEST_PASSWORD" -Pandroid.testInstrumentationRunnerArguments.peerName="$VEIL_TEST_PEER"
+            ./apps/android/gradlew -p apps/android :app:connectedDebugAndroidTest --no-daemon -Dorg.gradle.jvmargs=-Xmx3g --build-cache -Dorg.gradle.caching=true -Pandroid.testInstrumentationRunnerArguments.username="$VEIL_TEST_USERNAME" -Pandroid.testInstrumentationRunnerArguments.password="$VEIL_TEST_PASSWORD" -Pandroid.testInstrumentationRunnerArguments.peerName="$VEIL_TEST_PEER"
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4

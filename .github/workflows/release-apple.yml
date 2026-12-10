@@ -9,13 +9,28 @@ permissions:
   contents: read
 
 jobs:
-  apple:
-    name: iOS and macOS builds
+  ios:
+    name: iOS IPA
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Cache SwiftPM and Xcode
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData
+          key: xcode-${{ runner.os }}-ios-${{ hashFiles('apps/apple/project.yml', 'apps/apple/Package.swift', 'apps/apple/**/Package.resolved', 'native/build-apple.sh') }}
+          restore-keys: |
+            xcode-${{ runner.os }}-ios-
+            xcode-${{ runner.os }}-
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/veil-core
       - name: Install Rust targets
-        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin
+        run: rustup target add aarch64-apple-ios
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -39,33 +54,66 @@ jobs:
           cd dist/ios
           zip -qry ../Veil-iOS.ipa Payload
           unzip -l ../Veil-iOS.ipa | grep "PlugIns/VeilBroadcast.appex/VeilBroadcast" >/dev/null
-      - name: Archive macOS arm64
-        run: |
-          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac-arm64.xcarchive" archive ARCHS="arm64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
-      - name: Archive macOS Intel
-        run: |
-          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac-x64.xcarchive" archive ARCHS="x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
-      - name: Package macOS DMGs
-        run: |
-          set -euo pipefail
-          mkdir -p dist/macos-arm64 dist/macos-x64
-          cp -R "$RUNNER_TEMP/VeilMac-arm64.xcarchive/Products/Applications/Veil.app" dist/macos-arm64/
-          cp -R "$RUNNER_TEMP/VeilMac-x64.xcarchive/Products/Applications/Veil.app" dist/macos-x64/
-          for arch in arm64 x64; do
-            APP="dist/macos-$arch/Veil.app"
-            if codesign --force --deep --sign - "$APP"; then
-              codesign --verify --deep --strict --verbose=2 "$APP"
-            else
-              echo "warning: ad-hoc signing failed for $arch; shipping an unsigned app" >&2
-            fi
-            hdiutil create -volname "Veil" -srcfolder "$APP" -ov -format UDZO "dist/Veil-macOS-$arch.dmg"
-          done
       - uses: actions/upload-artifact@v4
         with:
-          name: Veil-Apple
-          path: |
-            dist/Veil-iOS.ipa
-            dist/Veil-macOS-arm64.dmg
-            dist/Veil-macOS-x64.dmg
+          name: Veil-iOS
+          path: dist/Veil-iOS.ipa
           if-no-files-found: error
 
+  macos:
+    name: macOS DMG (${{ matrix.label }})
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            label: arm64
+          - arch: x86_64
+            label: x64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache SwiftPM and Xcode
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData
+          key: xcode-${{ runner.os }}-macos-${{ matrix.arch }}-${{ hashFiles('apps/apple/project.yml', 'apps/apple/Package.swift', 'apps/apple/**/Package.resolved', 'native/build-apple.sh') }}
+          restore-keys: |
+            xcode-${{ runner.os }}-macos-${{ matrix.arch }}-
+            xcode-${{ runner.os }}-
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/veil-core
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: Resolve Swift packages
+        run: xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -resolvePackageDependencies
+      - name: Archive macOS ${{ matrix.label }}
+        run: |
+          xcodebuild -project apps/apple/Veil.xcodeproj -scheme VeilMac -configuration Release -destination 'platform=macOS' -archivePath "$RUNNER_TEMP/VeilMac-${{ matrix.arch }}.xcarchive" archive ARCHS="${{ matrix.arch }}" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+      - name: Package macOS ${{ matrix.label }} DMG
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/macos-${{ matrix.label }}"
+          cp -R "$RUNNER_TEMP/VeilMac-${{ matrix.arch }}.xcarchive/Products/Applications/Veil.app" "dist/macos-${{ matrix.label }}/"
+          APP="dist/macos-${{ matrix.label }}/Veil.app"
+          if codesign --force --deep --sign - "$APP"; then
+            codesign --verify --deep --strict --verbose=2 "$APP"
+          else
+            echo "warning: ad-hoc signing failed for ${{ matrix.label }}; shipping an unsigned app" >&2
+          fi
+          hdiutil create -volname "Veil" -srcfolder "$APP" -ov -format UDZO "dist/Veil-macOS-${{ matrix.label }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Veil-macOS-${{ matrix.label }}
+          path: dist/Veil-macOS-${{ matrix.label }}.dmg
+          if-no-files-found: error

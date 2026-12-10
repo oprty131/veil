@@ -23,6 +23,19 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Cache SwiftPM and Xcode
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData
+          key: xcode-${{ runner.os }}-${{ hashFiles('apps/apple/project.yml', 'apps/apple/Package.swift', 'apps/apple/**/Package.resolved', 'native/build-apple.sh') }}
+          restore-keys: |
+            xcode-${{ runner.os }}-
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/veil-core
       - name: Install Rust targets
         run: rustup target add aarch64-apple-ios-sim x86_64-apple-ios
       - name: Install XcodeGen
