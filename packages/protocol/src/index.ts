@@ -105,6 +105,23 @@ export const CallDto = z.object({
 });
 export type CallDto = z.infer<typeof CallDto>;
 
+/**
+ * A participant's call state is global, not scoped to the DM currently on
+ * screen. `call.presence` tells a user's conversation peers that they are in a
+ * live call even when that call belongs to a different conversation.
+ */
+export const CallPresenceDto = z.object({
+  userId: z.string(),
+  inCall: z.boolean(),
+  callId: z.string().nullable(),
+  conversationId: z.string().nullable(),
+  mode: CallMode.nullable(),
+  status: z.enum(["ringing", "active"]).nullable(),
+  version: z.number().int().nonnegative().default(0),
+  updatedAt: z.string(),
+});
+export type CallPresenceDto = z.infer<typeof CallPresenceDto>;
+
 /* -------------------------------------------------------------------------- */
 /* REST payloads                                                              */
 /* -------------------------------------------------------------------------- */
@@ -233,6 +250,17 @@ export const WsServerFrame = z.discriminatedUnion("t", [
   z.object({ t: z.literal("profile.updated"), user: UserDto }),
   z.object({ t: z.literal("call.ring"), call: CallDto }),
   z.object({ t: z.literal("call.state"), call: CallDto }),
+  z.object({
+    t: z.literal("call.presence"),
+    userId: z.string(),
+    inCall: z.boolean(),
+    callId: z.string().nullable(),
+    conversationId: z.string().nullable(),
+    mode: CallMode.nullable(),
+    status: z.enum(["ringing", "active"]).nullable(),
+    version: z.number().int().nonnegative().default(0),
+    updatedAt: z.string(),
+  }),
   z.object({ t: z.literal("call.signal"), callId: z.string(), from: z.string(), data: z.record(z.string(), z.unknown()) }),
 ]);
 export type WsServerFrame = z.infer<typeof WsServerFrame>;

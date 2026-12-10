@@ -366,6 +366,9 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val listState = rememberLazyListState()
     var newBelow by remember(conversation.id) { mutableStateOf(0) }
     var showJump by remember(conversation.id) { mutableStateOf(false) }
+    var atBottom by remember(conversation.id) { mutableStateOf(true) }
+    var suppressJump by remember(conversation.id) { mutableStateOf(false) }
+    var distanceFromBottom by remember(conversation.id) { mutableStateOf(0f) }
     val gestureScope = rememberCoroutineScope()
     var backDrag by remember(conversation.id) { mutableFloatStateOf(0f) }
     var backDragging by remember(conversation.id) { mutableStateOf(false) }
@@ -382,7 +385,8 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     val ongoingIsVideo = ongoing?.mode == "video"
     val peerInCall = peer?.id?.let { model.isUserInCall(it) } == true
     val callBusy = model.activeCall != null || model.incomingCall != null || model.callStatus != "idle"
-    val callActive = localCall != null
+    val inAnyCall = model.activeCall != null
+    val callActive = inAnyCall
     val remoteCallActive = ongoing != null && !callActive
     val liveCall = ongoing ?: localCall
     LaunchedEffect(model.activeCall?.id, model.incomingCall?.id, ongoing?.id) {
@@ -390,25 +394,45 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
     }
 
     val density = LocalDensity.current
+    val jumpShowPx = with(density) { 260.dp.toPx() }
     LaunchedEffect(listState, conversation.id) {
-        val showAfter = with(density) { 260.dp.toPx() }
+        val showAfter = jumpShowPx
+        val hideBelow = with(density) { 64.dp.toPx() }
+        val bottomSlop = with(density) { 28.dp.toPx() }
+        // Index numbers alone are not scroll distance: one tall photo or voice
+        // message can occupy several screens. Measure the real item heights as
+        // they pass by, then sum everything hidden below the first visible row.
+        val measuredHeights = mutableMapOf<Int, Int>()
         snapshotFlow {
-            listState.layoutInfo to listState.firstVisibleItemScrollOffset
-        }.collect { (layout, offset) ->
-            val first = layout.visibleItemsInfo.firstOrNull() ?: return@collect
-            // In the reversed list index 0 is the newest row. Stay hidden near
-            // the bottom; require a deliberate climb before showing the
-            // control, and hide it again well before it starts jittering.
-            val index = first.index
-            val near = index <= 1
-            if (near) {
+            Triple(
+                listState.layoutInfo,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }.collect { (layout, firstIndex, firstOffset) ->
+            layout.visibleItemsInfo.forEach { measuredHeights[it.index] = it.size }
+            var hidden = 0
+            var known = true
+            for (index in 0 until firstIndex) {
+                val size = measuredHeights[index]
+                if (size == null) {
+                    known = false
+                    break
+                }
+                hidden += size
+            }
+            val distance = if (known) hidden + firstOffset else Int.MAX_VALUE
+            distanceFromBottom = distance.toFloat()
+            if (distance <= bottomSlop) {
+                atBottom = true
+                suppressJump = false
                 if (showJump) showJump = false
                 if (newBelow != 0) newBelow = 0
-                return@collect
+            } else {
+                if (distance > hideBelow) atBottom = false
+                if (!showJump && !suppressJump && distance >= showAfter) showJump = true
+                else if (showJump && distance <= hideBelow) showJump = false
             }
-            val offsetPx = listState.firstVisibleItemScrollOffset
-            val far = index >= 4 || (index >= 2 && offsetPx >= showAfter)
-            if (!showJump && far) showJump = true
         }
     }
     var lastSeenMessage by remember(conversation.id) { mutableStateOf<String?>(null) }
@@ -429,23 +453,31 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
         model.prefetchImages(messages)
         val latest = messages.lastOrNull()?.id ?: return@LaunchedEffect
         val first = lastSeenMessage == null
-        val nearBottom = listState.firstVisibleItemIndex <= 1
+        val nearBottom = atBottom
         val latestIsMine = messages.lastOrNull()?.senderId == model.me
         lastSeenMessage = latest
         // Sending always brings the new bubble into view. Incoming messages
-        // follow only when the reader is already near the newest row.
+        // follow only when the reader is already at the newest row.
         if (first) {
             newBelow = 0
             showJump = false
+            atBottom = true
             listState.scrollToItem(0)
         } else if (nearBottom || latestIsMine) {
+            suppressJump = true
+            if (latestIsMine) atBottom = true
             newBelow = 0
             showJump = false
             listState.animateScrollToItem(0)
+            gestureScope.launch {
+                delay(450)
+                suppressJump = false
+            }
         } else {
             newBelow += 1
-            // A new message is concrete proof there is something newer below.
-            if (listState.firstVisibleItemIndex >= 2) showJump = true
+            // A new message only reveals the button once the reader is far
+            // enough above the newest row to genuinely benefit from it.
+            if (!showJump && !suppressJump && distanceFromBottom >= jumpShowPx) showJump = true
         }
     }
 
@@ -558,11 +590,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (callActive) VeilDanger
-                            else if (ongoingIsAudio) VeilMint.copy(alpha = 0.18f)
-                            else Color.Transparent,
-                        ),
+                        .background(if (callActive) VeilDanger else Color.Transparent),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -572,7 +600,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                             ongoingIsAudio -> "Join ongoing audio call"
                             else -> "Voice call"
                         },
-                        tint = if (callActive) Color.White else if (ongoingIsAudio) VeilMint else VeilMuted,
+                        tint = if (callActive) Color.White else VeilMuted,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -586,7 +614,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 Icon(
                     Icons.Outlined.Videocam,
                     contentDescription = if (ongoingIsVideo) "Join ongoing video call" else "Video call",
-                    tint = if (ongoingIsVideo) VeilMint else VeilMuted,
+                    tint = VeilMuted,
                 )
             }
         }
@@ -678,6 +706,7 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                         onClick = {
                             newBelow = 0
                             showJump = false
+                            atBottom = true
                             scope.launch { listState.animateScrollToItem(0) }
                         },
                         containerColor = VeilViolet,

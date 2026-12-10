@@ -20,6 +20,7 @@ import app.veil.mobile.core.Attachment
 import app.veil.mobile.core.AuthResult
 import app.veil.mobile.core.Call
 import app.veil.mobile.core.CallFrame
+import app.veil.mobile.core.CallPresence
 import app.veil.mobile.core.CallToken
 import app.veil.mobile.core.Conversation
 import app.veil.mobile.core.MediaPath
@@ -186,6 +187,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * second device can join the existing room instead of starting a new call.
      */
     var ongoingCalls by mutableStateOf<Map<String, Call>>(emptyMap())
+        private set
+    /**
+     * Server-authoritative in-call state for each DM peer. This follows the
+     * person across conversations, so a peer in another DM's call still shows
+     * as being in a call here.
+     */
+    var peerCalls by mutableStateOf<Map<String, CallPresence>>(emptyMap())
         private set
     var incomingCall by mutableStateOf<Call?>(null)
         private set
@@ -418,6 +426,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             openConversation(target)
         }
         refreshActiveCall()
+        refreshPeerCallPresence()
     }
 
     /**
@@ -454,6 +463,63 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 callStatus = "ringing"
                 callRevision++
                 scheduleIncomingTimeout(mine.id)
+            }
+        }
+    }
+
+    /**
+     * Reconcile the backend participant row with the live room after a socket
+     * reconnect or app resume. A stale `left` row is rejoined explicitly; it
+     * must never be turned into a brand-new call.
+     */
+    fun syncActiveCallWithServer() {
+        val local = activeCall ?: return
+        if (callStatus == "reconnecting" || callStatus == "failed") {
+            retryCall()
+            return
+        }
+        viewModelScope.launch {
+            val calls = runCatching { call<List<Call>>("call.active") }.getOrNull() ?: return@launch
+            val live = calls.firstOrNull { it.id == local.id }
+            if (live == null) {
+                if (activeCall?.id == local.id) {
+                    clearCallState(notifyServer = false)
+                    error = "This call has ended."
+                }
+                return@launch
+            }
+            val mine = live.participants.firstOrNull { it.userId == me }?.state
+            if (mine == "joined") {
+                recordCallVersion(live)
+                if (activeCall?.id == live.id) {
+                    activeCall = live
+                    rememberOngoing(live)
+                    maybePlayJoinSound(live)
+                    callRevision++
+                }
+                return@launch
+            }
+            if (mine != "left" && mine != null) {
+                if (activeCall?.id == local.id) {
+                    clearCallState(notifyServer = false)
+                    error = "This call has ended."
+                }
+                return@launch
+            }
+            val rejoined = runCatching {
+                call<Call>("call.rejoin", mapOf("id" to live.id))
+            }.getOrNull()
+            if (rejoined == null) {
+                if (activeCall?.id == local.id) {
+                    clearCallState(notifyServer = false)
+                    error = "This call has ended."
+                }
+            } else {
+                recordCallVersion(rejoined)
+                activeCall = rejoined
+                rememberOngoing(rejoined)
+                maybePlayJoinSound(rejoined)
+                callRevision++
             }
         }
     }
@@ -540,6 +606,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Derive green "in a call" status from the authoritative participants. */
     fun isUserInCall(userId: String): Boolean {
+        if (peerCalls[userId]?.inCall == true) return true
         val local = activeCall
         if (local != null && local.status == "active" &&
             local.participants.any { it.userId == userId && it.state == "joined" }
@@ -549,6 +616,39 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         return ongoingCalls.values.any { call ->
             call.status == "active" &&
                 call.participants.any { it.userId == userId && it.state == "joined" }
+        }
+    }
+
+    private fun applyPeerCallPresence(presence: CallPresence) {
+        if (presence.userId == me) return
+        val current = peerCalls[presence.userId]
+        if (current != null) {
+            if (current.callId == presence.callId) {
+                if (presence.version < current.version) return
+            } else {
+                val old = current.updatedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                val fresh = presence.updatedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                if (old != null && fresh != null && fresh.isBefore(old)) return
+            }
+        }
+        peerCalls = if (presence.inCall) {
+            peerCalls + (presence.userId to presence)
+        } else {
+            peerCalls - presence.userId
+        }
+    }
+
+    /**
+     * Refresh peer call indicators after launch or a socket reconnect. Only a
+     * successful response clears stale entries.
+     */
+    fun refreshPeerCallPresence() {
+        if (phase != Phase.Ready || session == null) return
+        viewModelScope.launch {
+            val list = runCatching { call<List<CallPresence>>("call.presence") }.getOrNull() ?: return@launch
+            val ids = list.map { it.userId }.toSet()
+            peerCalls = peerCalls.filterKeys { it in ids }
+            list.forEach(::applyPeerCallPresence)
         }
     }
 
@@ -566,7 +666,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun setAppForeground(active: Boolean) {
         appForeground = active
         updatePresence()
-        if (active) selectedId?.let { id -> viewModelScope.launch { markRead(id) } }
+        if (active) {
+            selectedId?.let { id -> viewModelScope.launch { markRead(id) } }
+            refreshPeerCallPresence()
+            syncActiveCallWithServer()
+        }
     }
 
     private fun updatePresence() {
@@ -1556,17 +1660,47 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun reconnectCall() {
-        val call = activeCall ?: return
+        val local = activeCall ?: return
         viewModelScope.launch {
             try {
                 callStatus = "reconnecting"
                 callError = null
                 callRevision++
-                val servers = iceServersFor(call.id)
+                // Refresh the participant row before rebuilding media. If the
+                // socket outage made the server mark us left, rejoin the same
+                // room instead of reconnecting as a ghost participant.
+                val calls = runCatching { call<List<Call>>("call.active") }.getOrNull()
+                val live = calls?.firstOrNull { it.id == local.id }
+                if (calls != null && live == null) {
+                    if (activeCall?.id == local.id) {
+                        clearCallState(notifyServer = false)
+                        error = "This call has ended."
+                    }
+                    return@launch
+                }
+                if (live != null) {
+                    val mine = live.participants.firstOrNull { it.userId == me }?.state
+                    if (mine == "joined") {
+                        recordCallVersion(live)
+                        activeCall = live
+                    } else if (mine == "left" || mine == null) {
+                        val rejoined = call<Call>("call.rejoin", mapOf("id" to live.id))
+                        recordCallVersion(rejoined)
+                        activeCall = rejoined
+                        rememberOngoing(rejoined)
+                    } else {
+                        clearCallState(notifyServer = false)
+                        error = "This call has ended."
+                        return@launch
+                    }
+                }
+                val callId = activeCall?.id ?: local.id
+                val mode = activeCall?.mode ?: local.mode
+                val servers = iceServersFor(callId)
                 val manager = ensureCallManager()
                 manager.prepare()
                 withContext(manager.dispatcher) {
-                    manager.connect(call.id, call.mode == "video", servers, notifyServer = false)
+                    manager.connect(callId, mode == "video", servers, notifyServer = false)
                 }
             } catch (failure: Throwable) {
                 callError = messageOf(failure)
@@ -1805,6 +1939,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun acceptCall() {
         incomingTimeoutJob?.cancel()
         val call = incomingCall ?: return
+        if (callStatus == "connecting") return
         callError = null
         callStatus = "connecting"
         viewModelScope.launch {
@@ -1826,6 +1961,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 callStatus = "idle"
                 incomingCall = null
                 error = "The call server did not respond."
+                return@launch
+            }
+            // A decline tapped while `accept` was in flight is newer intent.
+            if (accepted.id in ignoredCallIds) {
+                incomingCall = null
+                if (activeCall == null) callStatus = "idle"
                 return@launch
             }
             recordCallVersion(accepted)
@@ -2043,6 +2184,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun clearLocalSession() {
         ignoredCallIds.clear()
         callVersions.clear()
+        peerCalls = emptyMap()
         pendingCallEnd?.cancel()
         pendingCallEnd = null
         cancelVoiceRecording()?.delete()
@@ -2151,6 +2293,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             "call.signal" -> callManager?.handleSignalFrame(data)
             "call.state" -> decode<CallFrame>(data)?.call?.let(::applyCallState)
+            "call.presence" -> decode<CallPresence>(data)?.let(::applyPeerCallPresence)
             "upload.finished" -> {
                 val uploadId = data.optString("uploadId")
                 val send = pendingSends[uploadId]
@@ -2194,6 +2337,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     onlineUserIds = if (data.optBoolean("online", false)) {
                         onlineUserIds + userId
                     } else {
+                        peerCalls = peerCalls - userId
                         onlineUserIds - userId
                     }
                 }
@@ -2202,10 +2346,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 realtimeConnected = true
                 updatePresence()
                 refreshConversations()
+                refreshPeerCallPresence()
                 if (activeCall != null) {
                     refreshCallSummary()
                     refreshActiveCall()
-                    if (callStatus == "reconnecting" || callStatus == "failed") retryCall()
+                    syncActiveCallWithServer()
                 } else if (incomingCall == null) {
                     refreshActiveCall()
                 }

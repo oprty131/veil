@@ -66,6 +66,9 @@ public final class AppModel: ObservableObject {
     /// device (or the other participant) can see that a call is already in
     /// progress and join it instead of being offered a brand-new call.
     @Published public private(set) var ongoingCalls: [String: CallSummary] = [:]
+    /// Server-authoritative in-call state for each DM peer. This is global to
+    /// the person, not limited to the conversation currently on screen.
+    @Published public private(set) var peerCalls: [String: CallPresence] = [:]
     @Published public var callMinimized = false
     @Published public var inAppBanner: InAppBanner?
     /// Starts false so a background notification reply process cannot claim
@@ -407,6 +410,7 @@ public final class AppModel: ObservableObject {
         // A relaunch during a call should return to that room rather than
         // leaving the user with no way to clear or rejoin it.
         Task { await restoreActiveCall() }
+        Task { await refreshPeerCallPresence() }
     }
 
     /// Register a user-supplied ntfy/Bark relay so notifications still arrive
@@ -527,6 +531,7 @@ public final class AppModel: ObservableObject {
     /// not by the local call screen. It therefore appears on the other person's
     /// device as soon as the server marks them joined.
     public func isUserInCall(_ userId: String) -> Bool {
+        if peerCalls[userId]?.inCall == true { return true }
         if let call = activeCall, call.status == "active",
            call.participants.contains(where: { $0.userId == userId && $0.state == "joined" }) {
             return true
@@ -535,6 +540,38 @@ public final class AppModel: ObservableObject {
             call.status == "active" &&
                 call.participants.contains(where: { $0.userId == userId && $0.state == "joined" })
         }
+    }
+
+    private func applyPeerCallPresence(_ presence: CallPresence) {
+        guard presence.userId != me else { return }
+        if let current = peerCalls[presence.userId] {
+            if current.callId == presence.callId {
+                if (presence.version ?? 0) < (current.version ?? 0) { return }
+            } else if let old = current.updatedAt.flatMap({ VeilFormat.date($0) }),
+                      let new = presence.updatedAt.flatMap({ VeilFormat.date($0) }),
+                      new < old {
+                // Different rooms cannot share a version. The server timestamp
+                // is the tie-breaker so a late "ended" from the previous call
+                // cannot clear a genuinely newer call.
+                return
+            }
+        }
+        if presence.inCall {
+            peerCalls[presence.userId] = presence
+        } else {
+            peerCalls.removeValue(forKey: presence.userId)
+        }
+    }
+
+    /// Refresh peer call indicators after launch or a socket reconnect. A
+    /// successful empty response means nobody is in a call and clears stale
+    /// entries; a failed request leaves the last known state untouched.
+    public func refreshPeerCallPresence() async {
+        guard phase == .ready, session != nil, let core else { return }
+        guard let list = try? await core.sendDecodable([CallPresence].self, command: "call.presence") else { return }
+        let ids = Set(list.map(\.userId))
+        peerCalls = peerCalls.filter { ids.contains($0.key) }
+        for presence in list { applyPeerCallPresence(presence) }
     }
 
     private func rememberOngoing(_ call: CallSummary) {
@@ -1459,6 +1496,7 @@ public final class AppModel: ObservableObject {
             callMinimized = false
             return
         }
+        if callStatus != "idle" { return }
         let phoneCalls = UserDefaults.standard.object(forKey: "veil.phone.calls") as? Bool ?? true
         if mode == "audio", phoneCalls, !forceVeil {
             let number = conversation.peer(me: me)?.username.trimmingCharacters(in: .whitespaces) ?? ""
@@ -1517,6 +1555,7 @@ public final class AppModel: ObservableObject {
     public func acceptCall() async {
         incomingRingTask?.cancel()
         guard let core, let call = incomingCall else { return }
+        guard callStatus != "connecting" else { return }
         guard await Self.ensureMicrophonePermission() else {
             failCall("Microphone access is off. Enable Microphone for Veil in Settings and try again.")
             return
@@ -1539,6 +1578,13 @@ public final class AppModel: ObservableObject {
             return
         }
         endCallMutation()
+        // The user may have declined while the accept request was in flight.
+        // Their newer intent wins; never resurrect the call screen.
+        guard !dismissedCallIds.contains(call.id) else {
+            incomingCall = nil
+            if activeCall == nil { callStatus = "idle" }
+            return
+        }
         recordCallVersion(accepted)
         dismissedCallIds.remove(call.id)
         ongoingCalls[accepted.conversationId] = accepted
@@ -1644,7 +1690,7 @@ public final class AppModel: ObservableObject {
     /// participant row stay untouched, so the other side never sees a phantom
     /// hang-up during a brief network or ICE interruption.
     public func reconnectCall(auto: Bool = false) async {
-        guard let core, let call = activeCall else { return }
+        guard let core, activeCall != nil else { return }
         if auto, reconnectAttempts >= 3 {
             callStatus = "failed"
             callError = callError ?? "The call could not reconnect."
@@ -1654,11 +1700,64 @@ public final class AppModel: ObservableObject {
         reconnectTask = nil
         callStatus = "reconnecting"
         callError = nil
+        // The socket may have been away long enough for the server to mark us
+        // `left`. Reconcile and explicitly rejoin before rebuilding media;
+        // otherwise the screen reconnects while the other side sees us gone.
+        guard let live = await reconcileCallParticipation() else { return }
         do {
-            let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": call.id])
-            await callController.connect(model: self, callId: call.id, mode: call.mode, iceServers: token.iceServers ?? [])
+            let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": live.id])
+            await callController.connect(model: self, callId: live.id, mode: live.mode, iceServers: token.iceServers ?? [])
         } catch {
             handleCallConnectionFailure(error.localizedDescription)
+        }
+    }
+
+    /// Reconcile the backend participant row with the live room. Returns the
+    /// room to use for media, or nil when the call truly ended.
+    @discardableResult
+    private func reconcileCallParticipation() async -> CallSummary? {
+        guard let core, let call = activeCall else { return nil }
+        guard let calls = try? await core.sendDecodable([CallSummary].self, command: "call.active") else {
+            return call
+        }
+        guard let live = calls.first(where: { $0.id == call.id }) else {
+            if activeCall?.id == call.id {
+                await endCall()
+                errorMessage = "This call has ended."
+            }
+            return nil
+        }
+        let mine = live.participants.first(where: { $0.userId == me })?.state
+        if mine == "joined" {
+            applyCallState(live)
+            return live
+        }
+        guard mine == "left" || mine == nil else {
+            await endCall()
+            errorMessage = "This call has ended."
+            return nil
+        }
+        do {
+            let rejoined = try await core.sendDecodable(CallSummary.self, command: "call.rejoin", ["id": live.id])
+            recordCallVersion(rejoined)
+            activeCall = rejoined
+            ongoingCalls[rejoined.conversationId] = rejoined
+            bumpCallRevision()
+            return rejoined
+        } catch {
+            handleCallConnectionFailure("The call could not be rejoined.")
+            return nil
+        }
+    }
+
+    /// Called after a socket reconnect or app resume. Healthy calls only get a
+    /// state refresh; stale `left` rows are rejoined without creating a room.
+    public func syncActiveCallWithServer() async {
+        guard activeCall != nil else { return }
+        if callStatus == "reconnecting" || callStatus == "failed" {
+            await reconnectCall()
+        } else {
+            _ = await reconcileCallParticipation()
         }
     }
 
@@ -1956,6 +2055,7 @@ public final class AppModel: ObservableObject {
         dismissedCallIds.removeAll()
         callVersions.removeAll()
         ongoingCalls.removeAll()
+        peerCalls.removeAll()
         callMinimized = false
         activeCall = nil
         incomingCall = nil
@@ -2015,13 +2115,16 @@ public final class AppModel: ObservableObject {
         guard phase == .ready, session != nil else { return }
         if activeCall != nil {
             refreshCallSummary()
-            Task { await refreshOngoingCalls() }
-            if callStatus == "reconnecting" || callStatus == "failed" {
-                reconnectAttempts = 0
-                Task { await reconnectCall() }
+            Task {
+                await refreshOngoingCalls()
+                await refreshPeerCallPresence()
+                await syncActiveCallWithServer()
             }
         } else if incomingCall == nil {
-            Task { await restoreActiveCall() }
+            Task {
+                await refreshPeerCallPresence()
+                await restoreActiveCall()
+            }
         }
     }
 
@@ -2273,6 +2376,7 @@ public final class AppModel: ObservableObject {
                 onlineUserIds.insert(userId)
             } else {
                 onlineUserIds.remove(userId)
+                peerCalls.removeValue(forKey: userId)
             }
         case .profileUpdated(let user):
             if user.id == me, let current = session {
@@ -2290,26 +2394,31 @@ public final class AppModel: ObservableObject {
             if call.initiatorId != me {
                 // A deliberate re-invite into the same still-running room must
                 // be allowed to ring even if this device declined it earlier.
-                if call.status == "ringing",
-                   call.participants.first(where: { $0.userId == me })?.state == "invited" {
+                let invitedHere = call.participants.first(where: { $0.userId == me })?.state == "invited"
+                if call.status == "ringing", invitedHere {
                     dismissedCallIds.remove(call.id)
                 }
-                let conversation = conversations.first(where: { $0.id == call.conversationId })
-                let caller = conversation?.members.first(where: { $0.id == call.initiatorId })?.displayName
-                    ?? "Incoming call"
                 #if !os(iOS)
-                // iOS uses CallKit's system call screen; a local notification
-                // would duplicate it.
-                VeilNotifications.postCall(
-                    title: caller,
-                    body: call.mode == "video" ? "Incoming video call" : "Incoming voice call",
-                    callId: call.id
-                )
+                // Only an actual invitation is a notification. A `call.ring`
+                // that merely announces an already-active room is not an
+                // incoming call and must not duplicate the system UI.
+                if call.status == "ringing", invitedHere {
+                    let conversation = conversations.first(where: { $0.id == call.conversationId })
+                    let caller = conversation?.members.first(where: { $0.id == call.initiatorId })?.displayName
+                        ?? "Incoming call"
+                    VeilNotifications.postCall(
+                        title: caller,
+                        body: call.mode == "video" ? "Incoming video call" : "Incoming voice call",
+                        callId: call.id
+                    )
+                }
                 #endif
             }
             applyCallState(call)
         case .callState(let call):
             applyCallState(call)
+        case .callPresence(let presence):
+            applyPeerCallPresence(presence)
         case .callSignal(let callId, let from, let data):
             guard from == "sfu" else { return }
             callController.handle(signal: data, callId: callId)
@@ -2339,9 +2448,11 @@ public final class AppModel: ObservableObject {
             Task {
                 await deliverPendingNotificationReplies()
                 await refreshConversations()
+                await refreshPeerCallPresence()
                 if activeCall != nil {
                     await refreshOngoingCalls()
                     refreshCallSummary()
+                    await syncActiveCallWithServer()
                 } else if incomingCall == nil {
                     await restoreActiveCall()
                 } else {

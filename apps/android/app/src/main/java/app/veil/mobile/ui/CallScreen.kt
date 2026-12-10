@@ -102,6 +102,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.BottomSheetScaffold
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -328,6 +329,7 @@ private fun CallStage(
     CallStageLayout(
         title = title,
         callStatus = model.callStatus,
+        serverStatus = call?.status,
         peer = peer,
         me = model.currentUser,
         elapsedSeconds = elapsed,
@@ -410,6 +412,7 @@ private fun CallStage(
 private fun CallStageLayout(
     title: String,
     callStatus: String,
+    serverStatus: String? = null,
     peer: User?,
     me: User?,
     elapsedSeconds: Long,
@@ -747,6 +750,27 @@ private fun CallStageLayout(
                         else onMinimize()
                     },
                 )
+                if (callStatus == "connecting" || callStatus == "starting") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.5.dp,
+                            color = DiscordMuted,
+                        )
+                        Text(
+                            if (serverStatus == "ringing") "Ringing…" else "Connecting…",
+                            color = DiscordMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
                 if (callStatus == "reconnecting" || callStatus == "failed") {
                     Row(
                         modifier = Modifier

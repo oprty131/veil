@@ -559,6 +559,12 @@ impl Core {
                     let args: Args = parse(args)?;
                     Ok(serde_json::to_value(self.api.get_call(&args.id).await?)?)
                 }
+                "call.rejoin" => {
+                    #[derive(Deserialize)]
+                    struct Args { id: String }
+                    let args: Args = parse(args)?;
+                    Ok(serde_json::to_value(self.api.rejoin_call(&args.id).await?)?)
+                }
                 "call.accept" | "call.reject" | "call.end" | "call.leave" => {
                     #[derive(Deserialize)]
                     struct Args { id: String }
@@ -568,6 +574,9 @@ impl Core {
                 }
                 "call.active" => {
                     Ok(serde_json::to_value(self.api.active_calls().await?)?)
+                }
+                "call.presence" => {
+                    Ok(serde_json::to_value(self.api.peer_call_presence().await?)?)
                 }
                 "call.token" => {
                     #[derive(Deserialize)]

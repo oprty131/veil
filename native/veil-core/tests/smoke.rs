@@ -33,6 +33,8 @@ fn login_list_open_send_delete() {
     let conversations = call(&core, "chat.list", json!({}));
     let list = conversations.as_array().expect("conversation array");
     assert!(!list.is_empty(), "expected at least one conversation");
+    let peer_calls = call(&core, "call.presence", json!({}));
+    assert!(peer_calls.is_array(), "peer call presence is exposed to the core");
     let convo = list.iter().find(|c| c["kind"] == "direct").expect("direct conversation");
     let id = convo["id"].as_str().unwrap();
     let opened = call(&core, "chat.open", json!({ "conversationId": id, "limit": 10 }));

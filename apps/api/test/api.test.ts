@@ -517,6 +517,11 @@ test("calls: start, accept, SFU signaling, end", async () => {
   );
   const ring = bobFrames.find((f) => f.t === "call.ring" && f.call.id === call.id);
   assert.equal(ring.call.participants.find((p: any) => p.userId === bob.user.id)?.state, "invited");
+  await waitFor(
+    () => bobFrames.some((f) => f.t === "call.presence" && f.userId === alice.user.id && f.inCall),
+    5000,
+    "server call.presence for a peer in a live call",
+  );
 
   assert.ok(["sfu", "mesh"].includes(call.provider));
   if (call.provider === "sfu") assert.ok(call.roomName);
@@ -526,6 +531,11 @@ test("calls: start, accept, SFU signaling, end", async () => {
   assert.equal(accepted.status, "active");
   assert.ok(accepted.version > call.version, "accept advances the call version");
   assert.ok(accepted.startedAt);
+  const presence = await api("/v1/calls/presence", { token: bob.accessToken });
+  assert.ok(
+    presence.some((p: any) => p.userId === alice.user.id && p.inCall && p.callId === call.id),
+    "a peer's live call is visible from every DM, through server presence",
+  );
   await waitFor(
     () => bobFrames.some((f) => f.t === "call.state" && f.call.id === call.id && f.call.status === "active"),
     5000,
@@ -586,6 +596,19 @@ test("calls: start, accept, SFU signaling, end", async () => {
     "a call log waits for the last participant",
   );
 
+  // A reconnect/rejoin restores this participant without accepting an
+  // invitation or creating another room.
+  const rejoinedViaRoute = await api("/v1/calls/" + call.id + "/rejoin", {
+    method: "POST",
+    token: alice.accessToken,
+  });
+  assert.equal(rejoinedViaRoute.id, call.id);
+  assert.equal(
+    rejoinedViaRoute.participants.find((p: any) => p.userId === alice.user.id)?.state,
+    "joined",
+    "rejoin restores the participant row in the existing room",
+  );
+
   // Starting again while the other person is still in the room rejoins the
   // same call instead of creating a duplicate or connecting as `left`.
   const rejoined = await api("/v1/calls", {
@@ -605,6 +628,12 @@ test("calls: start, accept, SFU signaling, end", async () => {
   const ended = await api("/v1/calls/" + call.id + "/end", { method: "POST", token: bob.accessToken });
   assert.equal(ended.status, "ended");
   assert.ok(ended.version > leftAgain.version, "the final hang-up advances the version");
+  const afterPresence = await api("/v1/calls/presence", { token: bob.accessToken });
+  assert.equal(
+    afterPresence.some((p: any) => p.userId === alice.user.id && p.inCall),
+    false,
+    "the call indicator disappears when the room ends",
+  );
   const history = await api("/v1/conversations/" + conv.id + "/messages", { token: alice.accessToken });
   const callLog = history.messages.find((m: any) => m.type === "call" && m.body.callId === call.id);
   assert.ok(callLog, "ending a call leaves a call log message");
@@ -629,6 +658,14 @@ test("calls: start, accept, SFU signaling, end", async () => {
     "the other participant is invited again",
   );
   await api("/v1/calls/" + next.id + "/end", { method: "POST", token: alice.accessToken });
+
+  // Two simultaneous presses (or two devices) must converge on one room.
+  const [parallelA, parallelB] = await Promise.all([
+    api("/v1/calls", { token: alice.accessToken, body: { conversationId: conv.id, mode: "audio" } }),
+    api("/v1/calls", { token: alice.accessToken, body: { conversationId: conv.id, mode: "audio" } }),
+  ]);
+  assert.equal(parallelA.id, parallelB.id, "concurrent starts share one server room");
+  await api("/v1/calls/" + parallelA.id + "/end", { method: "POST", token: alice.accessToken });
 
   const ice = await api("/v1/calls/ice", { token: alice.accessToken });
   assert.ok(Array.isArray(ice.iceServers));

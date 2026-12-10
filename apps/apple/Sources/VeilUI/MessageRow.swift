@@ -9,12 +9,19 @@ import UIKit
 
 struct MessageRow: View {
     @EnvironmentObject private var model: AppModel
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     let message: Message
     let conversation: Conversation
     var highlighted: Bool = false
     var onJump: ((String) -> Void)? = nil
     var onRequestDelete: (() -> Void)? = nil
     var receiptStatus: String? = nil
+    /// Grouping is computed by the list, not guessed from appearance. A group
+    /// starts a new avatar/name block and ends the footer/extra spacing.
+    var isGroupStart: Bool = true
+    var isGroupEnd: Bool = true
     @State private var gallery: GalleryRequest?
 
     private var mine: Bool { message.senderId == model.me }
@@ -29,9 +36,20 @@ struct MessageRow: View {
     }
 
     private var alignment: HorizontalAlignment { mine ? .trailing : .leading }
-    /// Media cards have a fixed Discord-like width; leave them enough room on
-    /// a phone instead of squeezing the 306 pt card behind a 44 pt spacer.
-    private var minSpacer: CGFloat { message.attachments.isEmpty ? 44 : 8 }
+    /// A small gutter keeps an outgoing bubble from touching the right edge.
+    /// Do not reserve a phone-sized 44 pt spacer: on narrow iPhones that made
+    /// long messages wrap far earlier than the available width required.
+    private var minSpacer: CGFloat { message.attachments.isEmpty ? 12 : 4 }
+    private var bubbleMaxWidth: CGFloat {
+        #if os(iOS)
+        if horizontalSizeClass == .compact {
+            return message.attachments.isEmpty ? 290 : 334
+        }
+        return message.attachments.isEmpty ? 560 : 520
+        #else
+        return message.attachments.isEmpty ? 520 : 480
+        #endif
+    }
 
     var body: some View {
         if message.type == "call" && !deleted {
@@ -40,14 +58,18 @@ struct MessageRow: View {
         HStack(alignment: .bottom, spacing: 8) {
             if mine {
                 Spacer(minLength: minSpacer)
-            } else {
+            } else if isGroupStart {
                 AvatarView(name: sender?.displayName ?? name, url: sender?.avatarUrl, size: 30)
+            } else {
+                Color.clear.frame(width: 30, height: 1)
             }
             VStack(alignment: alignment, spacing: 3) {
-                Text(sender?.displayName ?? name)
-                    .font(.system(.caption2, design: .rounded, weight: .semibold))
-                    .foregroundStyle(mine ? VeilTheme.mint : VeilTheme.violet)
-                    .padding(.horizontal, 4)
+                if !mine && isGroupStart {
+                    Text(sender?.displayName ?? name)
+                        .font(.system(.caption2, design: .rounded, weight: .semibold))
+                        .foregroundStyle(VeilTheme.violet)
+                        .padding(.horizontal, 4)
+                }
 
                 if deleted {
                     Text("This message was deleted")
@@ -56,7 +78,7 @@ struct MessageRow: View {
                         .foregroundStyle(VeilTheme.muted.opacity(0.65))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 8)
-                        .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+                        .background(VeilTheme.elevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 } else {
                     VStack(alignment: alignment, spacing: 6) {
                         if let replyId = message.replyTo {
@@ -64,8 +86,9 @@ struct MessageRow: View {
                         }
                         content
                     }
-                        .padding(.horizontal, mediaOnly ? 0 : 10)
-                        .padding(.vertical, mediaOnly ? 0 : 7)
+                        .frame(maxWidth: bubbleMaxWidth, alignment: Alignment(horizontal: alignment, vertical: .center))
+                        .padding(.horizontal, mediaOnly ? 0 : 11)
+                        .padding(.vertical, mediaOnly ? 0 : 8)
                         .background {
                             if !mediaOnly {
                                 if mine {
@@ -76,34 +99,37 @@ struct MessageRow: View {
                                 }
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 15, style: .continuous)
+                        .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: mediaOnly ? 10 : 16, style: .continuous)
                             .stroke(mediaOnly ? Color.clear : (mine ? VeilTheme.violet.opacity(0.24) : VeilTheme.border), lineWidth: 1))
                 }
 
-                HStack(spacing: 5) {
-                    Text(footerStamp)
-                        .font(.system(size: 8, design: .rounded))
-                        .foregroundStyle(VeilTheme.muted.opacity(0.65))
-                    if message.editedAt != nil {
-                        Text("edited")
+                if isGroupEnd || receiptStatus != nil {
+                    HStack(spacing: 5) {
+                        Text(footerStamp)
                             .font(.system(size: 8, design: .rounded))
-                            .foregroundStyle(VeilTheme.muted.opacity(0.55))
+                            .foregroundStyle(VeilTheme.muted.opacity(0.65))
+                        if message.editedAt != nil {
+                            Text("edited")
+                                .font(.system(size: 8, design: .rounded))
+                                .foregroundStyle(VeilTheme.muted.opacity(0.55))
+                        }
+                        if let receiptStatus {
+                            Text(receiptStatus)
+                                .font(.system(size: 8, weight: .medium, design: .rounded))
+                                .foregroundStyle(receiptStatus == "Seen" ? VeilTheme.mint.opacity(0.9) : VeilTheme.muted.opacity(0.7))
+                        }
                     }
-                    if let receiptStatus {
-                        Text(receiptStatus)
-                            .font(.system(size: 8, weight: .medium, design: .rounded))
-                            .foregroundStyle(receiptStatus == "Seen" ? VeilTheme.mint.opacity(0.9) : VeilTheme.muted.opacity(0.7))
-                    }
+                    .padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 4)
             }
             if !mine {
                 Spacer(minLength: minSpacer)
             }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .padding(.vertical, 4)
+        .padding(.top, isGroupStart ? 6 : 1)
+        .padding(.bottom, isGroupEnd ? 4 : 0)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(VeilTheme.violet.opacity(highlighted ? 0.20 : 0))
@@ -361,12 +387,13 @@ struct MessageRow: View {
         Group {
             switch message.type {
         case "image", "video", "file", "audio":
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: mine ? .trailing : .leading, spacing: 7) {
                 attachmentsSection
                 if let caption = message.body.caption, !caption.isEmpty {
                     Text(caption)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text.opacity(0.94))
+                        .multilineTextAlignment(mine ? .trailing : .leading)
                 }
             }
         case "call":
@@ -385,6 +412,7 @@ struct MessageRow: View {
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(VeilTheme.text.opacity(0.94))
                         .lineSpacing(2)
+                        .multilineTextAlignment(mine ? .trailing : .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let link, let destination = URL(string: link) {

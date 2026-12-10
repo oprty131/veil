@@ -9,6 +9,7 @@ export async function sendSfuSignal(
   callId: string,
   userId: string,
   data: Record<string, unknown>,
+  timeoutMs = 8_000,
 ): Promise<void> {
   if (!sfuEnabled()) throw badRequest("The SFU is not configured");
   let response: Response;
@@ -20,7 +21,7 @@ export async function sendSfuSignal(
         "x-veil-sfu-secret": config.sfu.sharedSecret,
       },
       body: JSON.stringify({ callId, userId, data }),
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     console.error("[sfu] signal request failed", (err as Error).message);

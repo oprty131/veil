@@ -221,12 +221,16 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
           case "call.invite": {
             const call = await startCall(userId, frame.conversationId, frame.mode);
             const ids = await memberIds(frame.conversationId);
-            await hub.deliver(ids.filter((id) => id !== userId), { t: "call.ring", call });
+            const invited = call.participants
+              .filter((p) => p.userId !== userId && p.state === "invited")
+              .map((p) => p.userId);
+            await hub.deliver(invited, { t: "call.ring", call });
             // Keep every device of the caller in sync with the authoritative
             // room, not only the device that pressed Call.
             await hub.deliver(ids, { t: "call.state", call });
+            await hub.notifyCallPresence(userId).catch(() => undefined);
             hub.sendTo(client, { t: "call.ring", call });
-            void sendPush(ids.filter((id) => id !== userId), {
+            void sendPush(invited, {
               title: "Incoming Veil call",
               body: `${displayNameSnapshot} is calling (${call.mode === "video" ? "video" : "voice"})`,
               data: {
@@ -243,6 +247,7 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             const call = await acceptCall(frame.callId, userId);
             const ids = await memberIds(call.conversationId);
             await hub.deliver(ids, { t: "call.state", call });
+            await hub.notifyCallPresence(userId).catch(() => undefined);
             return;
           }
 
@@ -251,6 +256,7 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
             const call = result.call;
             const ids = await memberIds(call.conversationId);
             await hub.deliver(ids, { t: "call.state", call });
+            await hub.notifyCallPresence(userId).catch(() => undefined);
             // The end transition writes a single durable summary. Previously
             // this emitted "Declined" immediately and the caller's hang-up
             // emitted "Missed", so one declined call left two messages.
@@ -275,8 +281,10 @@ export function registerWebsocket(app: FastifyInstance, deps: Deps): void {
           case "call.end": {
             const result = await endCall(frame.callId, userId);
             const call = result.call;
+            await sendSfuSignal(call.id, userId, { type: "leave" }, 2_000).catch(() => undefined);
             const ids = await memberIds(call.conversationId);
             await hub.deliver(ids, { t: "call.state", call });
+            await hub.notifyCallPresence(userId).catch(() => undefined);
             if (result.transitioned) {
               try {
                 const sent = await sendMessage({

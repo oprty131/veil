@@ -3,7 +3,8 @@ import type { Cache } from "../cache.js";
 import { q } from "../db/index.js";
 import { cachedMemberIds } from "../services/conversations.js";
 import { isOnline, markOffline, onlineUsers } from "../services/presence.js";
-import { callSummary, disconnectCall } from "../services/calls.js";
+import { callSummary, disconnectCall, callPresenceForUser, peerCallPresence } from "../services/calls.js";
+import { sendSfuSignal } from "../services/sfu.js";
 import { invalidateMessagePageCache, sendMessage } from "../services/messages.js";
 import { randomUUID } from "node:crypto";
 
@@ -130,6 +131,52 @@ export class Hub {
     );
   }
 
+  /**
+   * Publish the account's real joined-call state to every DM peer. Unlike a
+   * `call.state` frame, this follows the person across conversations, so the
+   * green "In a call" indicator is true even while they are on another DM.
+   */
+  async notifyCallPresence(userId: string): Promise<void> {
+    const [presence, peers] = await Promise.all([
+      callPresenceForUser(userId).catch(() => null),
+      q<{ user_id: string }>(
+        "select distinct m2.user_id from conversation_members m1 " +
+          "join conversation_members m2 on m2.conversation_id = m1.conversation_id " +
+          "where m1.user_id = $1 and m2.user_id <> $1",
+        [userId],
+      ).catch(() => []),
+    ]);
+    if (!presence || !peers.length) return;
+    await this.deliver(peers.map((p) => p.user_id), {
+      t: "call.presence",
+      userId: presence.userId,
+      inCall: presence.inCall,
+      callId: presence.callId,
+      conversationId: presence.conversationId,
+      mode: presence.mode,
+      status: presence.status,
+      version: presence.version,
+      updatedAt: presence.updatedAt,
+    });
+  }
+
+  async sendPeerCallPresence(client: Client): Promise<void> {
+    const calls = await peerCallPresence(client.userId).catch(() => []);
+    for (const presence of calls) {
+      this.sendTo(client, {
+        t: "call.presence",
+        userId: presence.userId,
+        inCall: presence.inCall,
+        callId: presence.callId,
+        conversationId: presence.conversationId,
+        mode: presence.mode,
+        status: presence.status,
+        version: presence.version,
+        updatedAt: presence.updatedAt,
+      });
+    }
+  }
+
   async onConnect(client: Client): Promise<void> {
     // A reconnect within the grace window cancels the pending leave.
     for (const [key, timer] of this.disconnectTimers) {
@@ -152,6 +199,9 @@ export class Hub {
     for (const peerId of online) {
       this.sendTo(client, { t: "presence", userId: peerId, online: true, lastSeenAt: null });
     }
+    // A fresh socket must learn which peers are already in live calls. Without
+    // this snapshot a reconnect showed stale/absent "In a call" indicators.
+    await this.sendPeerCallPresence(client).catch(() => undefined);
   }
 
   async onDisconnect(client: Client): Promise<void> {
@@ -181,6 +231,11 @@ export class Hub {
           if (this.socketsFor(client.userId).length > 0) return;
           const result = await disconnectCall(call.id, client.userId).catch(() => null);
           if (!result) return;
+          // Close the stale media peer too. A dead PeerConnection can keep
+          // publishing old tracks for minutes, which made the next call from
+          // this account collide with / receive the previous session.
+          await sendSfuSignal(call.id, client.userId, { type: "leave" }, 2_000).catch(() => undefined);
+          await this.notifyCallPresence(client.userId).catch(() => undefined);
           const updated = result.call;
           const ids = await cachedMemberIds(this.cache, call.conversation_id).catch(() => []);
           if (ids.length) await this.deliver(ids, { t: "call.state", call: updated }).catch(() => {});

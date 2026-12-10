@@ -147,6 +147,18 @@ data class CallToken(
 data class CallFrame(val call: Call)
 
 @Serializable
+data class CallPresence(
+    val userId: String,
+    val inCall: Boolean,
+    val callId: String? = null,
+    val conversationId: String? = null,
+    val mode: String? = null,
+    val status: String? = null,
+    val version: Long = 0,
+    val updatedAt: String? = null,
+)
+
+@Serializable
 data class ProfileFrame(val user: User)
 
 @Serializable

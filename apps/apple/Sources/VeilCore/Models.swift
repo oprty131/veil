@@ -300,6 +300,17 @@ public struct InAppBanner: Identifiable, Sendable {
     }
 }
 
+public struct CallPresence: Codable, Hashable, Sendable {
+    public let userId: String
+    public let inCall: Bool
+    public let callId: String?
+    public let conversationId: String?
+    public let mode: String?
+    public let status: String?
+    public let version: Int?
+    public let updatedAt: String?
+}
+
 public struct CallSummary: Codable, Identifiable, Hashable, Sendable {
     public struct Participant: Codable, Hashable, Sendable {
         public let userId: String

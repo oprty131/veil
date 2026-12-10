@@ -42,6 +42,7 @@ public enum VeilEvent {
     case sessionUpdated(ServerSession)
     case callRing(CallSummary)
     case callState(CallSummary)
+    case callPresence(CallPresence)
     case callSignal(callId: String, from: String, data: [String: Any])
     case attachmentUploaded(uploadId: String, attachment: Attachment)
     case attachmentFailed(uploadId: String, reason: String)
@@ -91,6 +92,8 @@ public enum VeilEvent {
             if let call = decode(CallFrame.self)?.call { return .callRing(call) }
         case "call.state":
             if let call = decode(CallFrame.self)?.call { return .callState(call) }
+        case "call.presence":
+            if let presence = decode(CallPresence.self) { return .callPresence(presence) }
         case "call.signal":
             return .callSignal(
                 callId: payload["callId"] as? String ?? "",

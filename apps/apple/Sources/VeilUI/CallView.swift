@@ -270,7 +270,7 @@ struct CallView: View {
         } else if model.callStatus == "connecting" || model.callStatus == "starting" {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini).tint(Color(hex: 0xAAB4FF))
-                Text("Connecting…")
+                Text(model.activeCall?.status == "ringing" ? "Ringing…" : "Connecting…")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(Color(hex: 0xB5BAC1))
                 Spacer(minLength: 4)

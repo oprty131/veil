@@ -14,7 +14,7 @@ struct ConversationView: View {
     private var ongoingCall: CallSummary? { model.ongoingCall(for: conversation.id) }
     private var ongoingIsAudio: Bool { ongoingCall?.mode == "audio" }
     private var ongoingIsVideo: Bool { ongoingCall?.mode == "video" }
-    private var localCall: Bool { model.activeCall?.conversationId == conversation.id }
+    private var inAnyCall: Bool { model.activeCall != nil }
     private var title: String { conversation.displayTitle(me: model.me) }
     private var messages: [Message] { model.messages[conversation.id] ?? [] }
     private var lastOutgoingId: String? {
@@ -151,7 +151,7 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .help("Search this conversation")
             Button {
-                if localCall {
+                if inAnyCall {
                     Task { await model.endCall() }
                 } else if let ongoingCall {
                     Task { await model.startCall(mode: ongoingCall.mode, forceVeil: true) }
@@ -159,21 +159,20 @@ struct ConversationView: View {
                     confirmCallMode = "audio"
                 }
             } label: {
-                Image(systemName: localCall ? "phone.down.fill" : "phone.fill")
+                Image(systemName: inAnyCall ? "phone.down.fill" : "phone.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(localCall ? .white : (ongoingIsAudio ? VeilTheme.mint : VeilTheme.muted))
+                    .foregroundStyle(inAnyCall ? .white : VeilTheme.muted)
                     .frame(width: 30, height: 30)
                     .background(
-                        localCall ? VeilTheme.danger
-                            : (ongoingIsAudio ? VeilTheme.mint.opacity(0.16) : VeilTheme.elevated.opacity(0.65)),
+                        inAnyCall ? VeilTheme.danger : VeilTheme.elevated.opacity(0.65),
                         in: Circle()
                     )
             }
             .buttonStyle(.plain)
-            .disabled(!localCall && (ongoingCall != nil ? !ongoingIsAudio
+            .disabled(!inAnyCall && (ongoingCall != nil ? !ongoingIsAudio
                       : (model.incomingCall != nil || model.callStatus != "idle")))
-            .help(localCall ? "End call" : (ongoingIsAudio ? "Join ongoing audio call" : "Voice call"))
-            .accessibilityLabel(localCall ? "End call" : (ongoingIsAudio ? "Join ongoing audio call" : "Voice call"))
+            .help(inAnyCall ? "End call" : (ongoingIsAudio ? "Join ongoing audio call" : "Voice call"))
+            .accessibilityLabel(inAnyCall ? "End call" : (ongoingIsAudio ? "Join ongoing audio call" : "Voice call"))
             .accessibilityIdentifier("call-voice-button")
             Button {
                 if ongoingIsVideo {
@@ -184,15 +183,12 @@ struct ConversationView: View {
             } label: {
                 Image(systemName: ongoingIsVideo ? "video.fill" : "video")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ongoingIsVideo ? VeilTheme.mint : VeilTheme.muted)
+                    .foregroundStyle(VeilTheme.muted)
                     .frame(width: 30, height: 30)
-                    .background(
-                        ongoingIsVideo ? VeilTheme.mint.opacity(0.16) : VeilTheme.elevated.opacity(0.65),
-                        in: Circle()
-                    )
+                    .background(VeilTheme.elevated.opacity(0.65), in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(localCall || model.activeCall != nil || model.incomingCall != nil ||
+            .disabled(inAnyCall || model.incomingCall != nil ||
                       model.callStatus != "idle" || (ongoingCall != nil && !ongoingIsVideo))
             .help(ongoingIsVideo ? "Join ongoing video call" : "Video call")
             .accessibilityLabel(ongoingIsVideo ? "Join ongoing video call" : "Video call")
@@ -213,9 +209,9 @@ struct ConversationView: View {
     @State private var atBottom = true
     @State private var showJump = false
     @State private var scrollDistance: CGFloat = 0
-    @State private var bottomMarkerVisible = true
     @State private var newBelow = 0
     @State private var viewportHeight: CGFloat = 0
+    @State private var suppressJump = false
     @State private var showSearch = false
     @State private var confirmCallMode: String?
     @State private var deleteTarget: Message?
@@ -247,7 +243,9 @@ struct ConversationView: View {
                             onRequestDelete: { deleteTarget = message },
                             receiptStatus: message.id == lastOutgoingId
                                 ? model.receiptStatus(conversation: conversation, message: message)
-                                : nil
+                                : nil,
+                            isGroupStart: isGroupStart(at: index),
+                            isGroupEnd: isGroupEnd(at: index)
                         )
                         .id(message.id)
                     }
@@ -265,31 +263,21 @@ struct ConversationView: View {
                     Color.clear
                         .frame(height: 1)
                         .id("bottom")
-                        .onAppear {
-                            atBottom = true
-                            bottomMarkerVisible = true
-                            if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
-                        }
-                        .onDisappear {
-                            atBottom = false
-                            bottomMarkerVisible = false
-                            // Lazy stacks release the marker once the bottom is
-                            // well outside the viewport; that is already proof
-                            // the reader is far enough up to want the control.
-                            if !showJump { withAnimation(.easeOut(duration: 0.16)) { showJump = true } }
-                        }
-                        .background(
-                            GeometryReader { marker in
-                                Color.clear.preference(
-                                    key: BottomMarkerKey.self,
-                                    value: marker.frame(in: .named("chatScroll")).maxY
-                                )
-                            }
-                        )
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
+                // Measure the whole content, not only a lazy bottom row: the
+                // marker disappears once it is recycled, which used to make the
+                // jump button flash while the newest message was still visible.
+                .background(
+                    GeometryReader { content in
+                        Color.clear.preference(
+                            key: BottomMarkerKey.self,
+                            value: content.frame(in: .named("chatScroll")).maxY
+                        )
+                    }
+                )
             }
             .coordinateSpace(name: "chatScroll")
             .scrollIndicators(.hidden)
@@ -308,21 +296,22 @@ struct ConversationView: View {
                 guard viewportHeight > 0 else { return }
                 let distance = max(0, maxY - viewportHeight)
                 scrollDistance = distance
-                if bottomMarkerVisible {
-                    // Hysteresis keeps a tiny finger wobble from flashing the
-                    // jump button. The button only appears after a deliberate
-                    // scroll away from the newest message.
-                    if atBottom {
-                        if distance > 120 { atBottom = false }
-                    } else if distance < 60 {
-                        atBottom = true
-                    }
-                    if distance >= 200 {
-                        if !showJump { withAnimation(.easeOut(duration: 0.16)) { showJump = true } }
-                    } else if distance <= 60 {
-                        if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
-                    }
+                // Hysteresis: one threshold arms the "there is newer content"
+                // state, a lower one clears it. This stops tiny finger wobbles
+                // and layout rounding from flashing the control.
+                if distance <= 28 {
+                    atBottom = true
+                } else if distance > 96 {
+                    atBottom = false
                 }
+                if distance >= 160 {
+                    if !showJump, !suppressJump {
+                        withAnimation(.easeOut(duration: 0.16)) { showJump = true }
+                    }
+                } else if distance <= 64 {
+                    if showJump { withAnimation(.easeIn(duration: 0.16)) { showJump = false } }
+                }
+                if distance <= 28, suppressJump { suppressJump = false }
                 if atBottom, newBelow != 0 { newBelow = 0 }
             }
             .opacity(reveal ? 1 : 0)
@@ -352,16 +341,21 @@ struct ConversationView: View {
                     // Sending always brings the new bubble into view, even if
                     // the reader had scrolled up. Incoming messages only follow
                     // when the reader is already near the latest messages.
+                    suppressJump = true
                     if latest.senderId == model.me { atBottom = true }
                     withAnimation(.easeOut(duration: 0.16)) { showJump = false }
                     newBelow = 0
                     scroll(proxy, animated: true)
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        suppressJump = false
+                    }
                 } else {
                     newBelow += 1
                     // A new message is concrete evidence that the reader has
                     // something newer below, even if they were only a little
                     // above the bottom.
-                    if scrollDistance > 60, !showJump {
+                    if scrollDistance >= 160, !showJump {
                         withAnimation(.easeOut(duration: 0.16)) { showJump = true }
                     }
                 }
@@ -427,6 +421,29 @@ struct ConversationView: View {
     private func sameDay(_ a: Message, _ b: Message) -> Bool {
         guard let da = VeilFormat.date(a.createdAt), let db = VeilFormat.date(b.createdAt) else { return false }
         return Calendar.current.isDate(da, inSameDayAs: db)
+    }
+
+    /// Messages from one sender form a visual group while they are close in
+    /// time and no system/call event interrupts them. Grouping drives avatars,
+    /// names, footer timestamps, and spacing, so the list is not a stack of
+    /// identical full rows.
+    private func isGroupStart(at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        return !sameGroup(messages[index - 1], messages[index])
+    }
+
+    private func isGroupEnd(at index: Int) -> Bool {
+        guard index + 1 < messages.count else { return true }
+        return !sameGroup(messages[index], messages[index + 1])
+    }
+
+    private func sameGroup(_ a: Message, _ b: Message) -> Bool {
+        guard a.type != "call", b.type != "call",
+              a.senderId != nil, a.senderId == b.senderId,
+              sameDay(a, b),
+              let first = VeilFormat.date(a.createdAt),
+              let second = VeilFormat.date(b.createdAt) else { return false }
+        return abs(second.timeIntervalSince(first)) <= 300
     }
 
 

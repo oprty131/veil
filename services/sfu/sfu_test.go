@@ -102,6 +102,7 @@ type testClient struct {
 	sfuURL   string
 	apiURL   string
 	inbox    chan signalData
+	session  string
 	pub      *webrtc.PeerConnection
 	sub      *webrtc.PeerConnection
 	gotTrack chan *webrtc.TrackRemote
@@ -145,8 +146,11 @@ func ptr[T any](v T) *T { return &v }
 
 func (c *testClient) post(t *testing.T, data signalData) {
 	t.Helper()
-	raw, _ := json.Marshal(map[string]any{"callId": "call-1", "userId": c.id, "data": data})
-	req, _ := http.NewRequest(http.MethodPost, c.sfuURL+"/signal", bytes.NewReader(raw))
+	if c.session != "" {
+		data.Session = c.session
+	}
+	payload, _ := json.Marshal(map[string]any{"callId": "call-1", "userId": c.id, "data": data})
+	req, _ := http.NewRequest(http.MethodPost, c.sfuURL+"/signal", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Veil-SFU-Secret", "test-secret")
 	resp, err := http.DefaultClient.Do(req)
@@ -369,6 +373,94 @@ func TestScreenExtensionPeerRelaysMediaState(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("media-state from a screen extension peer was not relayed")
+	}
+}
+
+func TestRejoinSameRoomForwardsNewPublisherTracks(t *testing.T) {
+	api, apiSrv := newTestAPI()
+	defer apiSrv.Close()
+	cfg := Config{
+		Addr: "127.0.0.1:0", PublicIP: "127.0.0.1", APIURL: apiSrv.URL + "/callback",
+		APISecret: "api-secret", SharedSecret: "test-secret", UDPPortMin: 52000, UDPPortMax: 52100,
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	sfuSrv := httptest.NewServer(srv.Handler())
+	defer sfuSrv.Close()
+
+	bob := newTestClient(t, "bob", sfuSrv.URL, apiSrv.URL, api.register("bob"))
+	bob.session = "bob-session"
+	bob.post(t, signalData{Type: "join"})
+
+	alice := newTestClient(t, "alice", sfuSrv.URL, apiSrv.URL, api.register("alice"))
+	alice.session = "alice-old"
+	alice.post(t, signalData{Type: "join"})
+	time.Sleep(250 * time.Millisecond)
+
+	publish := func(client *testClient, marker byte) *webrtc.TrackLocalStaticSample {
+		t.Helper()
+		track, err := webrtc.NewTrackLocalStaticSample(
+			webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2},
+			"veil-audio",
+			"veil",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.pub.AddTrack(track); err != nil {
+			t.Fatal(err)
+		}
+		offer, err := client.pub.CreateOffer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.pub.SetLocalDescription(offer); err != nil {
+			t.Fatal(err)
+		}
+		client.post(t, signalData{Type: "offer", PC: "pub", SDP: offer.SDP})
+		go func() {
+			for i := 0; i < 120; i++ {
+				if err := track.WriteSample(media.Sample{Data: bytes.Repeat([]byte{marker}, 160), Duration: 20 * time.Millisecond}); err != nil {
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+		return track
+	}
+
+	publish(alice, 0x11)
+	select {
+	case <-bob.gotTrack:
+	case <-time.After(20 * time.Second):
+		t.Fatal("first publisher track was not forwarded")
+	}
+
+	// A new client for the same account replaces the old SFU peer. This is the
+	// "end a call, start another / reconnect" path that used to collide on
+	// `alice:veil-audio` and silently drop the replacement track.
+	rejoined := newTestClient(t, "alice", sfuSrv.URL, apiSrv.URL, api.register("alice"))
+	rejoined.session = "alice-new"
+	rejoined.post(t, signalData{Type: "join"})
+	time.Sleep(250 * time.Millisecond)
+	publish(rejoined, 0x22)
+	select {
+	case remote := <-bob.gotTrack:
+		if remote.Kind() != webrtc.RTPCodecTypeAudio {
+			t.Fatalf("wanted audio, got %s", remote.Kind())
+		}
+		packet, _, err := remote.ReadRTP()
+		if err != nil {
+			t.Fatalf("read replacement rtp: %v", err)
+		}
+		if packet == nil || len(packet.Payload) == 0 {
+			t.Fatal("empty replacement rtp")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("replacement publisher track was not forwarded")
 	}
 }
 

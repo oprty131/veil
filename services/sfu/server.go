@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -247,6 +248,11 @@ func (s *Server) join(callID, userID, session string) error {
 	p.session = session
 	room.addPeer(p)
 	if existing != nil {
+		// Drop the old publisher's tracks before the replacement starts
+		// publishing. Reusing a room used to leave `alice:veil-audio` in the
+		// room while the new session tried to register the same id, so the
+		// second call connected at the ICE level but forwarded no media.
+		room.removePublisherTracks(existing)
 		existing.close()
 	}
 
@@ -571,7 +577,11 @@ func (r *Room) snapshotTracks() []*PublishedTrack {
 }
 
 func (r *Room) addTrack(p *Peer, remote *webrtc.TrackRemote) (*PublishedTrack, error) {
-	id := p.id + ":" + remote.ID()
+	// Include a generation in the internal track id. A rejoin can re-use the
+	// same client track id ("veil-audio") while the previous peer is still
+	// being torn down; without this the new publisher was rejected as a
+	// duplicate and the reconnected call carried no audio or video.
+	id := p.id + ":" + strconv.FormatInt(time.Now().UnixNano(), 36) + ":" + remote.ID()
 	local, err := webrtc.NewTrackLocalStaticRTP(remote.Codec().RTPCodecCapability, id, remote.StreamID())
 	if err != nil {
 		return nil, err
@@ -598,6 +608,42 @@ func (r *Room) addTrack(p *Peer, remote *webrtc.TrackRemote) (*PublishedTrack, e
 		}
 	}
 	return t, nil
+}
+
+// removePublisherTracks detaches every track owned by a peer without touching
+// the peer map. A replacement join calls this before closing the old peer so
+// subscribers stop receiving the previous session immediately and the room
+// never keeps stale `user:track` ids around.
+func (r *Room) removePublisherTracks(p *Peer) {
+	r.mu.Lock()
+	removed := make([]*PublishedTrack, 0)
+	for id, t := range r.tracks {
+		if t.publisher == p {
+			delete(r.tracks, id)
+			removed = append(removed, t)
+		}
+	}
+	others := make([]*Peer, 0, len(r.peers))
+	for _, other := range r.peers {
+		if other != p {
+			others = append(others, other)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, t := range removed {
+		for _, other := range others {
+			other.removeSubTrack(t.id)
+		}
+	}
+	if p.screenSharing.Swap(false) {
+		for _, other := range others {
+			if sameUser(other.id, p.id) {
+				continue
+			}
+			other.notify(map[string]any{"type": "media-state", "from": p.id, "screen": false})
+		}
+	}
 }
 
 func (r *Room) removePeer(p *Peer) {

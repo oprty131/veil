@@ -54,10 +54,12 @@ description exists.
 ```text
 POST   /v1/calls                    { conversationId, mode: "audio" | "video" }
 POST   /v1/calls/:id/accept         callee joins
+POST   /v1/calls/:id/rejoin         reconnect restores a joined participant
 POST   /v1/calls/:id/reject         callee declines
 POST   /v1/calls/:id/leave          participant leaves
 POST   /v1/calls/:id/end            initiator ends for everyone
 GET    /v1/calls/:id
+GET    /v1/calls/presence           which DM peers are currently in a call
 POST   /v1/calls/:id/token          SFU ICE servers for this participant
 GET    /v1/calls/ice                ICE servers + sfu flag
 ```

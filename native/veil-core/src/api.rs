@@ -269,8 +269,16 @@ impl Api {
         self.request(Method::GET, &format!("/v1/calls/{id}"), None).await
     }
 
+    pub async fn rejoin_call(&self, id: &str) -> Result<Call, CoreError> {
+        self.request(Method::POST, &format!("/v1/calls/{id}/rejoin"), Some(json!({}))).await
+    }
+
     pub async fn active_calls(&self) -> Result<Vec<Call>, CoreError> {
         self.request(Method::GET, "/v1/calls/active", None).await
+    }
+
+    pub async fn peer_call_presence(&self) -> Result<Vec<CallPresence>, CoreError> {
+        self.request(Method::GET, "/v1/calls/presence", None).await
     }
 
     pub async fn call_action(&self, id: &str, action: &str) -> Result<Call, CoreError> {

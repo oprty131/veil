@@ -162,7 +162,7 @@ The API is versioned under `/v1`:
 - `/v1/users/*` profile and people search
 - `/v1/search` message search
 - `/v1/archive/status` archive telemetry
-- `/v1/calls/*` call lifecycle, ICE, Pion SFU tokens
+- `/v1/calls/*` call lifecycle, ICE, Pion SFU tokens, peer call presence
 - `/v1/ws` authenticated WebSocket
 
 Message sends are idempotent on `(conversation_id, sender_id, clientId)`. The WebSocket carries `message.new`, `message.ack`, `message.updated`, `typing`, `read`, `presence`, and call frames.
