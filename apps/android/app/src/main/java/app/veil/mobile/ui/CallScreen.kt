@@ -138,6 +138,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1182,6 +1184,7 @@ private fun CallTopBar(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.075f))
+                .semantics { contentDescription = "Participants" }
                 .clickable(onClick = onParticipants)
                 .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,

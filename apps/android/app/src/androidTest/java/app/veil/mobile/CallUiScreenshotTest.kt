@@ -92,7 +92,10 @@ class CallUiScreenshotTest {
             compose.onAllNodesWithContentDescription("Voice call").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Voice call").performClick()
-        waitText("Ringing...", 45_000)
+        compose.waitUntil(45_000) {
+            compose.onAllNodesWithText("Ringing…", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Ringing...", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
         // The reference screenshots show the muted state; the red badge and
         // white mic button are part of the layout being compared.
         compose.onNodeWithContentDescription("Mute microphone").performClick()

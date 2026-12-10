@@ -43,6 +43,40 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Provision a fresh pair of emulator accounts
+        run: |
+          set -euo pipefail
+          BASE=https://api.peeky.cc
+          SUFFIX="$(date +%s)$((RANDOM % 100000))"
+          PASSWORD="Ci${SUFFIX}pw"
+          register() {
+            local username="$1" display="$2" device_id
+            device_id=$(python3 -c 'import uuid; print(uuid.uuid4())')
+            curl -fsS "$BASE/v1/auth/register" \
+              -H 'content-type: application/json' \
+              -d "{\"username\":\"$username\",\"password\":\"$PASSWORD\",\"displayName\":\"$display\",\"device\":{\"id\":\"$device_id\",\"name\":\"GitHub emulator\",\"platform\":\"android\"}}"
+          }
+          ALICE_USER="cia${SUFFIX}"
+          BOB_USER="cib${SUFFIX}"
+          ALICE_PEER="CI Alice ${SUFFIX}"
+          BOB_PEER="CI Bob ${SUFFIX}"
+          ALICE_JSON=$(register "$ALICE_USER" "$ALICE_PEER")
+          BOB_JSON=$(register "$BOB_USER" "$BOB_PEER")
+          ALICE_TOKEN=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["session"]["accessToken"])' <<<"$ALICE_JSON")
+          BOB_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["session"]["user"]["id"])' <<<"$BOB_JSON")
+          CONVERSATION_JSON=$(curl -fsS "$BASE/v1/conversations" \
+            -H "authorization: Bearer $ALICE_TOKEN" \
+            -H 'content-type: application/json' \
+            -d "{\"kind\":\"direct\",\"memberIds\":[\"$BOB_ID\"]}")
+          CONVERSATION_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$CONVERSATION_JSON")
+          echo "::add-mask::$ALICE_TOKEN"
+          echo "::add-mask::$PASSWORD"
+          {
+            echo "VEIL_TEST_USERNAME=$ALICE_USER"
+            echo "VEIL_TEST_PASSWORD=$PASSWORD"
+            echo "VEIL_TEST_PEER=$BOB_PEER"
+            echo "VEIL_TEST_CONVERSATION=$CONVERSATION_ID"
+          } >> "$GITHUB_ENV"
       - name: Run media delivery test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -53,7 +87,11 @@ jobs:
           disable-animations: true
           script: |
             chmod +x apps/android/gradlew
-            ./apps/android/gradlew -p apps/android :app:connectedDebugAndroidTest --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+            ./apps/android/gradlew -p apps/android :app:connectedDebugAndroidTest --no-daemon \
+              -Dorg.gradle.jvmargs=-Xmx3g \
+              -Pandroid.testInstrumentationRunnerArguments.username="$VEIL_TEST_USERNAME" \
+              -Pandroid.testInstrumentationRunnerArguments.password="$VEIL_TEST_PASSWORD" \
+              -Pandroid.testInstrumentationRunnerArguments.peerName="$VEIL_TEST_PEER"
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
