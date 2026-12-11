@@ -878,38 +878,51 @@ private fun CallStageLayout(
                     } else {
                         val screen = remoteTracks.firstOrNull { it.screen }?.takeIf { remoteScreenSharing }
                         val remoteCamera = remoteTracks.firstOrNull { !it.screen }
+                        val topTrack = screen?.track ?: remoteCamera?.track
                         Column(Modifier.fillMaxSize()) {
-                            if (screen != null) {
-                                Box(
-                                    Modifier
-                                        .weight(1.35f)
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xFF17191D))
-                                        .clickable(onClick = onFullscreenScreen),
-                                ) {
-                                    CallTextureVideo(
-                                        screen.track,
-                                        eglContext,
-                                        Modifier.fillMaxSize(),
-                                    )
-                                    if (remoteCamera != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(10.dp)
-                                                .size(width = 108.dp, height = 156.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(VeilPanel),
-                                        ) {
-                                            CallVideo(
-                                                remoteCamera.track,
-                                                eglContext,
-                                                revision,
-                                                Modifier.fillMaxSize(),
-                                            )
-                                        }
+                            Box(
+                                Modifier
+                                    .weight(if (screen != null) 1.35f else 1f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF17191D))
+                                    .clickable {
+                                        if (screen != null) onFullscreenScreen()
+                                        else if (!sheetExpanded) dockVisible = !dockVisible
+                                    },
+                            ) {
+                                // Keep this exact CallVideo call site mounted while
+                                // camera -> screen transitions happen. The existing
+                                // SurfaceView keeps its surface and only swaps the
+                                // sink; a newly composed screen tile often never
+                                // received a surface and rendered black.
+                                CallVideo(
+                                    topTrack,
+                                    eglContext,
+                                    revision,
+                                    Modifier.fillMaxSize(),
+                                )
+                                if (topTrack == null) {
+                                    Column(
+                                        modifier = Modifier.align(Alignment.Center),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Avatar(
+                                            name = peer?.displayName ?: title,
+                                            url = peer?.avatarUrl,
+                                            size = 104.dp,
+                                            grayscale = !remoteJoined,
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            peer?.displayName ?: title,
+                                            color = DiscordText,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                     }
+                                }
+                                if (screen != null) {
                                     Row(
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
@@ -934,47 +947,22 @@ private fun CallStageLayout(
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(9.dp))
-                                ParticipantTile(
-                                    name = me?.displayName ?: "You",
-                                    avatarUrl = me?.avatarUrl,
-                                    videoTrack = localTrack.takeIf { cameraEnabled && showMyCamera },
-                                    eglContext = eglContext,
-                                    revision = revision,
-                                    joined = true,
-                                    isSelf = true,
-                                    micEnabled = micEnabled,
-                                    onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
-                                    modifier = Modifier.weight(0.65f).fillMaxWidth(),
-                                )
-                            } else {
-                                ParticipantTile(
-                                    name = remoteCamera?.name?.takeUnless { it == "Guest" }
-                                        ?: peer?.displayName ?: title,
-                                    avatarUrl = peer?.avatarUrl,
-                                    videoTrack = remoteCamera?.track,
-                                    eglContext = eglContext,
-                                    revision = revision,
-                                    joined = remoteJoined,
-                                    isSelf = false,
-                                    micEnabled = true,
-                                    onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                )
-                                Spacer(Modifier.height(9.dp))
-                                ParticipantTile(
-                                    name = me?.displayName ?: "You",
-                                    avatarUrl = me?.avatarUrl,
-                                    videoTrack = localTrack.takeIf { cameraEnabled && showMyCamera },
-                                    eglContext = eglContext,
-                                    revision = revision,
-                                    joined = true,
-                                    isSelf = true,
-                                    micEnabled = micEnabled,
-                                    onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                )
                             }
+                            Spacer(Modifier.height(9.dp))
+                            ParticipantTile(
+                                name = me?.displayName ?: "You",
+                                avatarUrl = me?.avatarUrl,
+                                videoTrack = localTrack.takeIf { cameraEnabled && showMyCamera },
+                                eglContext = eglContext,
+                                revision = revision,
+                                joined = true,
+                                isSelf = true,
+                                micEnabled = micEnabled,
+                                onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
+                                modifier = Modifier
+                                    .weight(if (screen != null) 0.65f else 1f)
+                                    .fillMaxWidth(),
+                            )
                         }
                     }
 
