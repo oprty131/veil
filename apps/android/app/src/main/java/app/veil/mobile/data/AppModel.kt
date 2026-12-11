@@ -609,7 +609,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** A live room for this DM, whether or not this device joined it. */
     fun ongoingCall(conversationId: String): Call? {
         val call = ongoingCalls[conversationId] ?: return null
-        return call.takeIf { it.status == "ringing" || it.status == "active" }
+        if (call.status != "ringing" && call.status != "active") return null
+        // A stale/dormant room whose last participant left must not keep a
+        // ticking "Ongoing Call" card on screen.
+        return call.takeIf { c -> c.participants.any { it.state == "joined" } }
     }
 
     /** Derive green "in a call" status from the authoritative participants. */
@@ -2093,8 +2096,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         pendingCallEnd = viewModelScope.launch {
             withTimeoutOrNull(15_000) {
                 callLifecycle.withLock {
-                    runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
-                        .onSuccess { updated -> applyCallState(updated) }
+                    // call.end is idempotent; retry transient API/DB failures
+                    // so a dropped request cannot leave a ghost joined row.
+                    for (attempt in 0..2) {
+                        val result = runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
+                        if (result.isSuccess) {
+                            result.getOrNull()?.let(::applyCallState)
+                            break
+                        }
+                        if (attempt < 2) delay(500)
+                    }
                 }
             }
         }

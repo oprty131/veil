@@ -387,6 +387,7 @@ private fun CallStage(
                 model.callEglContext,
                 model.callRevision,
                 Modifier.fillMaxSize(),
+                overlay = true,
             )
             Row(
                 modifier = Modifier
@@ -896,6 +897,7 @@ private fun CallStageLayout(
                                         eglContext,
                                         revision,
                                         Modifier.fillMaxSize(),
+                                        overlay = true,
                                     )
                                     if (remoteCamera != null) {
                                         Box(
@@ -959,7 +961,7 @@ private fun CallStageLayout(
                                     videoTrack = remoteCamera?.track,
                                     eglContext = eglContext,
                                     revision = revision,
-                                    joined = remoteMediaJoined || remoteTracks.isNotEmpty(),
+                                    joined = remoteJoined,
                                     isSelf = false,
                                     micEnabled = true,
                                     onTap = { if (!sheetExpanded) dockVisible = !dockVisible },
@@ -1337,11 +1339,6 @@ private fun ParticipantTile(
             CallVideo(videoTrack, eglContext, revision, Modifier.fillMaxSize(), mirror = isSelf)
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val joinedAlpha by animateFloatAsState(
-                    targetValue = if (joined) 1f else 0f,
-                    animationSpec = tween(420),
-                    label = "participant-joined",
-                )
                 val avatarScale by animateFloatAsState(
                     targetValue = if (isSelf || joined) 1f else 0.94f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
@@ -1350,14 +1347,6 @@ private fun ParticipantTile(
                 if (!isSelf && !joined) {
                     PulsingRing(Modifier.size(128.dp))
                 }
-                if (!isSelf) {
-                    Box(
-                        Modifier
-                            .size(112.dp)
-                            .scale(avatarScale)
-                            .border(2.5.dp, DiscordGreen.copy(alpha = 0.78f * joinedAlpha), CircleShape),
-                    )
-                }
                 Avatar(
                     name = name,
                     url = avatarUrl,
@@ -1365,25 +1354,6 @@ private fun ParticipantTile(
                     grayscale = !isSelf && !joined,
                     modifier = Modifier.scale(avatarScale),
                 )
-                if (!isSelf && joined) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .align(Alignment.Center)
-                            .offset(x = 40.dp, y = 40.dp)
-                            .clip(CircleShape)
-                            .background(DiscordGreen)
-                            .border(2.dp, Color(0xFF17181C), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = "Joined the call",
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
-                }
             }
         }
         // Transparent tap target above video surfaces.
@@ -2288,16 +2258,23 @@ fun CallSettingsDemoScreen(page: Int) {
 }
 
 @Composable
-fun CallVideo(track: VideoTrack?, eglContext: EglBase.Context?, revision: Int, modifier: Modifier = Modifier, mirror: Boolean = false) {
+fun CallVideo(
+    track: VideoTrack?,
+    eglContext: EglBase.Context?,
+    revision: Int,
+    modifier: Modifier = Modifier,
+    mirror: Boolean = false,
+    overlay: Boolean = false,
+) {
     val context = LocalContext.current
-    // One renderer per EGL context and track. The old effect re-attached the
-    // sink on every revision increment (each ICE/state change), and released
-    // the renderer in a separate effect, which could release it while a sink
-    // was still attached and crash WebRTC natively.
-    val renderer = remember(eglContext, track) {
+    // One renderer per EGL context. Re-keying this on the track recreated the
+    // SurfaceView whenever a screen-share track replaced a camera track; the
+    // new surface was often never created, leaving a permanently black tile.
+    val renderer = remember(eglContext, overlay) {
         eglContext?.let { ctx ->
             runCatching {
                 SurfaceViewRenderer(context).apply {
+                    if (overlay) setZOrderMediaOverlay(true)
                     init(ctx, null)
                     setMirror(mirror)
                     setEnableHardwareScaler(true)

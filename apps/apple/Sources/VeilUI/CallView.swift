@@ -78,8 +78,7 @@ struct CallView: View {
 
     private var started: Date? {
         let value = model.activeCall?.startedAt ?? model.activeCall?.createdAt
-        guard let value else { return nil }
-        return ISO8601DateFormatter().date(from: value)
+        return VeilFormat.date(value)
     }
     private var elapsed: Int {
         guard let started else { return 0 }
@@ -340,8 +339,8 @@ struct CallView: View {
                         ZStack(alignment: .bottomTrailing) {
                             AvatarView(name: peer?.displayName ?? title, url: peer?.avatarUrl, size: 23)
                                 .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 1))
-                                .saturation(remoteMediaConnected ? 1 : 0)
-                                .animation(.easeInOut(duration: 0.45), value: remoteMediaConnected)
+                                .saturation(remoteParticipantJoined ? 1 : 0)
+                                .animation(.easeInOut(duration: 0.45), value: remoteParticipantJoined)
                             if remoteParticipantJoined {
                                 Circle()
                                     .fill(Color(hex: 0x23A55A))
@@ -438,9 +437,8 @@ struct CallView: View {
                         name: peer?.displayName ?? title,
                         avatarURL: peer?.avatarUrl,
                         video: remoteMediaConnected ? camera?.1 : nil,
-                        joined: remoteMediaConnected,
+                        joined: remoteParticipantJoined,
                         isSelf: false,
-                        serverJoined: remoteParticipantJoined,
                         micMuted: false,
                         subtitle: nil,
                         onTap: toggleDock
@@ -663,7 +661,6 @@ private struct CallTile: View {
     let video: LKRTCVideoTrack?
     let joined: Bool
     let isSelf: Bool
-    var serverJoined = false
     let micMuted: Bool
     let subtitle: String?
     var mirror = false
@@ -691,26 +688,6 @@ private struct CallTile: View {
                 }
                 AvatarView(name: name, url: avatarURL, size: 104)
                     .saturation(isSelf || joined ? 1 : 0)
-                    .overlay {
-                        if serverJoined {
-                            Circle()
-                                .stroke(Color(hex: 0x23A55A).opacity(0.9), lineWidth: 3)
-                        }
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if serverJoined {
-                            Circle()
-                                .fill(Color(hex: 0x23A55A))
-                                .frame(width: 22, height: 22)
-                                .overlay {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(.white)
-                                }
-                                .overlay(Circle().stroke(Color(hex: 0x17181C), lineWidth: 2))
-                                .offset(x: 6, y: 6)
-                        }
-                    }
                     .animation(.easeInOut(duration: 0.45), value: joined)
                     .animation(.easeInOut(duration: 0.45), value: isSelf)
                     .animation(.easeInOut(duration: 0.35), value: video != nil)

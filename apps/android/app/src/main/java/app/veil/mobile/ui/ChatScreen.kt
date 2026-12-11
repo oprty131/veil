@@ -639,6 +639,18 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 )
             }.asReversed()
         }
+        val callStart = liveCall?.let { runCatching { java.time.Instant.parse(it.createdAt) }.getOrNull() }
+        val callRowIndex = when {
+            liveCall == null -> -1
+            callStart == null -> 0
+            else -> {
+                val firstOlder = rows.indexOfFirst { row ->
+                    runCatching { java.time.Instant.parse(row.message.createdAt) }
+                        .getOrNull()?.isBefore(callStart) == true
+                }
+                if (firstOlder == -1) rows.size else firstOlder
+            }
+        }
         var highlighted by remember(conversation.id) { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
         LaunchedEffect(highlighted) {
@@ -666,20 +678,10 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
-                liveCall?.let { active ->
-                    item(key = "call-status") {
-                        OngoingCallCard(
-                            model = model,
-                            conversation = conversation,
-                            call = active,
-                            onRestore = { model.callMinimized = false },
-                        )
-                    }
-                }
                 if (model.typingIds.contains(conversation.id)) {
                     item(key = "typing") { TypingIndicator(peer) }
                 }
-                items(rows, key = { it.message.id }) { row ->
+                itemsIndexed(rows, key = { _, row -> row.message.id }) { index, row ->
                     Column(Modifier.animateItem()) {
                         row.dayLabel?.let { DayDivider(it) }
                         MessageBubble(
@@ -691,6 +693,26 @@ private fun ConversationScreen(model: AppModel, conversation: Conversation) {
                             receiptStatus = if (row.message.id == lastOutgoingId) {
                                 model.receiptStatus(conversation, row.message)
                             } else null,
+                        )
+                        // Keep the live call at the point where it started. New
+                        // messages may arrive below it without pushing it down.
+                        if (liveCall != null && index == callRowIndex) {
+                            OngoingCallCard(
+                                model = model,
+                                conversation = conversation,
+                                call = liveCall,
+                                onRestore = { model.callMinimized = false },
+                            )
+                        }
+                    }
+                }
+                if (liveCall != null && callRowIndex >= rows.size) {
+                    item(key = "call-status") {
+                        OngoingCallCard(
+                            model = model,
+                            conversation = conversation,
+                            call = liveCall,
+                            onRestore = { model.callMinimized = false },
                         )
                     }
                 }

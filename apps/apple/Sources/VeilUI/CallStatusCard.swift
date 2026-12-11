@@ -77,7 +77,7 @@ struct ActiveCallStatusRow: View {
 
     private var peer: User? { conversation.peer(me: model.me) }
     private var started: Date? {
-        ISO8601DateFormatter().date(from: call.startedAt ?? call.createdAt)
+        VeilFormat.date(call.startedAt ?? call.createdAt)
     }
     private var elapsed: Int {
         guard let started else { return 0 }

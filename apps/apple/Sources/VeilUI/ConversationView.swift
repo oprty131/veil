@@ -246,9 +246,16 @@ struct ConversationView: View {
     }
 
     private var messageList: some View {
-        ScrollViewReader { proxy in
+        let liveCall = model.ongoingCall(for: conversation.id)
+        let callIndex = liveCall.map { liveCallInsertionIndex($0) } ?? 0
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let liveCall, callIndex == 0 {
+                        ActiveCallStatusRow(call: liveCall, conversation: conversation)
+                            .environmentObject(model)
+                            .id("active-call-\(liveCall.id)")
+                    }
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                         if index == 0 || !sameDay(messages[index - 1], message) {
                             DayDivider(iso: message.createdAt)
@@ -264,16 +271,25 @@ struct ConversationView: View {
                                 : nil
                         )
                         .id(message.id)
+
+                        // The live call card belongs to the moment the call was
+                        // created, like the durable Call Ended log. It must not
+                        // jump to the bottom every time a new message arrives.
+                        if let liveCall, callIndex == index + 1, callIndex < messages.count {
+                            ActiveCallStatusRow(call: liveCall, conversation: conversation)
+                                .environmentObject(model)
+                                .id("active-call-\(liveCall.id)")
+                        }
                     }
 
                     if model.peerTyping.contains(conversation.id) {
                         TypingRow(name: title, url: peer?.avatarUrl)
                     }
 
-                    if let call = model.ongoingCall(for: conversation.id) {
-                        ActiveCallStatusRow(call: call, conversation: conversation)
+                    if let liveCall, !messages.isEmpty, callIndex >= messages.count {
+                        ActiveCallStatusRow(call: liveCall, conversation: conversation)
                             .environmentObject(model)
-                            .id("active-call-\(call.id)")
+                            .id("active-call-\(liveCall.id)")
                     }
 
                     Color.clear
@@ -451,6 +467,20 @@ struct ConversationView: View {
     private func sameDay(_ a: Message, _ b: Message) -> Bool {
         guard let da = VeilFormat.date(a.createdAt), let db = VeilFormat.date(b.createdAt) else { return false }
         return Calendar.current.isDate(da, inSameDayAs: db)
+    }
+
+    /// Number of loaded messages older than the live call. The card is inserted
+    /// exactly there, so it scrolls like a normal message instead of being
+    /// pinned to the newest row.
+    private func liveCallInsertionIndex(_ call: CallSummary) -> Int {
+        guard let callDate = VeilFormat.date(call.createdAt) else { return messages.count }
+        if let index = messages.lastIndex(where: { message in
+            guard let date = VeilFormat.date(message.createdAt) else { return false }
+            return date <= callDate
+        }) {
+            return index + 1
+        }
+        return 0
     }
 
 }

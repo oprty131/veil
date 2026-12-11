@@ -528,6 +528,10 @@ public final class AppModel: ObservableObject {
     public func ongoingCall(for conversationId: String) -> CallSummary? {
         guard let call = ongoingCalls[conversationId],
               call.status == "ringing" || call.status == "active" else { return nil }
+        // A dormant/stale room whose last participant left must not keep a
+        // ticking "Ongoing Call" card on screen. Only show a live room while
+        // somebody is actually joined.
+        guard call.participants.contains(where: { $0.state == "joined" }) else { return nil }
         return call
     }
 
@@ -1667,11 +1671,19 @@ public final class AppModel: ObservableObject {
         if let call { CallKitManager.shared.end(callId: call.id) }
         #endif
         // `call.end` is per-participant on the server now: the other side keeps
-        // the room while they are still connected. Apply the response so the
-        // live card appears or disappears without waiting for another frame.
-        if let core, let call,
-           let updated = try? await core.sendDecodable(CallSummary.self, command: "call.end", ["id": call.id]) {
-            applyCallState(updated)
+        // the room while they are still connected. It is idempotent, so retry
+        // transient failures; a dropped end request used to leave a ghost
+        // joined participant behind long after the user hung up.
+        if let core, let call {
+            for attempt in 0..<3 {
+                if let updated = try? await core.sendDecodable(CallSummary.self, command: "call.end", ["id": call.id]) {
+                    applyCallState(updated)
+                    break
+                }
+                if attempt < 2 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+            }
         }
         endCallMutation()
     }
@@ -2181,7 +2193,7 @@ public final class AppModel: ObservableObject {
         incomingRingTask?.cancel()
         // A call restored from a relaunch may already be most of the way
         // through its 35-second ring window. Only wait the remainder.
-        let created = ISO8601DateFormatter().date(from: call.createdAt) ?? Date()
+        let created = VeilFormat.date(call.createdAt) ?? Date()
         let remaining = max(0, 35 - Date().timeIntervalSince(created))
         incomingRingTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
