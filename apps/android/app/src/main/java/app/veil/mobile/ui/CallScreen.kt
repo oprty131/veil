@@ -162,7 +162,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.EglRenderer
-import livekit.org.webrtc.SurfaceViewRenderer
 import livekit.org.webrtc.VideoTrack
 
 // Discord's call surface is deliberately neutral: the call is the content and
@@ -2229,16 +2228,13 @@ fun CallSettingsDemoScreen(page: Int) {
  */
 @Composable
 fun CallTextureVideo(track: VideoTrack?, eglContext: EglBase.Context?, modifier: Modifier = Modifier) {
-    AndroidView(
-        factory = { ctx -> ScreenTextureView(ctx, eglContext).also { it.setTrack(track) } },
-        update = { it.setTrack(track) },
-        modifier = modifier,
-    )
+    CallVideo(track, eglContext, 0, modifier)
 }
 
 private class ScreenTextureView(
     context: Context,
     private val eglContext: EglBase.Context?,
+    private val mirror: Boolean = false,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var renderer: EglRenderer? = null
     private var track: VideoTrack? = null
@@ -2260,9 +2256,10 @@ private class ScreenTextureView(
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         if (eglContext == null) return
-        val created = EglRenderer("VeilScreenShare")
+        val created = EglRenderer("VeilCallVideo")
         runCatching {
             created.init(eglContext, null, null)
+            created.setMirror(mirror)
             created.createEglSurface(surface)
         }.onFailure {
             runCatching { created.release() }
@@ -2294,34 +2291,13 @@ fun CallVideo(
     modifier: Modifier = Modifier,
     mirror: Boolean = false,
 ) {
-    val context = LocalContext.current
-    // One renderer per EGL context/call site. Re-keying this on the track
-    // recreated the SurfaceView whenever a screen-share track replaced a camera
-    // track; the new surface was often never created, leaving a black tile.
-    val renderer = remember(eglContext) {
-        eglContext?.let { ctx ->
-            runCatching {
-                SurfaceViewRenderer(context).apply {
-                    init(ctx, null)
-                    setMirror(mirror)
-                    setEnableHardwareScaler(true)
-                }
-            }.getOrNull()
-        }
-    }
-    if (renderer == null) {
-        Box(modifier.background(VeilPanel))
-        return
-    }
-    AndroidView(factory = { renderer }, modifier = modifier)
-    DisposableEffect(renderer, track) {
-        if (track != null) runCatching { track.addSink(renderer) }
-        onDispose {
-            if (track != null) runCatching { track.removeSink(renderer) }
-            runCatching { renderer.release() }
-        }
-    }
+    AndroidView(
+        factory = { ctx -> ScreenTextureView(ctx, eglContext, mirror).also { it.setTrack(track) } },
+        update = { it.setTrack(track) },
+        modifier = modifier,
+    )
 }
+
 
 @Composable
 private fun IncomingCallDialog(model: AppModel, call: app.veil.mobile.core.Call, onAccept: () -> Unit) {
