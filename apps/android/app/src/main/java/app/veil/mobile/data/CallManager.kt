@@ -337,7 +337,7 @@ class CallManager(
         }
         val camera = capturer ?: return
         val track = videoTrack ?: return
-        if (!track.enabled || cameraWidth <= 0) return
+        if (!track.enabled() || cameraWidth <= 0) return
         runCatching { camera.stopCapture() }
         runCatching { camera.startCapture(cameraWidth, cameraHeight, cameraFps) }
     }
