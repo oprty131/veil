@@ -33,6 +33,7 @@ android {
         }
     }
 
+    val verboseLogs = (project.findProperty("veilVerboseLogs") as String?)?.toBoolean() ?: false
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -42,12 +43,14 @@ android {
             // Production APK targets 64-bit ARM phones; the debug build keeps
             // all four ABIs for emulators.
             ndk { abiFilters += listOf("arm64-v8a") }
+            buildConfigField("boolean", "VEIL_VERBOSE_LOGS", verboseLogs.toString())
         }
         // Keep the production application id for debug builds too. Firebase's
         // google-services.json only registers app.veil.mobile, and a ".debug"
         // suffix made processDebugGoogleServices fail the whole CI build.
         debug {
             isMinifyEnabled = false
+            buildConfigField("boolean", "VEIL_VERBOSE_LOGS", "true")
         }
     }
 

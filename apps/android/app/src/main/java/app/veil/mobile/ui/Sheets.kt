@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import app.veil.mobile.data.AppModel
+import app.veil.mobile.core.VeilLog
 import app.veil.mobile.ui.theme.VeilBorder
 import app.veil.mobile.ui.theme.VeilDanger
 import app.veil.mobile.ui.theme.VeilElevated
@@ -228,12 +229,15 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadAvatar(uri)
     }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        VeilLog.d("notify.permission.result", "granted" to granted)
+    }
     fun askNotifications() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            VeilLog.d("notify.permission.request")
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

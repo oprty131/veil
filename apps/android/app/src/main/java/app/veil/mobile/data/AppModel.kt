@@ -35,6 +35,7 @@ import app.veil.mobile.core.ServerSession
 import app.veil.mobile.core.User
 import app.veil.mobile.R
 import app.veil.mobile.core.VeilCore
+import app.veil.mobile.core.VeilLog
 import app.veil.mobile.notifications.ReplyReceiver
 import app.veil.mobile.services.CallService
 import app.veil.mobile.services.RealtimeService
@@ -294,7 +295,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             },
             // WebRTC calls this from its signaling thread; Compose state
             // must be written on the main thread.
-            onTracksChanged = { viewModelScope.launch { callRevision++ } },
+            onTracksChanged = {
+                android.util.Log.d("VeilCallDebug", "onTracksChanged manager=" + System.identityHashCode(callManager))
+                viewModelScope.launch {
+                    callRevision++
+                    android.util.Log.d("VeilCallDebug", "revision=" + callRevision)
+                }
+            },
             onScreenShareStopped = {
                 viewModelScope.launch {
                     screenSharing = false
@@ -694,6 +701,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAppForeground(active: Boolean) {
+        VeilLog.d("app.foreground", "active" to active, "call" to activeCall?.id, "status" to callStatus)
         appForeground = active
         updatePresence()
         if (active) {
@@ -1386,6 +1394,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     fun registerPushToken(token: String, relay: Boolean = false) {
         if (token.isBlank()) return
+        VeilLog.d("push.token", "relay" to relay, "len" to token.length)
         // Older builds could accidentally store a relay URL in push.token.
         val isRelay = relay || token.startsWith("http://") || token.startsWith("https://")
         settings.edit().putString(if (isRelay) "push.relay" else "push.token", token).apply()
@@ -1401,8 +1410,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             result.onSuccess {
                 updatePushStatus(if (isRelay) "Relay registered" else "FCM registered")
+                VeilLog.d("push.registered", "relay" to isRelay)
             }.onFailure {
                 updatePushStatus("Push registration failed: " + messageOf(it))
+                VeilLog.e("push.register.failed", it)
             }
         }
     }
@@ -1427,9 +1438,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
+            VeilLog.w("notify.blocked", "reason" to "permission")
             return false
         }
-        return notificationManager()?.areNotificationsEnabled() == true
+        val enabled = notificationManager()?.areNotificationsEnabled() == true
+        if (!enabled) VeilLog.w("notify.blocked", "reason" to "notifications_disabled")
+        return enabled
     }
 
     private fun ensureChannel(channelId: String, name: String, sound: Boolean) {
@@ -1446,11 +1460,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun notifyIncoming(message: Message) {
-        if (!notifyMessages || !canNotify()) return
+        if (!notifyMessages) {
+            VeilLog.d("notify.skip", "reason" to "setting_off", "id" to message.id)
+            return
+        }
+        if (!canNotify()) return
         // The app is open: use the in-app UI, not a system notification.
-        if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) return
+        if ((getApplication<Application>() as? app.veil.mobile.VeilApplication)?.isForeground == true) {
+            VeilLog.d("notify.skip", "reason" to "foreground", "id" to message.id)
+            return
+        }
         val marker = "notified." + message.id
-        if (settings.getBoolean(marker, false)) return
+        if (settings.getBoolean(marker, false)) {
+            VeilLog.d("notify.skip", "reason" to "duplicate", "id" to message.id)
+            return
+        }
         val app = getApplication<Application>()
         ensureChannel(if (notifySound) "messages-v2" else "messages-v2-silent", "Messages", notifySound)
         val conversation = conversations.firstOrNull { it.id == message.conversationId }
@@ -1520,6 +1544,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // first message ever produced a heads-up banner and dismissing it made
         // later messages appear to stop.
         notificationManager()?.notify(("msg-" + message.id).hashCode(), notification)
+        VeilLog.d(
+            "notify.posted", "id" to message.id, "conversation" to message.conversationId,
+            "sound" to notifySound, "title" to title,
+        )
         settings.edit().putBoolean(marker, true).apply()
     }
 
@@ -1931,6 +1959,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
         callError = null
         callStatus = "starting"
+        VeilLog.d("call.start", "conversation" to conversation.id, "mode" to mode)
         viewModelScope.launch {
             pendingCallEnd?.join()
             val call = try {
@@ -2235,7 +2264,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun isRemoteScreenSharing(): Boolean = callManager?.remoteScreenSharing == true
 
-    fun localCameraTrack(): VideoTrack? = callManager?.localVideo
+    fun localCameraTrack(): VideoTrack? {
+        val manager = callManager
+        val track = manager?.localVideo
+        android.util.Log.d(
+            "VeilCallDebug",
+            "localCameraTrack manager=" + System.identityHashCode(manager) +
+                " local=" + track?.id() + " cameraEnabled=" + cameraEnabled,
+        )
+        return track
+    }
 
     private fun cancelCallNotification(callId: String) {
         notificationManager()?.cancel(("call-" + callId).hashCode())

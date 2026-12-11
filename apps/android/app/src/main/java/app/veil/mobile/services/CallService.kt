@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.veil.mobile.MainActivity
 import app.veil.mobile.R
+import app.veil.mobile.core.VeilLog
 
 /**
  * Keeps an active WebRTC call in the foreground.
@@ -37,6 +38,7 @@ class CallService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        VeilLog.d("call.service.start", "action" to intent?.action, "screen" to intent?.getBooleanExtra(EXTRA_SCREEN, false))
         if (intent?.action == ACTION_STOP) {
             foregroundReady = false
             (application as? app.veil.mobile.VeilApplication)?.model?.endCall()
@@ -62,6 +64,7 @@ class CallService : Service() {
             ) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
+            VeilLog.d("call.service.types", "types" to types, "video" to video, "screen" to screen)
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
             } catch (error: RuntimeException) {
@@ -83,6 +86,7 @@ class CallService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         foregroundReady = true
+        VeilLog.d("call.service.foreground")
         return START_STICKY
     }
 

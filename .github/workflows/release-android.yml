@@ -2,6 +2,11 @@ name: Veil Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      verbose_logs:
+        description: Build the release APK with verbose Veil logcat output
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -71,13 +76,16 @@ jobs:
           VEIL_KEYSTORE_PASSWORD: ${{ secrets.VEIL_KEYSTORE_PASSWORD }}
           VEIL_KEY_PASSWORD: ${{ secrets.VEIL_KEY_PASSWORD }}
           VEIL_KEY_ALIAS: ${{ secrets.VEIL_KEY_ALIAS }}
+          VEIL_VERBOSE_LOGS: ${{ inputs.verbose_logs }}
         run: |
           chmod +x gradlew
+          EXTRA=""
+          if [ "$VEIL_VERBOSE_LOGS" = "true" ]; then EXTRA="-PveilVerboseLogs=true"; fi
           # Firebase + WebRTC give R8 a large class graph. A 2 GB Gradle heap
           # thrashed on the runner and never finished; 4 GB with two workers
           # keeps the release shrinker moving.
           ./gradlew :app:assembleRelease :app:assembleDebug --no-daemon --max-workers=2 \
-            --build-cache \
+            --build-cache $EXTRA \
             -Dorg.gradle.caching=true \
             -Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
       - name: Collect APKs

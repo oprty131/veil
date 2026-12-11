@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.ui.VeilRoot
 import app.veil.mobile.ui.theme.VeilTheme
+import app.veil.mobile.core.VeilLog
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        VeilLog.d("activity.onStart")
         val app = application as VeilApplication
         app.isForeground = true
         app.model.setAppForeground(true)
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        VeilLog.d("activity.onStop")
         val app = application as VeilApplication
         app.isForeground = false
         app.model.setAppForeground(false)
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openFromNotification(model: AppModel, intent: android.content.Intent?) {
         val conversationId = intent?.getStringExtra("conversationId")?.takeIf { it.isNotBlank() } ?: return
+        VeilLog.d("activity.openConversation", "id" to conversationId)
         intent.removeExtra("conversationId")
         model.openConversation(conversationId)
         // A call notification can be tapped while the process is already

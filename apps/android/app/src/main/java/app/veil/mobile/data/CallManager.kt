@@ -36,12 +36,14 @@ import livekit.org.webrtc.VideoSource
 import livekit.org.webrtc.VideoTrack
 import livekit.org.webrtc.audio.JavaAudioDeviceModule
 import org.json.JSONObject
+import app.veil.mobile.core.VeilLog
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -120,6 +122,7 @@ class CallManager(
     @Volatile private var subEverConnected = false
     private var joinTimeout: Job? = null
     private var connectTimeout: Job? = null
+    private var statsJob: Job? = null
     private var pubGraceJob: Job? = null
     private var subGraceJob: Job? = null
     private var videoMode = false
@@ -152,6 +155,14 @@ class CallManager(
         disconnect(notifyServer)
         callId = id
         sessionId = java.util.UUID.randomUUID().toString()
+        VeilLog.d(
+            "call.connect",
+            "call" to id,
+            "video" to video,
+            "servers" to iceServers.size,
+            "notify" to notifyServer,
+            "manager" to System.identityHashCode(this),
+        )
         videoMode = video
         this.iceServers = iceServers
         joined = false
@@ -165,6 +176,7 @@ class CallManager(
         try {
             initialize(video)
             status("connecting", null)
+            startStats(id)
             send(JSONObject().put("type", "join"))
             joinTimeout = scope.launch {
                 // Mobile networks and TURN/TLS setup can take longer than the
@@ -188,13 +200,18 @@ class CallManager(
         }
         if (id != callId) return
         val incomingSession = data.optString("session")
-        if (incomingSession.isNotBlank() && sessionId != null && incomingSession != sessionId) return
+        if (incomingSession.isNotBlank() && sessionId != null && incomingSession != sessionId) {
+            VeilLog.w("call.signal.stale", "call" to id, "type" to data.optString("type"))
+            return
+        }
+        VeilLog.d("call.signal", "type" to data.optString("type"), "pc" to data.optString("pc"))
         when (data.optString("type")) {
             "joined" -> {
                 if (joined) return
                 joined = true
                 joinTimeout?.cancel()
                 joinTimeout = null
+                VeilLog.d("call.joined", "call" to id)
                 startConnectTimeout(id)
                 publish()
             }
@@ -311,6 +328,7 @@ class CallManager(
     }
 
     fun setCamera(enabled: Boolean) {
+        VeilLog.d("camera.set", "enabled" to enabled, "track" to videoTrack?.id())
         if (enabled && videoTrack == null) {
             val created = factory ?: throw IllegalStateException("The call is not ready yet.")
             val egl = eglBase ?: throw IllegalStateException("The call is not ready yet.")
@@ -355,6 +373,7 @@ class CallManager(
     }
 
     fun setScreenShare(enabled: Boolean, permissionData: Intent? = null): Boolean {
+        VeilLog.d("screen.set", "enabled" to enabled, "permission" to (permissionData != null))
         if (Looper.myLooper() != webRTCHandler.looper) return false
         if (!enabled) {
             stopScreenShareInternal()
@@ -389,6 +408,10 @@ class CallManager(
         // Start frames before negotiating; the SFU expects a live source when
         // the new video track is offered.
         capturer.startCapture(profile.screenWidth, profile.screenHeight, profile.screenFps)
+        VeilLog.d(
+            "screen.capture.started",
+            "w" to profile.screenWidth, "h" to profile.screenHeight, "fps" to profile.screenFps,
+        )
         screenCapturer = capturer
         screenTrack?.setEnabled(true)
         val track = screenTrack
@@ -425,6 +448,7 @@ class CallManager(
         runCatching { screenHelper?.dispose() }
         screenHelper = null
         screenPublished = false
+        VeilLog.d("screen.capture.stopped")
         send(JSONObject().put("type", "media-state").put("screen", false))
         if (joined) publish()
         onScreenShareStopped()
@@ -439,12 +463,15 @@ class CallManager(
         joinTimeout = null
         connectTimeout?.cancel()
         connectTimeout = null
+        statsJob?.cancel()
+        statsJob = null
         pubGraceJob?.cancel()
         pubGraceJob = null
         subGraceJob?.cancel()
         subGraceJob = null
         epoch += 1
         val id = callId
+        VeilLog.d("call.disconnect", "call" to id, "notify" to notifyServer, "epoch" to epoch)
         if (id != null && notifyServer) {
             val session = sessionId
             runCatching {
@@ -506,6 +533,7 @@ class CallManager(
         remoteVideos = emptyList()
         remoteScreenSharing = false
         expectScreenTrack = false
+        android.util.Log.d("VeilCallDebug", "disconnect manager=" + System.identityHashCode(this))
         hasRemoteAudio = false
         runCatching { audioModule?.release() }
         audioModule = null
@@ -583,6 +611,7 @@ class CallManager(
         pub = newPeerConnection("pub")
         sub = newPeerConnection("sub")
         audioTrack?.let { pub?.addTrack(it) }
+        VeilLog.d("call.initialize", "video" to video, "egl" to System.identityHashCode(egl))
         if (video) startCamera(created, egl)
     }
 
@@ -688,6 +717,12 @@ class CallManager(
             videoSource = source
             videoTrack = track
             localVideo = track
+            android.util.Log.d(
+                "VeilCallDebug",
+                "camera started manager=" + System.identityHashCode(this) +
+                    " track=" + track.id() + " enabled=" + track.enabled() +
+                    " localVideo=" + localVideo?.id(),
+            )
             onTracksChanged()
             return true
         } catch (error: Throwable) {
@@ -881,7 +916,10 @@ class CallManager(
         override fun onTrack(transceiver: RtpTransceiver?) {
             if (!current()) return
             when (val track = transceiver?.receiver?.track()) {
-                is VideoTrack -> addRemote(track)
+                is VideoTrack -> {
+                    VeilLog.d("track.remote.onTrack", "id" to track.id(), "kind" to kind)
+                    addRemote(track)
+                }
                 null -> Unit
                 else -> {
                     hasRemoteAudio = true
@@ -892,12 +930,15 @@ class CallManager(
 
         override fun onRemoveTrack(receiver: RtpReceiver?) {
             if (!current()) return
+            val id = receiver?.track()?.id()
+            VeilLog.d("track.remote.remove", "id" to id, "kind" to kind)
             receiver?.track()?.let { removeRemote(it.id()) }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
             if (!current()) return
             when (state) {
                 PeerConnection.PeerConnectionState.CONNECTED -> {
+                    VeilLog.d("peer.connected", "kind" to kind)
                     when (kind) {
                         "pub" -> {
                             connected = true
@@ -917,6 +958,7 @@ class CallManager(
                     }
                 }
                 PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                    VeilLog.w("peer.disconnected", "kind" to kind)
                     // A subscriber or publisher can report `disconnected`
                     // transiently while ICE restarts. Wait for the grace
                     // window before surfacing a reconnect; the old code emitted
@@ -943,6 +985,7 @@ class CallManager(
                     }
                 }
                 PeerConnection.PeerConnectionState.FAILED -> {
+                    VeilLog.w("peer.failed", "kind" to kind)
                     when (kind) {
                         "pub" -> {
                             connected = false
@@ -979,6 +1022,11 @@ class CallManager(
             remoteScreenSharing = true
         }
         remoteVideos = remoteVideos + RemoteVideo(if (screen) "Screen share" else "Guest", track, screen)
+        VeilLog.d(
+            "track.remote.added",
+            "id" to track.id(), "screen" to screen,
+            "count" to remoteVideos.size, "sharing" to remoteScreenSharing,
+        )
         onTracksChanged()
     }
 
@@ -990,6 +1038,7 @@ class CallManager(
             remoteScreenSharing = false
             expectScreenTrack = false
         }
+        VeilLog.d("track.remote.removed", "id" to trackId, "left" to remoteVideos.size)
         onTracksChanged()
     }
 
@@ -1079,6 +1128,63 @@ class CallManager(
         val profile = performanceProfile()
         applyEncoding(videoSender, profile.bitrate, profile.fps)
         applyEncoding(screenSender, profile.screenBitrate, profile.screenFps)
+    }
+
+    /**
+     * Compact RTP/ICE stats every five seconds. This is the difference between
+     * "the call says connected" and "frames are actually being encoded and
+     * decoded", which is what the black-screen reports need.
+     */
+    private fun startStats(id: String) {
+        val expected = epoch
+        statsJob?.cancel()
+        statsJob = scope.launch {
+            while (isActive) {
+                delay(5_000)
+                if (epoch != expected || callId != id) return@launch
+                withContext(dispatcher) {
+                    logStats("pub", pub)
+                    logStats("sub", sub)
+                }
+            }
+        }
+    }
+
+    private fun logStats(kind: String, pc: PeerConnection?) {
+        val connection = pc ?: return
+        connection.getStats { report ->
+            val parts = mutableListOf<String>()
+            for (stat in report.statsMap.values) {
+                val members = stat.members
+                when (stat.type) {
+                    "inbound-rtp" -> {
+                        val media = members["kind"] ?: members["mediaType"] ?: "?"
+                        if (media == "video") {
+                            parts += "in.${members["trackIdentifier"] ?: members["ssrc"]}:" +
+                                "b=${members["bytesReceived"]} f=${members["framesDecoded"]} " +
+                                "d=${members["frameWidth"]}x${members["frameHeight"]}"
+                        }
+                    }
+                    "outbound-rtp" -> {
+                        val media = members["kind"] ?: members["mediaType"] ?: "?"
+                        if (media == "video") {
+                            parts += "out.${members["trackIdentifier"] ?: members["ssrc"]}:" +
+                                "b=${members["bytesSent"]} f=${members["framesEncoded"]} " +
+                                "d=${members["frameWidth"]}x${members["frameHeight"]}"
+                        }
+                    }
+                    "candidate-pair" -> {
+                        if (members["state"] == "succeeded") {
+                            parts += "pair=${members["currentRoundTripTime"]}ms"
+                        }
+                    }
+                    "transport" -> {
+                        parts += "ice=${members["iceState"]} dtls=${members["dtlsState"]}"
+                    }
+                }
+            }
+            if (parts.isNotEmpty()) VeilLog.d("media.stats.$kind", "data" to parts.joinToString(" | "))
+        }
     }
 
     companion object {

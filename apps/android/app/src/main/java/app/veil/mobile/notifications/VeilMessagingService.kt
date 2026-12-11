@@ -12,6 +12,7 @@ import com.google.firebase.messaging.RemoteMessage
 import app.veil.mobile.MainActivity
 import app.veil.mobile.R
 import app.veil.mobile.VeilApplication
+import app.veil.mobile.core.VeilLog
 
 /**
  * Receives Firebase Cloud Messaging pushes. This is the path that works when
@@ -20,24 +21,44 @@ import app.veil.mobile.VeilApplication
  */
 class VeilMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
+        VeilLog.d("fcm.token", "len" to token.length)
         (application as? VeilApplication)?.model?.registerPushToken(token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         val app = application as? VeilApplication
-        if (app?.isForeground == true) return
+        VeilLog.d(
+            "fcm.received",
+            "from" to message.from,
+            "notification" to (message.notification != null),
+            "dataKeys" to message.data.keys.joinToString(","),
+            "foreground" to (app?.isForeground == true),
+        )
+        if (app?.isForeground == true) {
+            VeilLog.d("fcm.skip", "reason" to "foreground")
+            return
+        }
         // Notification payloads are drawn by Android itself, including when
         // the process was killed and cannot start this service. Posting again
         // here produced duplicate updates and the "one notification keeps
         // replacing itself" behavior.
-        if (message.notification != null) return
+        if (message.notification != null) {
+            VeilLog.d("fcm.handled.by.system", "channel" to message.notification?.channelId)
+            return
+        }
         val settings = getSharedPreferences("veil-settings", Context.MODE_PRIVATE)
-        if (!settings.getBoolean("notify.messages", false)) return
+        if (!settings.getBoolean("notify.messages", false)) {
+            VeilLog.d("fcm.skip", "reason" to "setting_off")
+            return
+        }
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) return
+        ) {
+            VeilLog.w("fcm.skip", "reason" to "permission")
+            return
+        }
 
         val sound = settings.getBoolean("notify.sound", false)
         val channelId = if (sound) "messages-v2" else "messages-v2-silent"
@@ -59,7 +80,10 @@ class VeilMessagingService : FirebaseMessagingService() {
         // alive. FCM may deliver the same message moments later; the marker
         // prevents a duplicate banner while still allowing the next message to
         // alert normally.
-        if (messageId.isNotBlank() && settings.getBoolean("notified.$messageId", false)) return
+        if (messageId.isNotBlank() && settings.getBoolean("notified.$messageId", false)) {
+            VeilLog.d("fcm.skip", "reason" to "duplicate", "id" to messageId)
+            return
+        }
         val launch = Intent(this, MainActivity::class.java)
             .putExtra("conversationId", conversationId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -107,6 +131,10 @@ class VeilMessagingService : FirebaseMessagingService() {
             .setDefaults(if (sound) android.app.Notification.DEFAULT_ALL else 0)
             .build()
         manager.notify(id, notification)
+        VeilLog.d(
+            "fcm.posted", "id" to id, "conversation" to conversationId,
+            "sound" to sound, "title" to title,
+        )
         if (messageId.isNotBlank()) {
             settings.edit().putBoolean("notified.$messageId", true).apply()
         }
