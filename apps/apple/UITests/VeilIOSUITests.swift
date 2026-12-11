@@ -199,6 +199,13 @@ final class VeilIOSUITests: XCTestCase {
 
         let joined = launchCall(joined: true)
         XCTAssertTrue(joined.staticTexts["Test Peer"].waitForExistence(timeout: 10))
+        // The fixture uses fractional-second timestamps like the server. The
+        // old parser silently failed and the header timer stayed at 0:00.
+        let runningClock = joined.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "0:0[1-9]")
+        ).firstMatch
+        XCTAssertTrue(runningClock.waitForExistence(timeout: 5),
+                      "call timer stayed at 0:00")
         attach(joined.screenshot(), name: "08-call-connected")
         joined.terminate()
 

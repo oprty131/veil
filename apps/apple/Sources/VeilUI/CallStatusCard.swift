@@ -107,8 +107,16 @@ struct ActiveCallStatusRow: View {
             }
         }
         // A live room is informational here. Joining is the Call button's job;
-        // there is no "Tap to join" step and no separate Connect screen.
-        return "\(clock) · Ongoing Call"
+        // there is no "Tap to join" step and no separate Connect screen. If this
+        // account already left, say so instead of showing a timer that makes it
+        // look like they are still in the room.
+        let mine = call.participants.first(where: { $0.userId == model.me })?.state
+        switch mine {
+        case "left": return "You left · Ongoing Call"
+        case "declined": return "Declined · Ongoing Call"
+        case "missed": return "Missed · Ongoing Call"
+        default: return "\(clock) · Ongoing Call"
+        }
     }
 
     var body: some View {

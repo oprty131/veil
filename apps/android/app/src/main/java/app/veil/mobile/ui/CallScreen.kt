@@ -387,7 +387,6 @@ private fun CallStage(
                 model.callEglContext,
                 model.callRevision,
                 Modifier.fillMaxSize(),
-                overlay = true,
             )
             Row(
                 modifier = Modifier
@@ -859,15 +858,10 @@ private fun CallStageLayout(
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp),
                 ) {
-                    AnimatedContent(
-                        targetState = waitingLong,
-                        transitionSpec = {
-                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f)) togetherWith
-                                (fadeOut(tween(160)) + scaleOut(targetScale = 1.02f))
-                        },
-                        label = "call-stage",
-                    ) { isAlone ->
-                    if (isAlone) {
+                    // A plain branch, not AnimatedContent: SurfaceViewRenderer
+                    // cannot reliably acquire a surface inside the animated
+                    // graphics layer, which left remote screen shares black.
+                    if (waitingLong) {
                         AloneStage(
                             title = title,
                             peer = peer,
@@ -897,7 +891,6 @@ private fun CallStageLayout(
                                         eglContext,
                                         revision,
                                         Modifier.fillMaxSize(),
-                                        overlay = true,
                                     )
                                     if (remoteCamera != null) {
                                         Box(
@@ -982,7 +975,6 @@ private fun CallStageLayout(
                                 )
                             }
                         }
-                    }
                     }
 
                     if (debugOverlay || debugShelf) {
@@ -2264,17 +2256,15 @@ fun CallVideo(
     revision: Int,
     modifier: Modifier = Modifier,
     mirror: Boolean = false,
-    overlay: Boolean = false,
 ) {
     val context = LocalContext.current
-    // One renderer per EGL context. Re-keying this on the track recreated the
-    // SurfaceView whenever a screen-share track replaced a camera track; the
-    // new surface was often never created, leaving a permanently black tile.
-    val renderer = remember(eglContext, overlay) {
+    // One renderer per EGL context/call site. Re-keying this on the track
+    // recreated the SurfaceView whenever a screen-share track replaced a camera
+    // track; the new surface was often never created, leaving a black tile.
+    val renderer = remember(eglContext) {
         eglContext?.let { ctx ->
             runCatching {
                 SurfaceViewRenderer(context).apply {
-                    if (overlay) setZOrderMediaOverlay(true)
                     init(ctx, null)
                     setMirror(mirror)
                     setEnableHardwareScaler(true)

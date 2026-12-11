@@ -274,6 +274,9 @@ public final class AppModel: ObservableObject {
         let peer = User(id: "uitest-peer", username: "testpeer", displayName: "Test Peer")
         let start = Date().addingTimeInterval(-7_200)
         let formatter = ISO8601DateFormatter()
+        // The server returns millisecond timestamps. Seed the UI fixture the
+        // same way so a parser that only accepts whole seconds is caught.
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var seeded: [Message] = []
         for index in 1...60 {
             let text: String

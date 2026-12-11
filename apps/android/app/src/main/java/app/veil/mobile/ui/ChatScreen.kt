@@ -834,8 +834,15 @@ private fun OngoingCallCard(
         }
     } else {
         // Informational only: the green Call button is the way to join.
-        // There is no "Tap to join" prompt or separate Connect screen.
-        "$clock · Ongoing Call"
+        // There is no "Tap to join" prompt or separate Connect screen. Make it
+        // explicit when this account already left instead of showing a live
+        // timer that implies they stayed.
+        when (call.participants.firstOrNull { it.userId == model.me }?.state) {
+            "left" -> "You left · Ongoing Call"
+            "declined" -> "Declined · Ongoing Call"
+            "missed" -> "Missed · Ongoing Call"
+            else -> "$clock · Ongoing Call"
+        }
     }
     CallEventCard(
         title = "Call ongoing",
