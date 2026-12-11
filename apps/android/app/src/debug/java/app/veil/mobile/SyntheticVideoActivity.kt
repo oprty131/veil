@@ -15,7 +15,6 @@ import app.veil.mobile.ui.theme.VeilTheme
 import livekit.org.webrtc.DefaultVideoDecoderFactory
 import livekit.org.webrtc.DefaultVideoEncoderFactory
 import livekit.org.webrtc.EglBase
-import livekit.org.webrtc.EglThread
 import livekit.org.webrtc.JavaI420Buffer
 import livekit.org.webrtc.PeerConnectionFactory
 import livekit.org.webrtc.VideoFrame
@@ -58,14 +57,6 @@ class SyntheticVideoActivity : ComponentActivity() {
             "SyntheticVideo",
             "EglBase ready ctx=${System.identityHashCode(egl.eglBaseContext)}",
         )
-        runCatching {
-            EglThread.create(null, egl.eglBaseContext, null).also { probe ->
-                android.util.Log.i("SyntheticVideo", "probe EglThread created")
-                probe.release()
-            }
-        }.onFailure {
-            android.util.Log.e("SyntheticVideo", "probe EglThread create FAILED", it)
-        }
         val created = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
