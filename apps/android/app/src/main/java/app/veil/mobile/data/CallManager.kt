@@ -1059,23 +1059,23 @@ class CallManager(
         val callQuality = prefs.getString("veil.perf.callQuality", "automatic") ?: "automatic"
         val screenQuality = prefs.getString("veil.perf.screenQuality", "automatic") ?: "automatic"
         val mode = prefs.getString("veil.perf.mode", "balanced") ?: "balanced"
-        var width = 1280; var height = 720; var fps = 30; var bitrate = 1_800_000
+        var width = 1280; var height = 720; var fps = 30; var bitrate = 1_500_000
         when (callQuality) {
-            "standard" -> { width = 640; height = 360; fps = 24; bitrate = 650_000 }
-            "maximum" -> { width = 1280; height = 720; fps = 30; bitrate = 2_500_000 }
-            else -> { width = 1280; height = 720; fps = 30; bitrate = 1_800_000 }
+            "standard" -> { width = 640; height = 360; fps = 24; bitrate = 600_000 }
+            "maximum" -> { width = 1280; height = 720; fps = 30; bitrate = 2_200_000 }
+            else -> { width = 1280; height = 720; fps = 30; bitrate = 1_500_000 }
         }
         // Screen capture keeps the display's real aspect ratio. Forcing a
         // 1920x1080 virtual display onto a 1080x2400 phone produced letterboxed,
         // blurred and sometimes black shares; scaling the longest edge keeps
         // text crisp and the whole screen visible.
-        var screenMaxDimension = 2560
-        var screenFps = 30
-        var screenBitrate = 6_000_000
+        var screenMaxDimension = 1920
+        var screenFps = 24
+        var screenBitrate = 1_200_000
         when (screenQuality) {
-            "standard" -> { screenMaxDimension = 1280; screenFps = 24; screenBitrate = 1_500_000 }
-            "maximum" -> { screenMaxDimension = 2560; screenFps = 30; screenBitrate = 8_000_000 }
-            else -> { screenMaxDimension = 2560; screenFps = 30; screenBitrate = 6_000_000 }
+            "standard" -> { screenMaxDimension = 1280; screenFps = 20; screenBitrate = 700_000 }
+            "maximum" -> { screenMaxDimension = 2560; screenFps = 30; screenBitrate = 2_500_000 }
+            else -> { screenMaxDimension = 1920; screenFps = 24; screenBitrate = 1_200_000 }
         }
         when (mode) {
             "performance" -> {

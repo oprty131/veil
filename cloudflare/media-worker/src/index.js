@@ -311,6 +311,46 @@ async function handleM(request, env, ctx) {
   return response;
 }
 
+async function handleDownload(request, env, ctx) {
+  const url = new URL(request.url);
+  let raw = "";
+  try {
+    raw = decodeURIComponent(url.pathname.slice("/downloads/".length));
+  } catch {
+    return json(400, { ok: false, error: "invalid filename" });
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(raw)) return json(400, { ok: false, error: "invalid filename" });
+  const versioned = /^(.*)-\d+\.\d+\.\d+(\.[A-Za-z0-9]+)$/.exec(raw);
+  const base = versioned ? (versioned[1] ?? "") + (versioned[2] ?? "") : raw;
+  const type = base.endsWith(".apk") ? "application/vnd.android.package-archive"
+    : base.endsWith(".ipa") ? "application/octet-stream"
+    : base.endsWith(".dmg") ? "application/x-apple-diskimage"
+    : base.endsWith(".exe") ? "application/vnd.microsoft.portable-executable"
+    : base.endsWith(".txt") ? "text/plain; charset=utf-8"
+    : "application/octet-stream";
+  const cacheKey = new Request("https://cache.veil.media/downloads/" + base, { method: "GET" });
+  if (request.method === "GET") {
+    const hit = await caches.default.match(cacheKey);
+    if (hit) return hit;
+  }
+  const upstream = await fetchB2(request, env, "downloads/" + base, request.headers.get("range"));
+  if (!upstream.ok) return new Response(upstream.body, { status: upstream.status });
+  const headers = new Headers();
+  for (const name of ["content-length", "content-type", "content-range", "accept-ranges", "etag", "last-modified"]) {
+    const value = upstream.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  headers.set("content-type", type);
+  headers.set("content-disposition", 'attachment; filename="' + base + '"');
+  headers.set("cache-control", "public, max-age=31536000, immutable");
+  headers.set("x-content-type-options", "nosniff");
+  const response = new Response(upstream.body, { status: upstream.status, headers });
+  if (request.method === "GET" && upstream.status === 200) {
+    ctx.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => {}));
+  }
+  return response;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -362,6 +402,7 @@ export default {
       }
       return json(502, { ok: false, error: "upload origin unavailable" });
     }
+    if (url.pathname.startsWith("/downloads/")) return handleDownload(request, env, ctx);
     if (url.pathname.startsWith("/m/")) return handleM(request, env, ctx);
     return json(404, { ok: false, error: "not found" });
   },

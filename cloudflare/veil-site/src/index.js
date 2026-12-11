@@ -32,13 +32,9 @@ export default {
       return new Response(asset.body, { status: asset.status, headers });
     }
     if (url.pathname.startsWith("/downloads/")) {
-      // Release files are served by the API (range support + checksums). They
-      // are versioned, so the edge may keep them for a year.
-      const target = "https://api.peeky.cc" + url.pathname;
-      const response = await fetch(new Request(target, request));
-      const headers = new Headers(response.headers);
-      headers.set("cache-control", "public, max-age=31536000, immutable");
-      return new Response(response.body, { status: response.status, headers });
+      // Release binaries live in B2 and are served by the media Worker, never
+      // by the Oracle API. Redirecting keeps large file bytes off this Worker.
+      return Response.redirect("https://media.peeky.cc" + url.pathname + url.search, 302);
     }
     return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
   },
