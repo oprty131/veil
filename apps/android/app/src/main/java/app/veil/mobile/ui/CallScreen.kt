@@ -6,11 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -149,6 +147,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.veil.mobile.data.AppModel
@@ -161,7 +161,7 @@ import app.veil.mobile.core.User
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import livekit.org.webrtc.EglBase
-import livekit.org.webrtc.EglRenderer
+import livekit.org.webrtc.SurfaceViewRenderer
 import livekit.org.webrtc.VideoTrack
 
 // Discord's call surface is deliberately neutral: the call is the content and
@@ -378,34 +378,40 @@ private fun CallStage(
     )
     }
     if (screenFullscreen && fullscreenTrack != null) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable { screenFullscreen = false },
+        Dialog(
+            onDismissRequest = { screenFullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
-            CallTextureVideo(
-                fullscreenTrack.track,
-                model.callEglContext,
-                Modifier.fillMaxSize(),
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(16.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { screenFullscreen = false }
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { screenFullscreen = false },
             ) {
-                Icon(
-                    androidx.compose.material.icons.Icons.Filled.Close,
-                    contentDescription = "Exit fullscreen",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
+                CallVideo(
+                    fullscreenTrack.track,
+                    model.callEglContext,
+                    model.callRevision,
+                    Modifier.fillMaxSize(),
                 )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { screenFullscreen = false }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.Close,
+                        contentDescription = "Exit fullscreen",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -891,7 +897,7 @@ private fun CallStageLayout(
                                 ParticipantTile(
                                     name = peer?.displayName ?: title,
                                     avatarUrl = peer?.avatarUrl,
-                                    videoTrack = screen?.track ?: remoteCamera?.track,
+                                    videoTrack = remoteCamera?.track,
                                     eglContext = eglContext,
                                     revision = revision,
                                     joined = remoteJoined,
@@ -2219,70 +2225,6 @@ fun CallSettingsDemoScreen(page: Int) {
     }
 }
 
-/**
- * Screen shares render through a TextureView instead of a SurfaceView. The top
- * call tile is a separately clipped SurfaceView sibling of the self camera
- * tile; on several devices its SurfaceView never received a surface, so every
- * decoded screen frame was dropped. A TextureView + EglRenderer is an inline
- * view and cannot lose that surface race.
- */
-@Composable
-fun CallTextureVideo(track: VideoTrack?, eglContext: EglBase.Context?, modifier: Modifier = Modifier) {
-    CallVideo(track, eglContext, 0, modifier)
-}
-
-private class ScreenTextureView(
-    context: Context,
-    private val eglContext: EglBase.Context?,
-    private val mirror: Boolean = false,
-) : TextureView(context), TextureView.SurfaceTextureListener {
-    private var renderer: EglRenderer? = null
-    private var track: VideoTrack? = null
-
-    init {
-        surfaceTextureListener = this
-    }
-
-    fun setTrack(value: VideoTrack?) {
-        if (track === value) return
-        val previous = track
-        track = value
-        val sink = renderer
-        if (sink != null) {
-            previous?.let { runCatching { it.removeSink(sink) } }
-            value?.let { runCatching { it.addSink(sink) } }
-        }
-    }
-
-    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        if (eglContext == null) return
-        val created = EglRenderer("VeilCallVideo")
-        runCatching {
-            created.init(eglContext, null, null)
-            created.setMirror(mirror)
-            created.createEglSurface(surface)
-        }.onFailure {
-            runCatching { created.release() }
-            return
-        }
-        renderer = created
-        track?.let { runCatching { it.addSink(created) } }
-    }
-
-    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        val sink = renderer
-        if (sink != null) {
-            track?.let { runCatching { it.removeSink(sink) } }
-            runCatching { sink.release() }
-        }
-        renderer = null
-        return true
-    }
-
-    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-}
-
 @Composable
 fun CallVideo(
     track: VideoTrack?,
@@ -2291,11 +2233,32 @@ fun CallVideo(
     modifier: Modifier = Modifier,
     mirror: Boolean = false,
 ) {
-    AndroidView(
-        factory = { ctx -> ScreenTextureView(ctx, eglContext, mirror).also { it.setTrack(track) } },
-        update = { it.setTrack(track) },
-        modifier = modifier,
-    )
+    val context = LocalContext.current
+    // One renderer per EGL context/call site. Keep the SurfaceView alive when
+    // the track changes (camera -> screen); the sink is swapped in place.
+    val renderer = remember(eglContext) {
+        eglContext?.let { ctx ->
+            runCatching {
+                SurfaceViewRenderer(context).apply {
+                    init(ctx, null)
+                    setMirror(mirror)
+                    setEnableHardwareScaler(true)
+                }
+            }.getOrNull()
+        }
+    }
+    if (renderer == null) {
+        Box(modifier.background(VeilPanel))
+        return
+    }
+    AndroidView(factory = { renderer }, modifier = modifier)
+    DisposableEffect(renderer, track) {
+        if (track != null) runCatching { track.addSink(renderer) }
+        onDispose {
+            if (track != null) runCatching { track.removeSink(renderer) }
+            runCatching { renderer.release() }
+        }
+    }
 }
 
 
