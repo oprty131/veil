@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -66,8 +67,9 @@ type Peer struct {
 	// signaling session is accepted.
 	mediaReported atomic.Bool
 
-	trackMu   sync.Mutex
-	subTracks map[string]*webrtc.RTPSender
+	trackMu      sync.Mutex
+	subTracks    map[string]*webrtc.RTPSender
+	subTrackRefs map[string]*PublishedTrack
 
 	negMu          sync.Mutex
 	negotiating    bool
@@ -310,7 +312,10 @@ func (r *Room) broadcastMediaState(from *Peer, screen bool) {
 }
 
 func (s *Server) newPeer(room *Room, userID string) (*Peer, error) {
-	p := &Peer{id: userID, room: room, srv: s, subTracks: map[string]*webrtc.RTPSender{}}
+	p := &Peer{
+		id: userID, room: room, srv: s,
+		subTracks: map[string]*webrtc.RTPSender{}, subTrackRefs: map[string]*PublishedTrack{},
+	}
 	pub, err := s.newPeerConnection(p, "pub")
 	if err != nil {
 		return nil, err
@@ -496,8 +501,45 @@ func (p *Peer) answerReceived() {
 	pending := p.pending
 	p.pending = false
 	p.negMu.Unlock()
+	// TrackLocalStaticRTP drops every packet until Bind() happens at the end
+	// of this negotiation. The publisher's first keyframe is usually written
+	// during that window, so a subscriber would stay black until the encoder
+	// happened to emit another keyframe. Ask every subscribed publisher for a
+	// fresh keyframe now that the track can actually deliver it.
+	p.requestKeyframes()
+	// The first PLI can land before TrackLocalStaticRTP.Bind() completes on
+	// some Pion/ICE timings. Repeat it briefly so the publisher's keyframe
+	// arrives after the track is actually writable.
+	go p.keyframeBurst()
 	if pending {
 		p.requestNegotiation()
+	}
+}
+
+func (p *Peer) keyframeBurst() {
+	for _, wait := range []time.Duration{250 * time.Millisecond, 900 * time.Millisecond, 2 * time.Second} {
+		time.Sleep(wait)
+		if p.closed.Load() {
+			return
+		}
+		p.requestKeyframes()
+	}
+}
+
+func (p *Peer) requestKeyframes() {
+	p.trackMu.Lock()
+	tracks := make([]*PublishedTrack, 0, len(p.subTrackRefs))
+	for _, t := range p.subTrackRefs {
+		tracks = append(tracks, t)
+	}
+	p.trackMu.Unlock()
+	for _, t := range tracks {
+		if t.kind != webrtc.RTPCodecTypeVideo || t.publisher == nil || t.publisher.pub == nil {
+			continue
+		}
+		_ = t.publisher.pub.WriteRTCP([]rtcp.Packet{
+			&rtcp.PictureLossIndication{MediaSSRC: uint32(t.remote.SSRC())},
+		})
 	}
 }
 
@@ -518,6 +560,7 @@ func (p *Peer) addSubTrack(t *PublishedTrack) error {
 	}
 	p.trackMu.Lock()
 	p.subTracks[t.id] = sender
+	p.subTrackRefs[t.id] = t
 	p.trackMu.Unlock()
 	go func() {
 		buf := make([]byte, 1500)
@@ -536,6 +579,7 @@ func (p *Peer) removeSubTrack(id string) {
 	t, ok := p.subTracks[id]
 	if ok {
 		delete(p.subTracks, id)
+		delete(p.subTrackRefs, id)
 	}
 	p.trackMu.Unlock()
 	if ok {

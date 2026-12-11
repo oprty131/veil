@@ -289,6 +289,15 @@ public final class CallController {
         await startCapture()
     }
 
+    /// iOS can pause a camera session when the app is backgrounded or when a
+    /// system permission sheet takes over the screen. The track survives but
+    /// stops producing frames, which looks like a frozen local preview. Stop
+    /// and restart the existing capturer so the video track keeps its renderer.
+    public func refreshVideoCapture() async {
+        guard let videoTrack, videoTrack.isEnabled, capturer != nil else { return }
+        await startCapture()
+    }
+
     private func applyEncodingParameters(sender: LKRTCRtpSender?, profile: VeilMediaProfile, screen: Bool) {
         guard let sender else { return }
         let params = sender.parameters

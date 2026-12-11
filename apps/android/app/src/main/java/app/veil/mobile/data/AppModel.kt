@@ -700,6 +700,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             selectedId?.let { id -> viewModelScope.launch { markRead(id) } }
             refreshPeerCallPresence()
             syncActiveCallWithServer()
+            // Returning from the MediaProjection permission sheet can leave
+            // the camera capture session paused. Re-open it once the activity
+            // is actually resumed; the track and renderer stay untouched.
+            if (activeCall != null && cameraEnabled) {
+                val manager = callManager
+                if (manager != null) {
+                    viewModelScope.launch {
+                        runCatching {
+                            withContext(manager.dispatcher) { manager.refreshVideoCapture() }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -99,6 +99,9 @@ class CallManager(
     private var videoTrack: VideoTrack? = null
     private var videoSender: RtpSender? = null
     private var capturer: CameraVideoCapturer? = null
+    private var cameraWidth = 0
+    private var cameraHeight = 0
+    private var cameraFps = 0
     private var textureHelper: SurfaceTextureHelper? = null
     private var screenCapturer: ScreenCapturerAndroid? = null
     private var screenHelper: SurfaceTextureHelper? = null
@@ -320,6 +323,25 @@ class CallManager(
         track.setEnabled(enabled)
     }
 
+    /**
+     * Android revokes camera capture while an app is backgrounded on some
+     * OEM builds (and the MediaProjection permission sheet backgrounds the
+     * activity). The track object survives but stops producing frames, which
+     * looks like a frozen preview. Re-open the capture session when the app
+     * comes back to the foreground.
+     */
+    fun refreshVideoCapture() {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { refreshVideoCapture() }
+            return
+        }
+        val camera = capturer ?: return
+        val track = videoTrack ?: return
+        if (!track.isEnabled || cameraWidth <= 0) return
+        runCatching { camera.stopCapture() }
+        runCatching { camera.startCapture(cameraWidth, cameraHeight, cameraFps) }
+    }
+
     fun switchCamera() {
         if (Looper.myLooper() != webRTCHandler.looper) {
             webRTCHandler.post { switchCamera() }
@@ -451,6 +473,9 @@ class CallManager(
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
         capturer = null
+        cameraWidth = 0
+        cameraHeight = 0
+        cameraFps = 0
         runCatching { screenCapturer?.stopCapture() }
         runCatching { screenCapturer?.dispose() }
         screenCapturer = null
@@ -656,6 +681,9 @@ class CallManager(
                 throw error
             }
             capturer = camera
+            cameraWidth = width
+            cameraHeight = height
+            cameraFps = fps
             textureHelper = helper
             videoSource = source
             videoTrack = track

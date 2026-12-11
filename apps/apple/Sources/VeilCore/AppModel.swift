@@ -2190,6 +2190,9 @@ public final class AppModel: ObservableObject {
                 await refreshOngoingCalls()
                 await refreshPeerCallPresence()
                 await syncActiveCallWithServer()
+                if cameraEnabled {
+                    await callController.refreshVideoCapture()
+                }
             }
         } else if incomingCall == nil {
             Task {
