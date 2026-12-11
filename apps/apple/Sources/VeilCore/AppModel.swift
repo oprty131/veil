@@ -86,6 +86,10 @@ public final class AppModel: ObservableObject {
     private var reconnectInFlight = false
     private var callRefreshFailures = 0
     private var restoringCall = false
+    /// Orphaned joined rows are only relinquished once per process launch, not
+    /// on every socket reconnect (which could otherwise end a call another
+    /// device is legitimately carrying).
+    private var coldStartCallReconciled = false
     /// Calls the user dismissed locally. Late `call.ring`/`call.state` frames
     /// must not put the call screen back after a hang-up or decline.
     private var dismissedCallIds = Set<String>()
@@ -2138,6 +2142,28 @@ public final class AppModel: ObservableObject {
         // The user may have started a call while the REST request was in
         // flight; never overwrite it with a stale room.
         guard activeCall == nil, incomingCall == nil, callStatus == "idle", !callTransitionBusy else { return }
+        // A cold launch has no local media session. If the server still has
+        // this account marked joined, that is a ghost from the previous
+        // process (especially after force-quit or a failed end request).
+        // Relinquish that row instead of showing a live call the user is not
+        // actually in. A minimized/active call has activeCall != nil and never
+        // reaches this path.
+        if !coldStartCallReconciled, let me, let orphan = calls.first(where: { call in
+            (call.status == "ringing" || call.status == "active") &&
+                call.participants.first(where: { $0.userId == me })?.state == "joined"
+        }) {
+            coldStartCallReconciled = true
+            if let updated = try? await core.sendDecodable(
+                CallSummary.self,
+                command: "call.end",
+                ["id": orphan.id]
+            ) {
+                applyCallState(updated)
+            } else {
+                ongoingCalls.removeValue(forKey: orphan.conversationId)
+            }
+        }
+        coldStartCallReconciled = true
         // A cold launch must not silently reconnect media. If the user was in
         // a call when the process died, the server keeps the room available and
         // they can intentionally rejoin by pressing Call. Incoming ringing

@@ -218,6 +218,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var pendingCallEnd: Job? = null
     private var callReconnectAttempts = 0
     private var reconnectInFlight = false
+    private var coldStartCallReconciled = false
     private var soundCallId: String? = null
     private var knownJoinedCallUsers: Set<String> = emptySet()
     val callEglContext: EglBase.Context? get() = callManager?.eglContext
@@ -445,8 +446,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun refreshActiveCall() {
         if (phase != Phase.Ready || session == null) return
         viewModelScope.launch {
-            val calls = runCatching { call<List<Call>>("call.active") }.getOrNull() ?: return@launch
+            var calls = runCatching { call<List<Call>>("call.active") }.getOrNull() ?: return@launch
             val myId = me ?: return@launch
+            // A cold start has no local media session. If this account is still
+            // marked joined, that is a ghost from a force-quit, an uninstall or
+            // a lost call.end. Relinquish it so the room does not keep showing
+            // us as a participant.
+            if (!coldStartCallReconciled) {
+                coldStartCallReconciled = true
+                calls.firstOrNull { candidate ->
+                    (candidate.status == "ringing" || candidate.status == "active") &&
+                        candidate.participants.any { it.userId == myId && it.state == "joined" } &&
+                        candidate.id != activeCall?.id && candidate.id != incomingCall?.id
+                }?.let { orphan ->
+                    runCatching { call<Call>("call.end", mapOf("id" to orphan.id)) }
+                        .getOrNull()?.let { updated ->
+                            calls = calls.map { if (it.id == updated.id) updated else it }
+                            applyCallState(updated)
+                        }
+                }
+            }
             // Reconcile every live room, including rooms that belong to this
             // conversation but are being carried by another device. Calls are
             // still never auto-joined; only invitations are restored.
