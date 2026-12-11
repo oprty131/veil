@@ -156,6 +156,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.data.CallManager
+import app.veil.mobile.core.VeilLog
 import app.veil.mobile.ui.theme.VeilMint
 import app.veil.mobile.ui.theme.VeilMuted
 import app.veil.mobile.ui.theme.VeilPanel
@@ -165,6 +166,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.EglRenderer
+import livekit.org.webrtc.GlRectDrawer
 import livekit.org.webrtc.VideoTrack
 
 // Discord's call surface is deliberately neutral: the call is the content and
@@ -466,6 +468,7 @@ private fun CallStageLayout(
     android.util.Log.d(
         "VeilCallStage",
         "local=" + localTrack?.id() + " cam=" + cameraEnabled +
+            " egl=" + (eglContext != null) +
             " remote=" + remoteTracks.joinToString { it.track.id() + (if (it.screen) ":screen" else "") },
     )
     val scaffoldState = rememberBottomSheetScaffoldState(
@@ -1307,6 +1310,11 @@ private fun ParticipantTile(
         Color.hsv(hue, 0.10f, 0.30f)
     }
     val deep = if (isSelf || joined) Color.hsv(hue, 0.34f, 0.33f) else Color.hsv(hue, 0.08f, 0.20f)
+    VeilLog.d(
+        "tile.compose",
+        "name" to name, "self" to isSelf, "track" to videoTrack?.id(),
+        "egl" to (eglContext != null), "video" to (videoTrack != null),
+    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -2275,9 +2283,10 @@ private class CallVideoRenderer(
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        VeilLog.d("renderer.surface.available", "w" to width, "h" to height, "track" to track?.id())
         val created = EglRenderer("VeilCallVideo")
         runCatching {
-            created.init(eglContext, null, null)
+            created.init(eglContext, EglBase.CONFIG_PLAIN, GlRectDrawer())
             created.setMirror(mirrored)
             created.setLayoutAspectRatio(width.toFloat() / height.coerceAtLeast(1))
             created.createEglSurface(surface)
@@ -2287,6 +2296,7 @@ private class CallVideoRenderer(
         }
         renderer = created
         surfaceReady = true
+        VeilLog.d("renderer.surface.ready", "track" to track?.id())
         track?.let { runCatching { it.addSink(created) } }
     }
 
@@ -2297,6 +2307,7 @@ private class CallVideoRenderer(
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        VeilLog.d("renderer.surface.destroyed", "track" to track?.id())
         val sink = renderer
         if (sink != null) track?.let { runCatching { it.removeSink(sink) } }
         surfaceReady = false
@@ -2328,7 +2339,9 @@ fun CallVideo(
     val context = LocalContext.current
     val renderer = remember(eglContext) {
         eglContext?.let { ctx ->
-            runCatching { CallVideoRenderer(context, ctx, mirror) }.getOrNull()
+            runCatching { CallVideoRenderer(context, ctx, mirror) }.getOrNull()?.also {
+                VeilLog.d("renderer.create", "egl" to System.identityHashCode(ctx), "track" to track?.id())
+            }
         }
     }
     if (renderer == null) {

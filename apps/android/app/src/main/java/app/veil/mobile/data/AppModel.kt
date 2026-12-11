@@ -135,7 +135,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Live uploads keyed by the client id of the optimistic message. */
     var uploads by mutableStateOf<Map<String, UploadState>>(emptyMap())
         private set
-    var notifyMessages by mutableStateOf(settings.getBoolean("notify.messages", false))
+    // Message notifications are the expected default. Users who explicitly
+    // turned them off still have `false` stored; older installs that never
+    // touched the toggle now start receiving banners after the update.
+    var notifyMessages by mutableStateOf(settings.getBoolean("notify.messages", true))
         private set
     var notifyCalls by mutableStateOf(settings.getBoolean("notify.calls", false))
         private set

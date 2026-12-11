@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,7 +29,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.veil.mobile.core.VeilLog
 import app.veil.mobile.data.AppModel
 import app.veil.mobile.data.Phase
 import app.veil.mobile.ui.theme.VeilBackdrop
@@ -60,6 +68,22 @@ fun VeilRoot(model: AppModel) {
 @Composable
 private fun VeilRootContent(model: AppModel) {
     val context = LocalContext.current
+    val settings = context.getSharedPreferences("veil-settings", android.content.Context.MODE_PRIVATE)
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        VeilLog.d("notify.permission.startup", "granted" to granted)
+    }
+    LaunchedEffect(model.phase, model.notifyMessages) {
+        if (model.phase != Phase.Ready || !model.notifyMessages || Build.VERSION.SDK_INT < 33) return@LaunchedEffect
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return@LaunchedEffect
+        if (settings.getBoolean("notify.permission.asked", false)) return@LaunchedEffect
+        settings.edit().putBoolean("notify.permission.asked", true).apply()
+        VeilLog.d("notify.permission.startup.request")
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     var crashLog by remember {
         mutableStateOf(
             runCatching {

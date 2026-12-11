@@ -47,7 +47,7 @@ class VeilMessagingService : FirebaseMessagingService() {
             return
         }
         val settings = getSharedPreferences("veil-settings", Context.MODE_PRIVATE)
-        if (!settings.getBoolean("notify.messages", false)) {
+        if (!settings.getBoolean("notify.messages", true)) {
             VeilLog.d("fcm.skip", "reason" to "setting_off")
             return
         }
