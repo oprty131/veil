@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CallDto } from "@veil/protocol";
-import { sfuEnabled } from "../config.js";
+import { config, sfuEnabled } from "../config.js";
 import { one, q, tx } from "../db/index.js";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { memberIds } from "./conversations.js";
@@ -144,7 +144,9 @@ export async function startCall(userId: string, conversationId: string, mode: "a
     }
 
     const callId = randomUUID();
-    const provider = sfuEnabled() ? "sfu" : "mesh";
+    const provider = config.p2p.enabled && members.length <= 2
+      ? "mesh"
+      : sfuEnabled() ? "sfu" : "mesh";
     const roomName = provider === "sfu" ? "veil_call_" + callId.replace(/-/g, "") : null;
 
     const created = await t.one<CallRow>(

@@ -130,6 +130,12 @@ export const config = {
     mediaStore: bool("TELEGRAM_MEDIA_STORE", false),
   },
 
+  p2p: {
+    // 1:1 calls use direct WebRTC when both clients support it. The SFU stays
+    // the fallback for group calls and for deployments that disable P2P.
+    enabled: bool("P2P_CALLS", false),
+  },
+
   sfu: {
     url: str("SFU_URL").replace(/\/$/, ""),
     sharedSecret: str("SFU_SHARED_SECRET"),

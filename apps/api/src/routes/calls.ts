@@ -230,12 +230,12 @@ export function registerCallRoutes(app: FastifyInstance, deps: { cache: Cache; h
     const { id } = z.object({ id: z.string() }).parse(req.params);
     const call = await getCall(id, req.auth!.sub);
     if (call.status !== "ringing" && call.status !== "active") throw badRequest("This call has already ended");
-    if (!sfuEnabled()) throw badRequest("Calling is not configured on this server");
-    if (call.provider !== "sfu") throw badRequest("This call does not use the SFU");
+    if (call.provider === "sfu" && !sfuEnabled()) throw badRequest("Calling is not configured on this server");
+    if (call.provider !== "sfu" && call.provider !== "mesh") throw badRequest("Unsupported call provider");
     return {
-      provider: "sfu" as const,
+      provider: call.provider,
       iceServers: iceServers(),
-      url: config.sfu.publicUrl || null,
+      url: call.provider === "sfu" ? (config.sfu.publicUrl || null) : null,
     };
   });
 }

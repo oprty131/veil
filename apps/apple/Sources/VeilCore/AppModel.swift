@@ -1696,7 +1696,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func connect(_ call: CallSummary, core: VeilCoreClient) async {
-        guard call.provider == "sfu" else {
+        guard call.provider == "sfu" || call.provider == "mesh" else {
             await endCall()
             errorMessage = "This server has no media server configured, so native calls cannot connect."
             return
@@ -1706,7 +1706,12 @@ public final class AppModel: ObservableObject {
             // The call can be ended from another screen while the token request
             // is in flight. Never build a media session for a dead call.
             guard activeCall?.id == call.id else { return }
-            await callController.connect(model: self, callId: call.id, mode: call.mode, iceServers: token.iceServers ?? [])
+            await callController.connect(
+                model: self, callId: call.id, mode: call.mode,
+                iceServers: token.iceServers ?? [],
+                p2p: call.provider == "mesh",
+                peerId: call.participants.first(where: { $0.userId != self.me })?.userId
+            )
         } catch {
             handleCallConnectionFailure(error.localizedDescription)
         }
@@ -1746,7 +1751,12 @@ public final class AppModel: ObservableObject {
         do {
             let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": live.id])
             guard activeCall?.id == live.id else { return }
-            await callController.connect(model: self, callId: live.id, mode: live.mode, iceServers: token.iceServers ?? [])
+            await callController.connect(
+                model: self, callId: live.id, mode: live.mode,
+                iceServers: token.iceServers ?? [],
+                p2p: live.provider == "mesh",
+                peerId: live.participants.first(where: { $0.userId != self.me })?.userId
+            )
         } catch {
             handleCallConnectionFailure(error.localizedDescription)
         }
@@ -1801,12 +1811,12 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    public func sendCallSignal(_ data: [String: Any], callId: String) {
+    public func sendCallSignal(_ data: [String: Any], callId: String, to: String = "sfu") {
         guard let core else { return }
         let frame: [String: Any] = [
             "t": "call.signal",
             "callId": callId,
-            "to": "sfu",
+            "to": to,
             "data": data,
         ]
         Task {
@@ -1853,7 +1863,22 @@ public final class AppModel: ObservableObject {
     /// Creates a short-lived backend session, then hands only its token to the
     /// Broadcast Upload Extension. Video frames never cross an App Group.
     private func beginScreenShare() async {
-        guard let session, let call = activeCall, call.provider == "sfu" else {
+        guard let session, let call = activeCall else {
+            callError = "Screen sharing needs an active media call."
+            return
+        }
+        if call.provider == "mesh" {
+            do {
+                try await callController.setScreenShare(true)
+                screenSharing = true
+                bumpCallRevision()
+            } catch {
+                callError = error.localizedDescription
+                bumpCallRevision()
+            }
+            return
+        }
+        guard call.provider == "sfu" else {
             callError = "Screen sharing needs an active media call."
             return
         }
@@ -1937,6 +1962,12 @@ public final class AppModel: ObservableObject {
         screenMonitorTask?.cancel()
         screenMonitorTask = nil
         screenSharing = false
+        if activeCall?.provider == "mesh" {
+            screenSessionToken = nil
+            Task { try? await callController.setScreenShare(false) }
+            bumpCallRevision()
+            return
+        }
         #if os(iOS)
         UIPasteboard(name: UIPasteboard.Name("app.veil.screen-share"), create: true)?.string = nil
         ScreenSessionServer.shared.stop()
@@ -2267,6 +2298,10 @@ public final class AppModel: ObservableObject {
                 bumpCallRevision()
             }
             return
+        }
+        if call.provider == "mesh" &&
+            call.participants.contains(where: { $0.userId != me && $0.state == "joined" }) {
+            callController.startP2POffer()
         }
         let departed = mineState == "left" || mineState == "declined"
         switch call.status {

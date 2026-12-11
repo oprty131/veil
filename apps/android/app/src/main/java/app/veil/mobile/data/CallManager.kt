@@ -126,6 +126,10 @@ class CallManager(
     private var pubGraceJob: Job? = null
     private var subGraceJob: Job? = null
     private var videoMode = false
+    private var p2p = false
+    private var peerId: String? = null
+    private var p2pOfferJob: Job? = null
+    private var lastP2pOfferAt = 0L
     private var iceServers: List<PeerConnection.IceServer> = emptyList()
     @Volatile private var pubRemoteSet = false
     @Volatile private var subRemoteSet = false
@@ -149,6 +153,8 @@ class CallManager(
         video: Boolean,
         iceServers: List<PeerConnection.IceServer> = emptyList(),
         notifyServer: Boolean = true,
+        p2p: Boolean = false,
+        peerId: String? = null,
     ) {
         // Reconnects must not race a `leave` against the new `join`; the SFU
         // replaces an existing peer on join.
@@ -164,6 +170,8 @@ class CallManager(
             "manager" to System.identityHashCode(this),
         )
         videoMode = video
+        this.p2p = p2p
+        this.peerId = peerId
         this.iceServers = iceServers
         joined = false
         connected = false
@@ -177,14 +185,23 @@ class CallManager(
             initialize(video)
             status("connecting", null)
             startStats(id)
-            send(JSONObject().put("type", "join"))
-            joinTimeout = scope.launch {
-                // Mobile networks and TURN/TLS setup can take longer than the
-                // old 12 seconds; failing early made calls look broken.
-                delay(20_000)
-                if (!joined && callId == id) {
-                    status("failed", "The media server did not answer.")
-                    disconnect(notifyServer = false)
+            if (p2p) {
+                // Both peers create a send-only publisher and a receive-only
+                // subscriber. The two offers never collide because each offer
+                // is applied to the other side's subscriber connection.
+                joined = true
+                startConnectTimeout(id)
+                scheduleP2pOffer(id)
+            } else {
+                send(JSONObject().put("type", "join"))
+                joinTimeout = scope.launch {
+                    // Mobile networks and TURN/TLS setup can take longer than
+                    // the old 12 seconds; failing early made calls look broken.
+                    delay(20_000)
+                    if (!joined && callId == id) {
+                        status("failed", "The media server did not answer.")
+                        disconnect(notifyServer = false)
+                    }
                 }
             }
         } catch (error: Throwable) {
@@ -200,7 +217,7 @@ class CallManager(
         }
         if (id != callId) return
         val incomingSession = data.optString("session")
-        if (incomingSession.isNotBlank() && sessionId != null && incomingSession != sessionId) {
+        if (!p2p && incomingSession.isNotBlank() && sessionId != null && incomingSession != sessionId) {
             VeilLog.w("call.signal.stale", "call" to id, "type" to data.optString("type"))
             return
         }
@@ -216,10 +233,12 @@ class CallManager(
                 publish()
             }
             "offer" -> {
-                if (data.optString("pc") == "sub") answerSubscriber(data.optString("sdp"))
+                val pc = data.optString("pc")
+                if (pc == "sub" || (p2p && pc == "pub")) answerSubscriber(data.optString("sdp"))
             }
             "answer" -> {
-                if (data.optString("pc") == "pub") {
+                val answerPc = data.optString("pc")
+                if (answerPc == "pub" || (p2p && answerPc == "sub")) {
                     val sdp = data.optString("sdp")
                     val pc = pub
                     val expectedEpoch = epoch
@@ -278,7 +297,10 @@ class CallManager(
             }
             "candidate" -> {
                 val candidate = data.optJSONObject("candidate") ?: return
-                val kind = if (data.optString("pc") == "sub") "sub" else "pub"
+                val wirePc = data.optString("pc")
+                val kind = if (p2p) {
+                    if (wirePc == "sub") "pub" else "sub"
+                } else if (wirePc == "sub") "sub" else "pub"
                 val value = IceCandidate(
                     candidate.optString("sdpMid"),
                     candidate.optInt("sdpMLineIndex"),
@@ -299,7 +321,8 @@ class CallManager(
     }
 
     fun handleSignalFrame(frame: JSONObject) {
-        if (frame.optString("from") != "sfu") return
+        val from = frame.optString("from")
+        if (from != "sfu" && (peerId == null || from != peerId)) return
         val id = frame.optString("callId")
         val data = frame.optJSONObject("data") ?: return
         onSignal(id, data)
@@ -321,6 +344,32 @@ class CallManager(
                 disconnect(notifyServer = false)
             }
         }
+    }
+
+    private fun scheduleP2pOffer(id: String) {
+        p2pOfferJob?.cancel()
+        p2pOfferJob = scope.launch {
+            delay(700)
+            if (callId != id || !p2p) return@launch
+            startP2POffer()
+        }
+    }
+
+    /**
+     * Called when the other participant actually joins. The first publisher
+     * offer is sent while the peer may still be ringing, so it is lost; this
+     * sends it again once the remote subscriber exists.
+     */
+    fun startP2POffer() {
+        if (Looper.myLooper() != webRTCHandler.looper) {
+            webRTCHandler.post { startP2POffer() }
+            return
+        }
+        if (!p2p || pubRemoteSet) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastP2pOfferAt < 2_000) return
+        lastP2pOfferAt = now
+        publish()
     }
 
     fun setMicrophone(enabled: Boolean) {
@@ -465,6 +514,8 @@ class CallManager(
         connectTimeout = null
         statsJob?.cancel()
         statsJob = null
+        p2pOfferJob?.cancel()
+        p2pOfferJob = null
         pubGraceJob?.cancel()
         pubGraceJob = null
         subGraceJob?.cancel()
@@ -488,6 +539,9 @@ class CallManager(
         }
         callId = null
         sessionId = null
+        p2p = false
+        peerId = null
+        lastP2pOfferAt = 0L
         joined = false
         connected = false
         pubEverConnected = false
@@ -799,11 +853,12 @@ class CallManager(
 
     private fun send(data: JSONObject) {
         val id = callId ?: return
-        sessionId?.takeIf { it.isNotBlank() }?.let { data.put("session", it) }
+        val target = if (p2p) peerId ?: return else "sfu"
+        if (!p2p) sessionId?.takeIf { it.isNotBlank() }?.let { data.put("session", it) }
         val frame = JSONObject()
             .put("t", "call.signal")
             .put("callId", id)
-            .put("to", "sfu")
+            .put("to", target)
             .put("data", data)
         sendFrame(frame)
     }

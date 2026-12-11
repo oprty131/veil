@@ -58,6 +58,10 @@ public final class CallController {
     private var pubIceGraceTask: Task<Void, Never>?
     private var subIceGraceTask: Task<Void, Never>?
     private var lastIceState: [String: LKRTCIceConnectionState] = [:]
+    private var p2p = false
+    private var peerId: String?
+    private var p2pOfferTask: Task<Void, Never>?
+    private var lastP2pOfferAt: TimeInterval = 0
     private var subConnected = false
     private var subEverConnected = false
     private var remoteAudioTrackIds = Set<String>()
@@ -67,7 +71,7 @@ public final class CallController {
 
     public init() {}
 
-    public func connect(model: AppModel, callId: String, mode: String, iceServers: [IceServer] = []) async {
+    public func connect(model: AppModel, callId: String, mode: String, iceServers: [IceServer] = [], p2p: Bool = false, peerId: String? = nil) async {
         // Do not signal `leave` before `join`: those requests travel over
         // separate tasks and a late `leave` could close the peer connection we
         // just rebuilt. The SFU replaces an existing peer on `join`.
@@ -76,6 +80,8 @@ public final class CallController {
         self.callId = callId
         self.sessionId = UUID().uuidString.lowercased()
         videoMode = mode == "video"
+        self.p2p = p2p
+        self.peerId = peerId
         self.iceServers = iceServers
         joined = false
         mediaConnected = false
@@ -108,12 +114,23 @@ public final class CallController {
             if videoMode {
                 try await startCamera(factory: factory, pub: pub)
             }
-            send(["type": "join"])
-            joinTimeout = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
-                guard let self, !self.joined, self.callId == callId else { return }
-                self.model?.handleCallConnectionFailure("The media server did not answer.")
-                await self.disconnect()
+            if p2p {
+                joined = true
+                startConnectTimeout(callId: callId)
+                p2pOfferTask?.cancel()
+                p2pOfferTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    guard let self, !Task.isCancelled, self.callId == callId else { return }
+                    self.startP2POffer()
+                }
+            } else {
+                send(["type": "join"])
+                joinTimeout = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    guard let self, !self.joined, self.callId == callId else { return }
+                    self.model?.handleCallConnectionFailure("The media server did not answer.")
+                    await self.disconnect()
+                }
             }
         } catch {
             model.handleCallConnectionFailure(error.localizedDescription)
@@ -123,7 +140,7 @@ public final class CallController {
 
     public func handle(signal: [String: Any], callId: String) {
         guard self.callId == callId else { return }
-        if let session = signal["session"] as? String, !session.isEmpty,
+        if !p2p, let session = signal["session"] as? String, !session.isEmpty,
            let current = sessionId, session != current {
             // An answer from the previous connection must never mutate the
             // peer connections that belong to the new call session.
@@ -140,14 +157,17 @@ public final class CallController {
             startConnectTimeout(callId: callId)
             publishOffer()
         case "offer":
-            guard signal["pc"] as? String == "sub", let sdp = signal["sdp"] as? String else { return }
+            let pc = signal["pc"] as? String ?? ""
+            guard pc == "sub" || (p2p && pc == "pub"), let sdp = signal["sdp"] as? String else { return }
             answerSubscriber(sdp)
         case "answer":
-            guard signal["pc"] as? String == "pub", let sdp = signal["sdp"] as? String else { return }
+            let pc = signal["pc"] as? String ?? ""
+            guard pc == "pub" || (p2p && pc == "sub"), let sdp = signal["sdp"] as? String else { return }
             setRemote(pub, type: .answer, sdp: sdp)
         case "candidate":
             guard let data = signal["candidate"] as? [String: Any] else { return }
-            let kind = signal["pc"] as? String == "sub" ? "sub" : "pub"
+            let wire = signal["pc"] as? String ?? "pub"
+            let kind = p2p ? (wire == "sub" ? "pub" : "sub") : (wire == "sub" ? "sub" : "pub")
             let ready = kind == "sub" ? subRemoteSet : pubRemoteSet
             if ready {
                 addCandidate(kind == "sub" ? sub : pub, data)
@@ -322,6 +342,11 @@ public final class CallController {
     public func disconnect(notifyServer: Bool = false) async {
         epoch += 1
         lastIceState.removeAll()
+        p2pOfferTask?.cancel()
+        p2pOfferTask = nil
+        p2p = false
+        peerId = nil
+        lastP2pOfferAt = 0
         pubIceGraceTask?.cancel()
         pubIceGraceTask = nil
         subIceGraceTask?.cancel()
@@ -390,6 +415,14 @@ public final class CallController {
         }
         if kind == "pub" { pubDelegate = delegate } else { subDelegate = delegate }
         return pc
+    }
+
+    public func startP2POffer() {
+        guard p2p, !pubRemoteSet, callId != nil else { return }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - lastP2pOfferAt >= 2 else { return }
+        lastP2pOfferAt = now
+        publishOffer()
     }
 
     private func publishOffer() {
@@ -501,11 +534,13 @@ public final class CallController {
 
     private func send(_ data: [String: Any], callId: String? = nil) {
         guard let id = callId ?? self.callId else { return }
+        let target = p2p ? (peerId ?? "") : "sfu"
+        if target.isEmpty { return }
         var payload = data
-        if let sessionId, !sessionId.isEmpty {
+        if !p2p, let sessionId, !sessionId.isEmpty {
             payload["session"] = sessionId
         }
-        model?.sendCallSignal(payload, callId: id)
+        model?.sendCallSignal(payload, callId: id, to: target)
     }
 
     fileprivate func isScreenTrack(_ track: LKRTCVideoTrack) -> Bool {

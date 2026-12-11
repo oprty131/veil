@@ -1822,8 +1822,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // The call may have been ended while the token/ICE lookup was
                 // in flight. Never start media for a room the user has left.
                 if (activeCall?.id != callId) return@launch
+                val provider = activeCall?.provider ?: local.provider
+                val p2pPeer = activeCall?.participants?.firstOrNull { it.userId != me }?.userId
                 withContext(manager.dispatcher) {
-                    manager.connect(callId, mode == "video", servers, notifyServer = false)
+                    manager.connect(
+                        callId, mode == "video", servers, notifyServer = false,
+                        p2p = provider == "mesh", peerId = p2pPeer,
+                    )
                 }
             } catch (failure: Throwable) {
                 callError = messageOf(failure)
@@ -1905,6 +1910,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 callRevision++
             }
             return
+        }
+        if (call.provider == "mesh" &&
+            call.participants.any { it.userId != myId && it.state == "joined" }
+        ) {
+            callManager?.startP2POffer()
         }
         val departed = mineState == "left" || mineState == "declined"
         when (call.status) {
@@ -2024,7 +2034,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 conversation.displayTitle(me),
                 call.mode == "video",
             )
-            if (call.provider != "sfu") {
+            if (call.provider != "sfu" && call.provider != "mesh") {
                 runCatching { call<Call>("call.end", mapOf("id" to call.id)) }
                 clearCallState()
                 error = "This server has no media server configured, so native calls cannot connect."
@@ -2043,7 +2053,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val manager = ensureCallManager()
                 manager.prepare()
                 withContext(manager.dispatcher) {
-                    manager.connect(call.id, call.mode == "video", servers)
+                    manager.connect(
+                        call.id, call.mode == "video", servers,
+                        p2p = call.provider == "mesh",
+                        peerId = call.participants.firstOrNull { it.userId != me }?.userId,
+                    )
                 }
             }.onFailure { failure ->
                 val message = messageOf(failure)
@@ -2121,7 +2135,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val manager = ensureCallManager()
                 manager.prepare()
                 withContext(manager.dispatcher) {
-                    manager.connect(accepted.id, accepted.mode == "video", servers)
+                    manager.connect(
+                        accepted.id, accepted.mode == "video", servers,
+                        p2p = accepted.provider == "mesh",
+                        peerId = accepted.participants.firstOrNull { it.userId != me }?.userId,
+                    )
                 }
             }.onFailure { failure ->
                 callError = messageOf(failure)
