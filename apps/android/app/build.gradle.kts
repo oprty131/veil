@@ -14,8 +14,8 @@ android {
         applicationId = "app.veil.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3232
-        versionName = "3.2.32"
+        versionCode = 3233
+        versionName = "3.2.33"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
