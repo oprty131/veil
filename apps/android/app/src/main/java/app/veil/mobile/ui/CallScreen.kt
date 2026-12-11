@@ -878,50 +878,32 @@ private fun CallStageLayout(
                     } else {
                         val screen = remoteTracks.firstOrNull { it.screen }?.takeIf { remoteScreenSharing }
                         val remoteCamera = remoteTracks.firstOrNull { !it.screen }
-                        val topTrack = screen?.track ?: remoteCamera?.track
                         Column(Modifier.fillMaxSize()) {
                             Box(
                                 Modifier
                                     .weight(if (screen != null) 1.35f else 1f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0xFF17191D))
-                                    .clickable {
+                                    .fillMaxWidth(),
+                            ) {
+                                // Reuse the remote participant's tile/call-site.
+                                // When sharing starts its videoTrack swaps from
+                                // camera to screen on the already-attached
+                                // renderer, instead of creating a new SurfaceView
+                                // that never acquires a surface.
+                                ParticipantTile(
+                                    name = peer?.displayName ?: title,
+                                    avatarUrl = peer?.avatarUrl,
+                                    videoTrack = screen?.track ?: remoteCamera?.track,
+                                    eglContext = eglContext,
+                                    revision = revision,
+                                    joined = remoteJoined,
+                                    isSelf = false,
+                                    micEnabled = true,
+                                    onTap = {
                                         if (screen != null) onFullscreenScreen()
                                         else if (!sheetExpanded) dockVisible = !dockVisible
                                     },
-                            ) {
-                                // Keep this exact CallVideo call site mounted while
-                                // camera -> screen transitions happen. The existing
-                                // SurfaceView keeps its surface and only swaps the
-                                // sink; a newly composed screen tile often never
-                                // received a surface and rendered black.
-                                CallVideo(
-                                    topTrack,
-                                    eglContext,
-                                    revision,
-                                    Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize(),
                                 )
-                                if (topTrack == null) {
-                                    Column(
-                                        modifier = Modifier.align(Alignment.Center),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        Avatar(
-                                            name = peer?.displayName ?: title,
-                                            url = peer?.avatarUrl,
-                                            size = 104.dp,
-                                            grayscale = !remoteJoined,
-                                        )
-                                        Spacer(Modifier.height(10.dp))
-                                        Text(
-                                            peer?.displayName ?: title,
-                                            color = DiscordText,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
                                 if (screen != null) {
                                     Row(
                                         modifier = Modifier
