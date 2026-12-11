@@ -15,11 +15,14 @@ import app.veil.mobile.ui.theme.VeilTheme
 import livekit.org.webrtc.DefaultVideoDecoderFactory
 import livekit.org.webrtc.DefaultVideoEncoderFactory
 import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.EglThread
 import livekit.org.webrtc.JavaI420Buffer
 import livekit.org.webrtc.PeerConnectionFactory
 import livekit.org.webrtc.VideoFrame
+import livekit.org.webrtc.VideoSink
 import livekit.org.webrtc.VideoSource
 import livekit.org.webrtc.VideoTrack
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Debug-only harness that proves the production [CallVideo] composable can
@@ -51,6 +54,18 @@ class SyntheticVideoActivity : ComponentActivity() {
         )
         val egl = EglBase.create()
         eglBase = egl
+        android.util.Log.i(
+            "SyntheticVideo",
+            "EglBase ready ctx=${System.identityHashCode(egl.eglBaseContext)}",
+        )
+        runCatching {
+            EglThread.create(null, egl.eglBaseContext, null).also { probe ->
+                android.util.Log.i("SyntheticVideo", "probe EglThread created")
+                probe.release()
+            }
+        }.onFailure {
+            android.util.Log.e("SyntheticVideo", "probe EglThread create FAILED", it)
+        }
         val created = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
@@ -63,6 +78,18 @@ class SyntheticVideoActivity : ComponentActivity() {
         val videoTrack = created.createVideoTrack(TRACK_ID, videoSource)
         track = videoTrack
         videoTrack.setEnabled(true)
+        val received = AtomicInteger()
+        videoTrack.addSink(
+            VideoSink { frame ->
+                val count = received.incrementAndGet()
+                if (count == 1 || count % 30 == 0) {
+                    android.util.Log.i(
+                        "SyntheticVideo",
+                        "track sink frames=$count ${frame.rotatedWidth}x${frame.rotatedHeight}",
+                    )
+                }
+            },
+        )
 
         startFramePump(videoSource)
 

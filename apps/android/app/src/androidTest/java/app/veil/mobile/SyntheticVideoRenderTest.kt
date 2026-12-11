@@ -39,6 +39,13 @@ class SyntheticVideoRenderTest {
                 "SyntheticVideo",
                 "screenshot written to ${screenshot.absolutePath} (${screenshot.length()} bytes)",
             )
+            // The connected-test task uninstalls the app afterwards, which
+            // deletes its external files. Publish a copy through the shell user
+            // so the workflow can always pull the exact rendered screen.
+            val published = device.executeShellCommand(
+                "screencap -p /sdcard/Download/veil-synthetic-video.png",
+            )
+            android.util.Log.i("SyntheticVideo", "screencap: $published")
 
             val bitmap = BitmapFactory.decodeFile(screenshot.absolutePath)
             checkNotNull(bitmap) { "Could not decode ${screenshot.absolutePath}" }
