@@ -113,6 +113,7 @@ class CallManager(
     private var joined = false
     @Volatile private var connected = false
     @Volatile private var subConnected = false
+    @Volatile private var subEverConnected = false
     private var joinTimeout: Job? = null
     private var connectTimeout: Job? = null
     private var pubGraceJob: Job? = null
@@ -152,6 +153,7 @@ class CallManager(
         joined = false
         connected = false
         subConnected = false
+        subEverConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         synchronized(pendingCandidates) { pendingCandidates.clear() }
@@ -433,6 +435,7 @@ class CallManager(
         joined = false
         connected = false
         subConnected = false
+        subEverConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         synchronized(pendingCandidates) { pendingCandidates.clear() }
@@ -755,6 +758,9 @@ class CallManager(
                 delay(delayMs)
                 if (expected != epoch || callId == null) return@launch
                 if (subConnected) return@launch
+                // The remote side may simply have left; there is no media left
+                // to recover, and rebuilding would tear down a healthy call.
+                if (remoteVideos.isEmpty() && !hasRemoteAudio) return@launch
                 hasRemoteAudio = false
                 fail("The media connection dropped.")
             }
@@ -861,10 +867,10 @@ class CallManager(
                             pubGraceJob?.cancel()
                             pubGraceJob = null
                             status("connected", null)
-                            if (!subConnected) scheduleConnectionGrace("sub", 8_000)
                         }
                         else -> {
                             subConnected = true
+                            subEverConnected = true
                             subGraceJob?.cancel()
                             subGraceJob = null
                         }
@@ -879,8 +885,13 @@ class CallManager(
                     when (kind) {
                         "pub" -> scheduleConnectionGrace("pub", 6_000)
                         else -> {
+                            val wasConnected = subEverConnected && subConnected
                             subConnected = false
-                            scheduleConnectionGrace("sub", 8_000)
+                            // A subscriber that has never carried remote media
+                            // may legitimately stay unconnected (the peer has
+                            // no tracks). Never rebuild the healthy publisher
+                            // just because there was nothing to subscribe to.
+                            if (wasConnected) scheduleConnectionGrace("sub", 8_000)
                         }
                     }
                 }
@@ -892,8 +903,9 @@ class CallManager(
                             fail("The media connection failed.")
                         }
                         else -> {
+                            val wasConnected = subEverConnected && subConnected
                             subConnected = false
-                            scheduleConnectionGrace("sub", 6_000)
+                            if (wasConnected) scheduleConnectionGrace("sub", 6_000)
                         }
                     }
                 }

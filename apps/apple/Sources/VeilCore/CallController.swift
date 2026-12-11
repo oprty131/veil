@@ -58,6 +58,8 @@ public final class CallController {
     private var pubIceGraceTask: Task<Void, Never>?
     private var subIceGraceTask: Task<Void, Never>?
     private var lastIceState: [String: LKRTCIceConnectionState] = [:]
+    private var subConnected = false
+    private var subEverConnected = false
     private var remoteAudioTrackIds = Set<String>()
     /// Pion may rewrite forwarded track ids; media-state marks the next new
     /// video track as the screen share in that case.
@@ -77,6 +79,8 @@ public final class CallController {
         self.iceServers = iceServers
         joined = false
         mediaConnected = false
+        subConnected = false
+        subEverConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         pendingCandidates.removeAll()
@@ -317,6 +321,8 @@ public final class CallController {
         sessionId = nil
         joined = false
         mediaConnected = false
+        subConnected = false
+        subEverConnected = false
         pubRemoteSet = false
         subRemoteSet = false
         pendingCandidates.removeAll()
@@ -627,6 +633,8 @@ public final class CallController {
                 pubIceGraceTask = nil
                 model?.updateCallStatus("connected")
             } else {
+                subConnected = true
+                subEverConnected = true
                 subIceGraceTask?.cancel()
                 subIceGraceTask = nil
             }
@@ -638,12 +646,23 @@ public final class CallController {
             if kind == "pub" {
                 scheduleIceGrace(kind: kind, delay: 6)
             } else {
-                scheduleIceGrace(kind: kind, delay: 8)
+                let wasConnected = subEverConnected && subConnected
+                subConnected = false
+                // No remote tracks means there is nothing for the subscriber
+                // to establish. Rebuilding in that state was the source of the
+                // endless "Connecting…" loop when a peer had no media.
+                if wasConnected { scheduleIceGrace(kind: kind, delay: 8) }
             }
         case .failed:
             // A failed peer will not recover on its own. Give it a short grace
             // so a simultaneous state callback does not start two rebuilds.
-            scheduleIceGrace(kind: kind, delay: kind == "pub" ? 1.2 : 6)
+            if kind == "pub" {
+                scheduleIceGrace(kind: kind, delay: 1.2)
+            } else {
+                let wasConnected = subEverConnected && subConnected
+                subConnected = false
+                if wasConnected { scheduleIceGrace(kind: kind, delay: 6) }
+            }
         default:
             break
         }
@@ -670,9 +689,10 @@ public final class CallController {
                       self.callId != nil else { return }
                 let state = self.lastIceState[kind]
                 guard state == .disconnected || state == .failed else { return }
-                // The subscriber carries the remote peer's audio/video. If it
-                // cannot recover, rebuild both connections; keep the call
-                // status stable until this grace has actually expired.
+                guard self.subConnected == false else { return }
+                // The remote side may simply have left; with no tracks left to
+                // recover, rebuilding would tear down a healthy call.
+                guard !self.remoteVideoTracks.isEmpty || self.hasRemoteAudio else { return }
                 self.model?.handleCallConnectionFailure("The media connection dropped.")
                 await self.disconnect()
             }
