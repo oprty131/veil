@@ -470,10 +470,10 @@ private fun CallStageLayout(
     var showVoiceSettings by remember { mutableStateOf(initialVoicePage > 0) }
     var showDebugPanel by remember { mutableStateOf(false) }
     var dockVisible by remember { mutableStateOf(true) }
-    var invitedSince by remember(call?.id) { mutableStateOf<Long?>(null) }
+    var invitedSince by remember { mutableStateOf<Long?>(null) }
 
     val sheetExpanded = scaffoldState.bottomSheetState.currentValue == SheetValue.Expanded
-    LaunchedEffect(call?.id, remoteState) {
+    LaunchedEffect(remoteState) {
         invitedSince = if (remoteState == "invited") System.currentTimeMillis() else null
     }
     // Measure the grace from when this invitation actually started, not from
