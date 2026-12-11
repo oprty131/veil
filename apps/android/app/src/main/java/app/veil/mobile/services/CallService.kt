@@ -154,6 +154,9 @@ class CallService : Service() {
         }
 
         fun stop(context: Context) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+            }
             runCatching { context.stopService(Intent(context, CallService::class.java)) }
         }
     }

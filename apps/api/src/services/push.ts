@@ -219,7 +219,10 @@ async function sendFcm(
               : {
                   android: {
                     priority: "HIGH",
-                    ttl: "3600s",
+                    // A phone can sit in Doze or a restricted standby bucket
+                    // for hours. FCM's four-week maximum gives a data-only
+                    // message a chance to arrive when the device wakes up.
+                    ttl: "2419200s",
                   },
                 }),
           },

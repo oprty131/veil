@@ -533,7 +533,7 @@ class CallManager(
         remoteVideos = emptyList()
         remoteScreenSharing = false
         expectScreenTrack = false
-        android.util.Log.d("VeilCallDebug", "disconnect manager=" + System.identityHashCode(this))
+        VeilLog.d("call.disconnected", "manager" to System.identityHashCode(this))
         hasRemoteAudio = false
         runCatching { audioModule?.release() }
         audioModule = null
@@ -717,11 +717,12 @@ class CallManager(
             videoSource = source
             videoTrack = track
             localVideo = track
-            android.util.Log.d(
-                "VeilCallDebug",
-                "camera started manager=" + System.identityHashCode(this) +
-                    " track=" + track.id() + " enabled=" + track.enabled() +
-                    " localVideo=" + localVideo?.id(),
+            VeilLog.d(
+                "camera.started",
+                "manager" to System.identityHashCode(this),
+                "track" to track.id(),
+                "enabled" to track.enabled(),
+                "local" to localVideo?.id(),
             )
             onTracksChanged()
             return true

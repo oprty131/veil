@@ -1,6 +1,8 @@
 package app.veil.mobile.ui
 
 import android.Manifest
+import android.content.Intent
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -357,6 +359,41 @@ fun SettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             ) { enabled ->
                 if (enabled) askNotifications()
                 model.changeNotifyMessages(enabled)
+            }
+            if (model.notifyMessages &&
+                Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(VeilDanger.copy(alpha = 0.12f))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                                )
+                            }
+                        }
+                        .padding(11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.Notifications,
+                        contentDescription = null,
+                        tint = VeilDanger,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Android notifications are blocked", color = VeilText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Text("Tap to open system notification settings", color = VeilMuted, fontSize = 10.sp)
+                    }
+                    Text("Open", color = VeilViolet, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
             SettingToggle(
                 icon = Icons.Outlined.Call,

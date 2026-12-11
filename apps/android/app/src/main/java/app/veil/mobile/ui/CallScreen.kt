@@ -466,11 +466,12 @@ private fun CallStageLayout(
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
     val audio = remember { CallAudioState(context.getSharedPreferences("veil-call", Context.MODE_PRIVATE)) }
-    android.util.Log.d(
-        "VeilCallStage",
-        "local=" + localTrack?.id() + " cam=" + cameraEnabled +
-            " egl=" + (eglContext != null) +
-            " remote=" + remoteTracks.joinToString { it.track.id() + (if (it.screen) ":screen" else "") },
+    VeilLog.d(
+        "call.stage",
+        "local" to localTrack?.id(),
+        "cam" to cameraEnabled,
+        "egl" to (eglContext != null),
+        "remote" to remoteTracks.joinToString { it.track.id() + (if (it.screen) ":screen" else "") },
     )
     val scaffoldState = rememberBottomSheetScaffoldState(
         bottomSheetState = rememberStandardBottomSheetState(

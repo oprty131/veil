@@ -299,21 +299,25 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // WebRTC calls this from its signaling thread; Compose state
             // must be written on the main thread.
             onTracksChanged = {
-                android.util.Log.d("VeilCallDebug", "onTracksChanged manager=" + System.identityHashCode(callManager))
+                VeilLog.d("call.tracks", "manager" to System.identityHashCode(callManager))
                 viewModelScope.launch {
                     callRevision++
-                    android.util.Log.d("VeilCallDebug", "revision=" + callRevision)
+                    VeilLog.d("call.revision", "value" to callRevision)
                 }
             },
             onScreenShareStopped = {
                 viewModelScope.launch {
                     screenSharing = false
-                    CallService.start(
-                        getApplication(),
-                        "Veil call",
-                        activeCall?.mode == "video",
-                        screen = false,
-                    )
+                    if (activeCall != null) {
+                        CallService.start(
+                            getApplication(),
+                            "Veil call",
+                            activeCall?.mode == "video",
+                            screen = false,
+                        )
+                    } else {
+                        CallService.stop(getApplication())
+                    }
                     callRevision++
                 }
             },
@@ -1435,6 +1439,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun notificationManager(): android.app.NotificationManager? =
         getApplication<Application>().getSystemService(android.app.NotificationManager::class.java)
 
+    private fun channelBlocked(channelId: String): Boolean {
+        val manager = notificationManager() ?: return true
+        if (!manager.areNotificationsEnabled()) {
+            VeilLog.w("notify.blocked", "reason" to "notifications_disabled")
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= 30 && manager.areNotificationsPaused()) {
+            VeilLog.w("notify.blocked", "reason" to "paused")
+            return true
+        }
+        val channel = manager.getNotificationChannel(channelId)
+        if (channel != null && channel.importance == android.app.NotificationManager.IMPORTANCE_NONE) {
+            VeilLog.w("notify.blocked", "reason" to "channel", "id" to channelId)
+            return true
+        }
+        return false
+    }
+
     private fun canNotify(): Boolean {
         val app = getApplication<Application>()
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -1479,7 +1501,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val app = getApplication<Application>()
-        ensureChannel(if (notifySound) "messages-v2" else "messages-v2-silent", "Messages", notifySound)
+        val channelId = if (notifySound) "messages-v2" else "messages-v2-silent"
+        ensureChannel(channelId, "Messages", notifySound)
+        if (channelBlocked(channelId)) return
         val conversation = conversations.firstOrNull { it.id == message.conversationId }
         val sender = conversation?.members?.firstOrNull { it.id == message.senderId }
         val title = sender?.displayName ?: conversation?.displayTitle(me) ?: "Veil"
@@ -1541,6 +1565,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
             .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
             .setDefaults(if (notifySound) android.app.Notification.DEFAULT_ALL else 0)
+            .setGroup("veil-messages")
+            .setGroupAlertBehavior(androidx.core.app.NotificationCompat.GROUP_ALERT_CHILDREN)
             .build()
         // One notification per message, not one per conversation. Reusing the
         // conversation id silently replaced the old notification, so only the
@@ -2242,10 +2268,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (!changed) throw IllegalStateException("Screen sharing could not start on this device.")
                 screenSharing = next
                 callRevision++
-                if (!next) CallService.start(app, title, video, screen = false)
+                if (!next) {
+                    if (activeCall != null) CallService.start(app, title, video, screen = false)
+                    else CallService.stop(app)
+                }
             }.onFailure {
                 callError = messageOf(it)
-                if (next) CallService.start(app, title, video, screen = false)
+                if (next) {
+                    if (activeCall != null) CallService.start(app, title, video, screen = false)
+                    else CallService.stop(app)
+                }
             }
         }
     }
@@ -2270,10 +2302,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun localCameraTrack(): VideoTrack? {
         val manager = callManager
         val track = manager?.localVideo
-        android.util.Log.d(
-            "VeilCallDebug",
-            "localCameraTrack manager=" + System.identityHashCode(manager) +
-                " local=" + track?.id() + " cameraEnabled=" + cameraEnabled,
+        VeilLog.d(
+            "call.local",
+            "manager" to System.identityHashCode(manager),
+            "local" to track?.id(),
+            "camera" to cameraEnabled,
         )
         return track
     }

@@ -90,9 +90,39 @@ func NewServer(cfg Config) (*Server, error) {
 	if err := se.SetEphemeralUDPPortRange(cfg.UDPPortMin, cfg.UDPPortMax); err != nil {
 		return nil, fmt.Errorf("udp port range: %w", err)
 	}
+	// Offer only VP8 video + Opus audio. This is the one video codec every
+	// libwebrtc client (Android and iOS) always has. Forwarding the publisher's
+	// exact H.264 profile made SetRemoteDescription fail on the subscriber
+	// with "codec is not supported by remote", which left both camera and
+	// screen shares black. The SFU does not transcode, so the negotiation must
+	// land on a codec both sides can actually encode and decode.
 	me := &webrtc.MediaEngine{}
-	if err := me.RegisterDefaultCodecs(); err != nil {
-		return nil, fmt.Errorf("codecs: %w", err)
+	if err := me.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:  webrtc.MimeTypeVP8,
+			ClockRate: 90000,
+			RTCPFeedback: []webrtc.RTCPFeedback{
+				{Type: "nack"},
+				{Type: "nack", Parameter: "pli"},
+				{Type: "goog-remb"},
+			},
+		},
+		PayloadType: 96,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, fmt.Errorf("vp8 codec: %w", err)
+	}
+	if err := me.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:  webrtc.MimeTypeOpus,
+			ClockRate: 48000,
+			Channels:  2,
+			RTCPFeedback: []webrtc.RTCPFeedback{
+				{Type: "transport-cc"},
+			},
+		},
+		PayloadType: 111,
+	}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, fmt.Errorf("opus codec: %w", err)
 	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se))
 

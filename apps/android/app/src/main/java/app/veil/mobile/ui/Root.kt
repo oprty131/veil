@@ -72,6 +72,7 @@ private fun VeilRootContent(model: AppModel) {
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        settings.edit().putBoolean("notify.permission.asked", true).apply()
         VeilLog.d("notify.permission.startup", "granted" to granted)
     }
     LaunchedEffect(model.phase, model.notifyMessages) {
@@ -80,7 +81,6 @@ private fun VeilRootContent(model: AppModel) {
             PackageManager.PERMISSION_GRANTED
         ) return@LaunchedEffect
         if (settings.getBoolean("notify.permission.asked", false)) return@LaunchedEffect
-        settings.edit().putBoolean("notify.permission.asked", true).apply()
         VeilLog.d("notify.permission.startup.request")
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }

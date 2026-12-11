@@ -71,6 +71,19 @@ class VeilMessagingService : FirebaseMessagingService() {
                 },
             )
         }
+        if (!manager.areNotificationsEnabled()) {
+            VeilLog.w("fcm.skip", "reason" to "notifications_disabled")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 30 && manager.areNotificationsPaused()) {
+            VeilLog.w("fcm.skip", "reason" to "paused")
+            return
+        }
+        val channel = manager.getNotificationChannel(channelId)
+        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+            VeilLog.w("fcm.skip", "reason" to "channel_blocked", "id" to channelId)
+            return
+        }
         val data = message.data
         val title = data["title"] ?: message.notification?.title ?: "Veil"
         val body = data["body"] ?: message.notification?.body ?: "New message"
@@ -129,6 +142,8 @@ class VeilMessagingService : FirebaseMessagingService() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setDefaults(if (sound) android.app.Notification.DEFAULT_ALL else 0)
+            .setGroup("veil-messages")
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .build()
         manager.notify(id, notification)
         VeilLog.d(
