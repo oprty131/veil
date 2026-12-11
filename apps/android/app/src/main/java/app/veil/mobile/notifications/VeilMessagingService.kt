@@ -101,7 +101,7 @@ class VeilMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setDefaults(if (sound) android.app.Notification.DEFAULT_ALL else 0)

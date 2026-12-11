@@ -1473,7 +1473,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
-            .setOnlyAlertOnce(false)
+            // A retried FCM delivery for the same message must update the same
+            // notification silently, not alert a second time.
+            .setOnlyAlertOnce(true)
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
             .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
             .setDefaults(if (notifySound) android.app.Notification.DEFAULT_ALL else 0)
@@ -1725,6 +1727,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val servers = iceServersFor(callId)
                 val manager = ensureCallManager()
                 manager.prepare()
+                // The call may have been ended while the token/ICE lookup was
+                // in flight. Never start media for a room the user has left.
+                if (activeCall?.id != callId) return@launch
                 withContext(manager.dispatcher) {
                     manager.connect(callId, mode == "video", servers, notifyServer = false)
                 }
@@ -1742,6 +1747,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         callReconnectJob?.cancel()
         callReconnectJob = null
         callReconnectAttempts = 0
+        if (activeCall == null) {
+            callStatus = "idle"
+            callError = null
+            return
+        }
         callStatus = "reconnecting"
         reconnectCall()
     }

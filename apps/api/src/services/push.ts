@@ -232,9 +232,10 @@ async function sendFcm(
       // 400 "not a valid FCM registration token" (older APIs used 404
       // NotRegistered). Drop it so the next app launch registers a fresh one
       // instead of every push failing forever.
-      if ((response.status === 404 || response.status === 400) &&
+      if ((response.status === 404 || response.status === 400 || response.status === 403) &&
           (detail.includes("NotRegistered") ||
            detail.includes("UNREGISTERED") ||
+           detail.includes("SENDER_ID_MISMATCH") ||
            detail.toLowerCase().includes("not a valid fcm registration token"))) {
         await q("delete from push_tokens where token = $1", [token]).catch(() => undefined);
       }

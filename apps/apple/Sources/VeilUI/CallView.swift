@@ -19,6 +19,7 @@ struct CallView: View {
     @State private var showDock = true
     @State private var screenFullscreen = false
     @State private var now = Date()
+    @State private var invitedSince: Date?
     @State private var menuDrag = 0.0
     @State private var lastCallRefresh = Date.distantPast
 
@@ -44,8 +45,13 @@ struct CallView: View {
         return others.first?.state
     }
     private var remoteParticipantJoined: Bool {
+        // Media already flowing is proof of presence even if the participant
+        // row is briefly stale (a missed call.state frame or a late SFU join).
+        if !model.callController.remoteVideoTracks.isEmpty || model.callController.hasRemoteAudio {
+            return true
+        }
         if let state = remoteState { return state == "joined" }
-        return connected && !model.callController.remoteVideoTracks.isEmpty
+        return false
     }
     /// Media presence, not the server's "accepted" flag, restores the PFP
     /// colour. This avoids showing full colour while the peer's connection is
@@ -85,7 +91,12 @@ struct CallView: View {
     private var alone: Bool {
         guard connected, !remoteParticipantJoined else { return false }
         if remoteLeft { return true }
-        return remoteState != nil && elapsed >= 10
+        // Measure the grace from when this invitation actually started. A
+        // re-invite into a long-running room must not show "alone" immediately
+        // just because the room itself is old.
+        guard remoteState == "invited" else { return false }
+        let since = invitedSince ?? started ?? Date()
+        return now.timeIntervalSince(since) >= 10
     }
 
     var body: some View {
@@ -130,6 +141,12 @@ struct CallView: View {
         }
         .onChange(of: remoteScreen == nil) { missing in
             if missing { screenFullscreen = false }
+        }
+        .onChange(of: remoteState) { state in
+            invitedSince = state == "invited" ? Date() : nil
+        }
+        .onAppear {
+            if remoteState == "invited", invitedSince == nil { invitedSince = Date() }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.88), value: showCallMenu)
         .safeAreaInset(edge: .bottom, spacing: 0) {

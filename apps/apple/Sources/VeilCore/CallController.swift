@@ -91,6 +91,7 @@ public final class CallController {
         model.updateCallStatus("connecting")
         do {
             try configureAudioSession()
+            guard self.callId == callId else { throw CallError.notConnected }
             LKRTCInitializeSSL()
             let factory = LKRTCPeerConnectionFactory()
             self.factory = factory
@@ -130,6 +131,9 @@ public final class CallController {
         }
         switch signal["type"] as? String {
         case "joined":
+            // A retried/duplicated callback must not publish a second offer
+            // while the first negotiation is still in flight.
+            guard !joined else { return }
             joined = true
             joinTimeout?.cancel()
             joinTimeout = nil
@@ -155,7 +159,10 @@ public final class CallController {
             remoteScreenSharing = sharing
             if sharing && !remoteVideoTracks.contains(where: { isScreenTrack($0.1) || $0.0 == "Screen share" }) {
                 let clueCount = remoteVideoTracks.filter { !isScreenTrack($0.1) && $0.0 != "Screen share" }.count
-                if clueCount >= 2 || !videoMode,
+                // Only relabel an existing track when there are at least two
+                // non-screen video tracks (remote camera + new share). A single
+                // remote camera must not be mistaken for a screen in audio mode.
+                if clueCount >= 2,
                    let index = remoteVideoTracks.lastIndex(where: { !isScreenTrack($0.1) && $0.0 != "Screen share" }) {
                     let track = remoteVideoTracks[index].1
                     remoteVideoTracks[index] = ("Screen share", track)
@@ -557,6 +564,9 @@ public final class CallController {
         guard await requestCameraAccess() else {
             throw CallError.cameraDenied
         }
+        // A hang-up or a newer connection can land while the permission sheet
+        // is open. Do not attach a camera to a dead peer.
+        guard self.callId != nil else { throw CallError.notConnected }
         let source = factory.videoSource()
         let track = factory.videoTrack(with: source, trackId: "veil-video")
         videoSource = source

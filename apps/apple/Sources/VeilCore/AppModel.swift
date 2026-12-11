@@ -1684,6 +1684,9 @@ public final class AppModel: ObservableObject {
         }
         do {
             let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": call.id])
+            // The call can be ended from another screen while the token request
+            // is in flight. Never build a media session for a dead call.
+            guard activeCall?.id == call.id else { return }
             await callController.connect(model: self, callId: call.id, mode: call.mode, iceServers: token.iceServers ?? [])
         } catch {
             handleCallConnectionFailure(error.localizedDescription)
@@ -1723,6 +1726,7 @@ public final class AppModel: ObservableObject {
         guard activeCall != nil else { return }
         do {
             let token = try await core.sendDecodable(CallToken.self, command: "call.token", ["id": live.id])
+            guard activeCall?.id == live.id else { return }
             await callController.connect(model: self, callId: live.id, mode: live.mode, iceServers: token.iceServers ?? [])
         } catch {
             handleCallConnectionFailure(error.localizedDescription)
@@ -2008,6 +2012,11 @@ public final class AppModel: ObservableObject {
     }
 
     public func retryCall() async {
+        guard activeCall != nil else {
+            callStatus = "idle"
+            callError = nil
+            return
+        }
         reconnectAttempts = 0
         callStatus = "reconnecting"
         await reconnectCall()

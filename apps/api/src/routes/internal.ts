@@ -31,28 +31,35 @@ export function registerInternalRoutes(app: FastifyInstance, deps: { hub: Hub })
     if (JSON.stringify(input.data).length > 128 * 1024) {
       return reply.status(400).send({ error: { code: "bad_request", message: "Signal payload too large" } });
     }
-    // The media server has accepted this peer's publisher connection. Reconcile
-    // the backend participant row from that fact before relaying anything, so
-    // both clients receive the same joined-participant list.
-    if (input.data.type === "sfu-joined") {
-      const userId = input.userId.split(":")[0];
-      const call = await markMediaJoined(input.callId, userId).catch(() => null);
-      if (call) {
-        const ids = await memberIds(call.conversationId).catch(() => []);
-        if (ids.length) await deps.hub.deliver(ids, { t: "call.state", call }).catch(() => undefined);
-        await deps.hub.notifyCallPresence(userId).catch(() => undefined);
-      }
-      return reply.status(204).send();
-    }
     // Signals for the Broadcast Upload Extension are stored on its
     // short-lived session instead of a WebSocket, because App Groups are not
-    // available on free Apple IDs.
+    // available on free Apple IDs. Handle these first: a screen extension
+    // joining must never be treated as the main participant's media join.
     if (input.userId.endsWith(":screen")) {
       const session = await screenSessionForPeer(input.callId, input.userId);
       if (session) await appendScreenEvent(session.token, input.data);
       return reply.status(204).send();
     }
-    await deps.hub.deliver([input.userId], {
+    // The media server has accepted this peer's publisher connection. Reconcile
+    // the backend participant row from that fact before relaying anything, so
+    // both clients receive the same joined-participant list.
+    if (input.data.type === "sfu-joined") {
+      let call;
+      try {
+        call = await markMediaJoined(input.callId, input.userId);
+      } catch (err) {
+        // A 5xx makes the SFU retry. Swallowing a transient DB failure here
+        // left the participant row stale and clients showed "alone".
+        console.error("[sfu] media join reconcile failed", (err as Error).message);
+        return reply.status(500).send({ error: { code: "internal", message: "Call state is unavailable" } });
+      }
+      if (call) {
+        const ids = await memberIds(call.conversationId).catch(() => []);
+        if (ids.length) await deps.hub.deliver(ids, { t: "call.state", call }).catch(() => undefined);
+        await deps.hub.notifyCallPresence(input.userId).catch(() => undefined);
+      }
+      return reply.status(204).send();
+    }    await deps.hub.deliver([input.userId], {
       t: "call.signal",
       callId: input.callId,
       from: "sfu",

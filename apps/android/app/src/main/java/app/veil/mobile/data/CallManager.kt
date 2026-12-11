@@ -112,6 +112,7 @@ class CallManager(
     private var sub: PeerConnection? = null
     private var joined = false
     @Volatile private var connected = false
+    @Volatile private var pubEverConnected = false
     @Volatile private var subConnected = false
     @Volatile private var subEverConnected = false
     private var joinTimeout: Job? = null
@@ -152,6 +153,7 @@ class CallManager(
         this.iceServers = iceServers
         joined = false
         connected = false
+        pubEverConnected = false
         subConnected = false
         subEverConnected = false
         pubRemoteSet = false
@@ -186,6 +188,7 @@ class CallManager(
         if (incomingSession.isNotBlank() && sessionId != null && incomingSession != sessionId) return
         when (data.optString("type")) {
             "joined" -> {
+                if (joined) return
                 joined = true
                 joinTimeout?.cancel()
                 joinTimeout = null
@@ -227,8 +230,12 @@ class CallManager(
                     // Late joiners can receive the already-published screen
                     // track before media-state. With a camera track present
                     // there are two video tracks; the newest one is the share.
+                    // Only relabel an existing track when there are at least
+                    // two non-screen video tracks (remote camera + new share).
+                    // A single remote camera in an audio-mode call must not be
+                    // mistaken for a screen share.
                     val clueCount = remoteVideos.count { !it.screen }
-                    val canIdentify = clueCount >= 2 || videoTrack == null
+                    val canIdentify = clueCount >= 2
                     val candidate = remoteVideos.lastOrNull { !it.screen }
                     if (canIdentify && candidate != null) {
                         remoteVideos = remoteVideos.map { entry ->
@@ -434,10 +441,12 @@ class CallManager(
         sessionId = null
         joined = false
         connected = false
+        pubEverConnected = false
         subConnected = false
         subEverConnected = false
         pubRemoteSet = false
         subRemoteSet = false
+        val hadScreenShare = screenTrack != null || screenPublished
         synchronized(pendingCandidates) { pendingCandidates.clear() }
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
@@ -486,6 +495,7 @@ class CallManager(
         }
         audioFocus = null
         onTracksChanged()
+        if (hadScreenShare) onScreenShareStopped()
     }
 
     private fun ensurePeerFactoryInitialized() {
@@ -741,9 +751,9 @@ class CallManager(
     private fun scheduleConnectionGrace(kind: String, delayMs: Long) {
         // The initial connect is supervised by `startConnectTimeout`; only an
         // established call needs the flap-resistant grace path.
-        if (!connected) return
         val expected = epoch
         if (kind == "pub") {
+            if (!pubEverConnected) return
             if (pubGraceJob?.isActive == true) return
             pubGraceJob = scope.launch {
                 delay(delayMs)
@@ -753,6 +763,7 @@ class CallManager(
                 fail("The media connection dropped.")
             }
         } else {
+            if (!connected || !subEverConnected) return
             if (subGraceJob?.isActive == true) return
             subGraceJob = scope.launch {
                 delay(delayMs)
@@ -862,6 +873,7 @@ class CallManager(
                     when (kind) {
                         "pub" -> {
                             connected = true
+                            pubEverConnected = true
                             connectTimeout?.cancel()
                             connectTimeout = null
                             pubGraceJob?.cancel()
@@ -883,7 +895,14 @@ class CallManager(
                     // "reconnecting" on every flap and the UI blinked once a
                     // second.
                     when (kind) {
-                        "pub" -> scheduleConnectionGrace("pub", 6_000)
+                        "pub" -> {
+                            // The grace timer decides whether this is a
+                            // transient flap or a real failure. Clear the
+                            // healthy flag now so the expiry does not see a
+                            // stale `true` and silently do nothing.
+                            connected = false
+                            if (pubEverConnected) scheduleConnectionGrace("pub", 6_000)
+                        }
                         else -> {
                             val wasConnected = subEverConnected && subConnected
                             subConnected = false
@@ -897,10 +916,13 @@ class CallManager(
                 }
                 PeerConnection.PeerConnectionState.FAILED -> {
                     when (kind) {
-                        "pub" -> if (connected) {
-                            scheduleConnectionGrace("pub", 1_200)
-                        } else {
-                            fail("The media connection failed.")
+                        "pub" -> {
+                            connected = false
+                            if (pubEverConnected) {
+                                scheduleConnectionGrace("pub", 1_200)
+                            } else {
+                                fail("The media connection failed.")
+                            }
                         }
                         else -> {
                             val wasConnected = subEverConnected && subConnected

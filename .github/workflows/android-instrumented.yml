@@ -89,6 +89,7 @@ jobs:
             -d "{\"kind\":\"direct\",\"memberIds\":[\"$BOB_ID\"]}")
           CONVERSATION_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$CONVERSATION_JSON")
           echo "::add-mask::$ALICE_TOKEN"
+          echo "::add-mask::$BOB_TOKEN"
           echo "::add-mask::$PASSWORD"
           {
             echo "VEIL_TEST_USERNAME=$ALICE_USER"

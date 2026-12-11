@@ -335,14 +335,21 @@ export async function markMediaJoined(callId: string, userId: string): Promise<C
   if (row.status !== "ringing" && row.status !== "active") return null;
   const mine = (row.participants ?? []).find((p) => p.user_id === userId);
   if (!mine) return null;
-  if (mine.state !== "joined") {
+  // Only an outstanding invitation is promoted by a media join. A participant
+  // who declined, missed, or explicitly left must not be resurrected by a
+  // delayed SFU callback; their client has to rejoin through the API.
+  if (mine.state === "invited") {
     await q(
       "update call_participants set state = 'joined', left_at = null, " +
-        "joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2",
+        "joined_at = coalesce(joined_at, now()) where call_id = $1 and user_id = $2 and state = 'invited'",
       [callId, userId],
     );
     await q(
-      "update calls set status = 'active', started_at = coalesce(started_at, created_at), " +
+      "update calls set " +
+        "status = case when exists (" +
+        "  select 1 from call_participants p where p.call_id = $1 and p.state = 'invited'" +
+        ") then 'ringing' else 'active' end, " +
+        "started_at = coalesce(started_at, created_at), " +
         "dormant_until = null, ended_at = null where id = $1 and status in ('ringing','active')",
       [callId],
     );

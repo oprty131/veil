@@ -291,10 +291,13 @@ private fun CallStage(
     var elapsed by remember(call?.id) { mutableStateOf(0L) }
     val myId = model.me
     val remote = call?.participants?.firstOrNull { it.userId != myId }
-    // "Joined" means at least one other participant is actually connected,
-    // not merely that the first participant row happens to be invited/left.
-    val remoteJoined = call?.participants?.any { it.userId != myId && it.state == "joined" } == true
-    val remoteMediaJoined = remoteJoined && (tracks.isNotEmpty() || model.hasRemoteAudio())
+    // "Joined" means at least one other participant is actually present. The
+    // server row is authoritative, but media already flowing is proof of life
+    // when a call.state frame is late or was missed.
+    val remoteServerJoined = call?.participants?.any { it.userId != myId && it.state == "joined" } == true
+    val remoteMedia = tracks.isNotEmpty() || model.hasRemoteAudio()
+    val remoteJoined = remoteServerJoined || remoteMedia
+    val remoteMediaJoined = remoteJoined && remoteMedia
     val participantCount = call?.participants?.count { it.state == "joined" }
         ?.takeIf { it > 0 }
         ?: (conversation?.members?.size ?: 2)
@@ -467,15 +470,24 @@ private fun CallStageLayout(
     var showVoiceSettings by remember { mutableStateOf(initialVoicePage > 0) }
     var showDebugPanel by remember { mutableStateOf(false) }
     var dockVisible by remember { mutableStateOf(true) }
+    var invitedSince by remember(call?.id) { mutableStateOf<Long?>(null) }
 
     val sheetExpanded = scaffoldState.bottomSheetState.currentValue == SheetValue.Expanded
+    LaunchedEffect(call?.id, remoteState) {
+        invitedSince = if (remoteState == "invited") System.currentTimeMillis() else null
+    }
+    // Measure the grace from when this invitation actually started, not from
+    // the age of a long-running room that just re-invited the peer.
+    val invitedSeconds = invitedSince?.let {
+        ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+    } ?: elapsedSeconds
     // Discord keeps the caller greyed-out while they are still ringing. Once
     // the invite has sat unanswered for a few seconds the room becomes the
     // calmer "you're alone in this call" surface, but the call stays open so
     // the other person can still walk in.
     val waitingLong = connected && !remoteJoined && (
         remoteState == "left" || remoteState == "declined" || remoteState == "missed" ||
-            (remoteState != null && elapsedSeconds >= 12)
+            (remoteState != null && invitedSeconds >= 12)
         )
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(0.dp)
     // Never animate the scaffold peek to zero: Material3 can briefly produce

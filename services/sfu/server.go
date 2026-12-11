@@ -61,6 +61,10 @@ type Peer struct {
 	// Screen-sharing is an explicit media state, not something clients should
 	// infer from the presence of a possibly stale video track.
 	screenSharing atomic.Bool
+	// One media-join callback per peer connection generation. This is sent
+	// only after the publisher ICE connection is actually up, not when the
+	// signaling session is accepted.
+	mediaReported atomic.Bool
 
 	trackMu   sync.Mutex
 	subTracks map[string]*webrtc.RTPSender
@@ -258,7 +262,9 @@ func (s *Server) join(callID, userID, session string) error {
 
 	// The subscriber PC is server-offered. Add tracks that already exist.
 	for _, t := range room.snapshotTracks() {
-		if t.publisher != p {
+		// Never forward a user's own screen-extension track back to their main
+		// client; only the other participant should render a screen share.
+		if t.publisher != p && !sameUser(t.publisher.id, p.id) {
 			if err := p.addSubTrack(t); err != nil {
 				slog.Warn("add existing track", "err", err)
 			}
@@ -275,11 +281,6 @@ func (s *Server) join(callID, userID, session string) error {
 		}
 	}
 	p.notify(map[string]any{"type": "joined", "callId": callID, "peerId": userID})
-	// Tell the API that this participant's media connection is actually up.
-	// Participant state is then server-authoritative: the other side sees a
-	// joined peer even if a REST accept/join response was lost, and it never
-	// falsely reports "you're alone" while both media sessions are connected.
-	go s.notify(callID, userID, map[string]any{"type": "sfu-joined"})
 	return nil
 }
 
@@ -341,6 +342,10 @@ func (s *Server) newPeerConnection(p *Peer, pcKind string) (*webrtc.PeerConnecti
 		go p.notify(map[string]any{"type": "candidate", "pc": pcKind, "candidate": c.ToJSON()})
 	})
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state == webrtc.PeerConnectionStateConnected && pcKind == "pub" &&
+			p.mediaReported.CompareAndSwap(false, true) {
+			go p.srv.notify(p.room.id, p.id, map[string]any{"type": "sfu-joined"})
+		}
 		if state == webrtc.PeerConnectionStateFailed {
 			p.close()
 		}
@@ -608,6 +613,9 @@ func (r *Room) addTrack(p *Peer, remote *webrtc.TrackRemote) (*PublishedTrack, e
 	r.mu.Unlock()
 
 	for _, other := range peers {
+		if sameUser(other.id, p.id) {
+			continue
+		}
 		if err := other.addSubTrack(t); err != nil {
 			slog.Warn("forward track", "peer", other.id, "err", err)
 		}
