@@ -107,12 +107,7 @@ jobs:
           disable-animations: true
           script: |
             chmod +x apps/android/gradlew
-            ./apps/android/gradlew -p apps/android :app:connectedDebugAndroidTest --no-daemon -Dorg.gradle.jvmargs=-Xmx3g --build-cache -Dorg.gradle.caching=true \
-              -Pandroid.testInstrumentationRunnerArguments.username="$VEIL_TEST_USERNAME" \
-              -Pandroid.testInstrumentationRunnerArguments.password="$VEIL_TEST_PASSWORD" \
-              -Pandroid.testInstrumentationRunnerArguments.peerName="$VEIL_TEST_PEER" \
-              -Pandroid.testInstrumentationRunnerArguments.conversationId="$VEIL_TEST_CONVERSATION" \
-              -Pandroid.testInstrumentationRunnerArguments.bToken="$VEIL_TEST_B_TOKEN"
+            ./apps/android/gradlew -p apps/android :app:connectedDebugAndroidTest --no-daemon -Dorg.gradle.jvmargs=-Xmx3g --build-cache -Dorg.gradle.caching=true -Pandroid.testInstrumentationRunnerArguments.username="$VEIL_TEST_USERNAME" -Pandroid.testInstrumentationRunnerArguments.password="$VEIL_TEST_PASSWORD" -Pandroid.testInstrumentationRunnerArguments.peerName="$VEIL_TEST_PEER" -Pandroid.testInstrumentationRunnerArguments.conversationId="$VEIL_TEST_CONVERSATION" -Pandroid.testInstrumentationRunnerArguments.bToken="$VEIL_TEST_B_TOKEN"
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
