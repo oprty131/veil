@@ -1,4 +1,4 @@
-import { config, telegramEnabled } from "../config.js";
+import { config, telegramEnabled, telegramGatewayEnabled } from "../config.js";
 import { runArchiveCycle } from "../services/archive.js";
 
 export type WorkerHandle = { stop(): void };
@@ -8,7 +8,7 @@ export type WorkerHandle = { stop(): void };
  * A Postgres advisory lock makes this safe across multiple API instances.
  */
 export function startArchiveWorker(): WorkerHandle {
-  if (!telegramEnabled()) {
+  if (!telegramEnabled() && !telegramGatewayEnabled()) {
     console.log("[archive] Telegram not configured - cold storage worker idle");
     return { stop() {} };
   }

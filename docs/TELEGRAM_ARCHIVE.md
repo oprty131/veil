@@ -99,11 +99,12 @@ One bot and one channel are enough for most deployments, but they share a single
 
 Media changes the math because every attachment is a separate document. At 20 uploads per minute a media-heavy app can archive at most ~28,800 files per day through one channel, regardless of message volume. If that is not enough, shard archives across channels/bots (the current config supports one pair) or move media to object storage.
 
-The archive is a background tier, not the hot path. A backlog is safe: hot messages stay in Postgres and are archived on later sweeps.
+The archive is a background tier, not the hot path. A backlog is safe: hot messages stay in Postgres and are archived on later sweeps. The local MTProto gateway avoids the Bot API 20 MB download ceiling and keeps segment uploads on the same host as the API.
 
 ## Operations
 
-- Enable by setting `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID`. Without both, the worker and archive endpoints are no-ops.
+- Enable with either the classic Bot API (`TELEGRAM_BOT_TOKEN` + `TELEGRAM_ARCHIVE_CHAT_ID`) or the existing local MTProto gateway (`TELEGRAM_GATEWAY_URL` + `TELEGRAM_GATEWAY_SECRET`). The gateway path stores segments as `tg:<bot>:<message>`, writes no local media, and hydrates through the signed media Worker so Cloudflare can cache the compressed segment at the edge.
+- Without either path, the worker and archive endpoints are no-ops.
 - Use a **private channel** and add the bot as an administrator with posting rights.
 - `TELEGRAM_ARCHIVE_CHAT_ID` accepts the numeric id (`-100...`) or a public `@channelusername`.
 - Run a one-off sweep: `npm run archive:once`. The long-running worker uses `ARCHIVE_CRON_MS`.

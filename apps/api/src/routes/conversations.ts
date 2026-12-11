@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { CreateConversationInput, ListMessagesQuery, MessageBody, MessageType } from "@veil/protocol";
 import type { Cache } from "../cache.js";
-import { config, telegramEnabled } from "../config.js";
+import { config, telegramEnabled, telegramGatewayEnabled } from "../config.js";
 import { one, q } from "../db/index.js";
 import { badRequest, forbidden, notFound, parse, unavailable } from "../errors.js";
 import { makeAuthenticate } from "../http/auth.js";
@@ -179,7 +179,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
     const input = z
       .object({ cutoffDays: z.number().int().min(0).max(3650).optional() })
       .parse(req.body ?? {});
-    if (!telegramEnabled()) throw unavailable("Telegram archival is not configured on this server");
+    if (!telegramEnabled() && !telegramGatewayEnabled()) throw unavailable("Telegram archival is not configured on this server");
     const member = await one<{ role: string }>(
       "select role from conversation_members where conversation_id = $1 and user_id = $2",
       [id, req.auth!.sub],
@@ -196,7 +196,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
     if (!ids.includes(req.auth!.sub)) throw forbidden("You are not a member of this conversation");
     return {
       ...(await archiveStats(id)),
-      telegramConfigured: telegramEnabled(),
+      telegramConfigured: telegramEnabled() || telegramGatewayEnabled(),
       archiveAfterDays: config.archive.afterDays,
     };
   });
@@ -229,7 +229,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Deps): vo
       q("select id, started_at, finished_at, conversations, messages_archived, bytes, error from archive_runs order by id desc limit 5"),
     ]);
     return {
-      telegramConfigured: telegramEnabled(),
+      telegramConfigured: telegramEnabled() || telegramGatewayEnabled(),
       archiveAfterDays: config.archive.afterDays,
       segments: Number(segments?.count ?? 0),
       segmentBytes: Number(segments?.bytes ?? 0),

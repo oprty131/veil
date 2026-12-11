@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { existsSync } from "node:fs";
 import { unlink } from "node:fs/promises";
-import { config, telegramEnabled } from "../config.js";
+import { config, telegramEnabled, telegramGatewayEnabled } from "../config.js";
 import { one, q, withAdvisoryLock } from "../db/index.js";
 import { downloadFile, sendDocument } from "./telegram.js";
 import { storagePath } from "./media.js";
+import { uploadToTelegramGateway } from "./telegramGateway.js";
+import { signedMediaUrl } from "./signedMedia.js";
+import { mkdir } from "node:fs/promises";
 import type { Cache } from "../cache.js";
 
 type ArchiveMessage = {
@@ -59,7 +62,7 @@ export async function archiveConversation(conversationId: string, opts?: { cutof
   bytes: number;
   segmentId: string | null;
 } | null> {
-  if (!telegramEnabled()) return null;
+  if (!telegramEnabled() && !telegramGatewayEnabled()) return null;
   const conv = await one<{ retention_days: number | null; title: string | null }>(
     "select retention_days, title from conversations where id = $1",
     [conversationId],
@@ -130,12 +133,39 @@ export async function archiveConversation(conversationId: string, opts?: { cutof
   }
   const sha256 = createHash("sha256").update(gz).digest("hex");
   const filename = "veil-" + conversationId.slice(0, 8) + "-" + payload.fromSeq + "-" + payload.toSeq + ".ndjson.gz";
-  const sent = await sendDocument({
-    filename,
-    bytes: gz,
-    mime: "application/gzip",
-    caption: "Veil archive · " + (conv.title ?? "chat") + " · seq " + payload.fromSeq + "-" + payload.toSeq,
-  });
+  let sentMessageId: number;
+  let sentFileId: string;
+  let sentChatId: string;
+  if (telegramEnabled()) {
+    const sent = await sendDocument({
+      filename,
+      bytes: gz,
+      mime: "application/gzip",
+      caption: "Veil archive · " + (conv.title ?? "chat") + " · seq " + payload.fromSeq + "-" + payload.toSeq,
+    });
+    sentMessageId = sent.messageId;
+    sentFileId = sent.fileId;
+    sentChatId = sent.chatId;
+  } else {
+    // Use the already-running local MTProto gateway. This avoids requiring a
+    // separate Bot API token and keeps archive bytes on the local Telegram
+    // server, not on Oracle.
+    const dir = storagePath("archive");
+    await mkdir(dir, { recursive: true }).catch(() => undefined);
+    const temp = dir + "/" + filename;
+    await (await import("node:fs/promises")).writeFile(temp, gz);
+    try {
+      const sent = await uploadToTelegramGateway({
+        path: temp, filename, mime: "application/gzip", bytes: gz.byteLength,
+        attachmentId: "archive-" + sha256.slice(0, 32),
+      });
+      sentMessageId = sent.messageId;
+      sentFileId = "tg:" + sent.botId + ":" + sent.messageId;
+      sentChatId = "gateway";
+    } finally {
+      await unlink(temp).catch(() => undefined);
+    }
+  }
 
   const segment = await one<{ id: string }>(
     "insert into archive_segments (conversation_id, from_seq, to_seq, message_count, bytes, sha256, telegram_message_id, telegram_file_id, telegram_chat_id) " +
@@ -147,9 +177,9 @@ export async function archiveConversation(conversationId: string, opts?: { cutof
       messages.length,
       gz.byteLength,
       sha256,
-      sent.messageId,
-      sent.fileId,
-      sent.chatId,
+      sentMessageId,
+      sentFileId,
+      sentChatId,
     ],
   );
   if (!segment) throw new Error("failed to record archive segment");
@@ -169,16 +199,28 @@ export async function archiveConversation(conversationId: string, opts?: { cutof
         try {
           const { readFile } = await import("node:fs/promises");
           const bytes = await readFile(filePath);
-          const media = await sendDocument({
-            filename: att.filename,
-            bytes,
-            mime: att.mime,
-            caption: "Veil media · " + att.id,
-          });
-          await q("update attachments set telegram_file_id = $1, archived_at = now() where id = $2", [
-            media.fileId,
-            att.id,
-          ]);
+          if (telegramEnabled()) {
+            const media = await sendDocument({
+              filename: att.filename,
+              bytes,
+              mime: att.mime,
+              caption: "Veil media · " + att.id,
+            });
+            await q("update attachments set telegram_file_id = $1, archived_at = now() where id = $2", [
+              media.fileId,
+              att.id,
+            ]);
+          } else {
+            const sent = await uploadToTelegramGateway({
+              path: filePath, filename: att.filename, mime: att.mime, bytes: Number(att.bytes),
+              attachmentId: att.id.slice(0, 32),
+            });
+            const key = "tg:" + sent.botId + ":" + sent.messageId;
+            await q("update attachments set storage='telegram', storage_key=$1, archived_at=now() where id=$2", [
+              key,
+              att.id,
+            ]);
+          }
           await unlink(filePath).catch(() => undefined);
           archivedAttachments += 1;
         } catch (err) {
@@ -199,7 +241,7 @@ export async function archiveConversation(conversationId: string, opts?: { cutof
 }
 
 export async function runArchiveCycle(): Promise<{ conversations: number; messages: number; bytes: number }> {
-  if (!telegramEnabled()) {
+  if (!telegramEnabled() && !telegramGatewayEnabled()) {
     return { conversations: 0, messages: 0, bytes: 0 };
   }
   const result = await withAdvisoryLock("veil-archive", async () => {
@@ -242,7 +284,22 @@ async function loadSegment(segmentId: string, fileId: string): Promise<SegmentPa
     if (cached) return cached;
   }
   try {
-    const gz = await downloadFile(fileId);
+    let gz: Buffer;
+    if (fileId.startsWith("tg:") && telegramGatewayEnabled()) {
+      const signed = signedMediaUrl({
+        id: segmentId,
+        storageKey: fileId,
+        mime: "application/gzip",
+        filename: "archive.ndjson.gz",
+        kind: "file",
+      });
+      if (signed.startsWith("/v1/media/")) throw new Error("archive delivery is not configured");
+      const response = await fetch(signed);
+      if (!response.ok) throw new Error("archive media read failed: " + response.status);
+      gz = Buffer.from(await response.arrayBuffer());
+    } else {
+      gz = await downloadFile(fileId);
+    }
     const payload = JSON.parse(gunzipSync(gz).toString("utf8")) as SegmentPayload;
     if (cacheRef) await cacheRef.set(cacheKey, payload, 3600).catch(() => undefined);
     return payload;
@@ -258,7 +315,7 @@ async function loadSegment(segmentId: string, fileId: string): Promise<SegmentPa
  */
 export async function hydrateArchived<T extends ArchivableRow>(rows: T[]): Promise<T[]> {
   const archived = rows.filter((r) => r.archived_at && r.archive_segment_id);
-  if (!archived.length || !telegramEnabled()) return rows;
+  if (!archived.length || (!telegramEnabled() && !telegramGatewayEnabled())) return rows;
 
   const bySegment = new Map<string, T[]>();
   for (const row of archived) {
