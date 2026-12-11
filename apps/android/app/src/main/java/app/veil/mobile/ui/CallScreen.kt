@@ -124,6 +124,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -2337,10 +2338,14 @@ fun CallVideo(
     mirror: Boolean = false,
 ) {
     val context = LocalContext.current
-    val renderer = remember(eglContext) {
+    // EglBase.Context is a new Java wrapper object on every getter call, so
+    // remember(eglContext) recreated the renderer on every timer tick. The
+    // native pointer is stable for the lifetime of the EGL context.
+    val eglKey = eglContext?.nativeEglContext ?: 0L
+    val renderer = remember(eglKey) {
         eglContext?.let { ctx ->
             runCatching { CallVideoRenderer(context, ctx, mirror) }.getOrNull()?.also {
-                VeilLog.d("renderer.create", "egl" to System.identityHashCode(ctx), "track" to track?.id())
+                VeilLog.d("renderer.create", "egl" to eglKey, "track" to track?.id())
             }
         }
     }
@@ -2357,7 +2362,9 @@ fun CallVideo(
     DisposableEffect(renderer) {
         onDispose { renderer.release() }
     }
-    AndroidView(factory = { renderer }, modifier = modifier)
+    key(renderer) {
+        AndroidView(factory = { renderer }, modifier = modifier)
+    }
 }
 
 
