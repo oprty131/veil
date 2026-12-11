@@ -6,9 +6,9 @@ import UIKit
 ///
 /// This is a narrow strip pinned to the left edge of the conversation shell,
 /// not a window-global recognizer: sheets, the call surface, the gallery and
-/// the browser therefore cover it and cannot accidentally leave the DM.
-/// `UIScreenEdgePanGestureRecognizer` starts at the real screen edge, so the
-/// touch-down point is not displaced by a pan's recognition slop.
+/// the browser therefore cover it and cannot accidentally leave the DM. The
+/// strip itself is the edge zone, so scroll views and reply gestures larger
+/// than 20 pt from the edge are never captured.
 struct EdgeBackPan: UIViewRepresentable {
     /// Horizontal drag distance from the edge, in screen points.
     let onChanged: (CGFloat) -> Void
@@ -18,24 +18,28 @@ struct EdgeBackPan: UIViewRepresentable {
     final class EdgeView: UIView {
         var onChanged: ((CGFloat) -> Void)?
         var onEnded: ((CGFloat, CGFloat, Bool) -> Void)?
-        private var pan: UIScreenEdgePanGestureRecognizer?
+        private var pan: UIPanGestureRecognizer?
         private var tracking = false
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard pan == nil else { return }
-            let gesture = UIScreenEdgePanGestureRecognizer(
+            // A plain pan inside a 20 pt strip is deliberately used instead of
+            // UIScreenEdgePanGestureRecognizer: the latter is strict about the
+            // system edge region and was unreliable in the simulator. The strip
+            // itself is the edge zone, so a touch that reaches this view is
+            // already an edge-originated touch.
+            let gesture = UIPanGestureRecognizer(
                 target: self,
                 action: #selector(handle(_:))
             )
-            gesture.edges = .left
             gesture.maximumNumberOfTouches = 1
             gesture.cancelsTouchesInView = false
             addGestureRecognizer(gesture)
             pan = gesture
         }
 
-        @objc private func handle(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        @objc private func handle(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             let translation = gesture.translation(in: view)
             switch gesture.state {
