@@ -70,6 +70,8 @@ type Peer struct {
 	trackMu      sync.Mutex
 	subTracks    map[string]*webrtc.RTPSender
 	subTrackRefs map[string]*PublishedTrack
+	pendingAdds  map[string]*PublishedTrack
+	pendingDrop  map[string]bool
 
 	negMu          sync.Mutex
 	negotiating    bool
@@ -345,6 +347,7 @@ func (s *Server) newPeer(room *Room, userID string) (*Peer, error) {
 	p := &Peer{
 		id: userID, room: room, srv: s,
 		subTracks: map[string]*webrtc.RTPSender{}, subTrackRefs: map[string]*PublishedTrack{},
+		pendingAdds: map[string]*PublishedTrack{}, pendingDrop: map[string]bool{},
 	}
 	pub, err := s.newPeerConnection(p, "pub")
 	if err != nil {
@@ -418,6 +421,12 @@ func (p *Peer) handleSignal(data signalData) error {
 			return errors.New("missing sdp")
 		}
 		if err := p.sub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: data.SDP}); err != nil {
+			local := ""
+			if d := p.sub.LocalDescription(); d != nil {
+				local = sdpCodecs(d.SDP)
+			}
+			slog.Warn("answer rejected", "peer", p.id, "err", err,
+				"localCodecs", local, "remoteCodecs", sdpCodecs(data.SDP))
 			return err
 		}
 		p.flushCandidates(false)
@@ -437,6 +446,20 @@ func (p *Peer) handleSignal(data signalData) error {
 	default:
 		return fmt.Errorf("invalid peer signal %q", data.Type)
 	}
+}
+
+func sdpCodecs(sdp string) string {
+	var names []string
+	for _, line := range strings.Split(sdp, "\r\n") {
+		if !strings.HasPrefix(line, "a=rtpmap:") {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) == 2 {
+			names = append(names, strings.TrimSpace(parts[1]))
+		}
+	}
+	return strings.Join(names, ",")
 }
 
 func (p *Peer) addCandidate(pc *webrtc.PeerConnection, c webrtc.ICECandidateInit, pub bool) error {
@@ -528,7 +551,17 @@ func (p *Peer) negotiate() {
 func (p *Peer) answerReceived() {
 	p.negMu.Lock()
 	p.awaitingAnswer = false
-	pending := p.pending
+	adds := p.pendingAdds
+	p.pendingAdds = map[string]*PublishedTrack{}
+	drops := p.pendingDrop
+	p.pendingDrop = map[string]bool{}
+	for _, t := range adds {
+		_ = p.addSubTrackLocked(t)
+	}
+	for id := range drops {
+		p.removeSubTrackLocked(id)
+	}
+	pending := p.pending || len(adds) > 0 || len(drops) > 0
 	p.pending = false
 	p.negMu.Unlock()
 	// TrackLocalStaticRTP drops every packet until Bind() happens at the end
@@ -577,6 +610,34 @@ func (p *Peer) addSubTrack(t *PublishedTrack) error {
 	if p.closed.Load() {
 		return nil
 	}
+	p.negMu.Lock()
+	if p.awaitingAnswer || p.negotiating {
+		// AddTrack mutates the local SDP immediately. Doing that while the
+		// previous offer is still awaiting an answer makes the client's answer
+		// cover an older m-line set, and Pion rejects it as "codec is not
+		// supported by remote". Queue the track until the answer is in.
+		if _, exists := p.pendingDrop[t.id]; exists {
+			p.negMu.Unlock()
+			return nil
+		}
+		p.pendingAdds[t.id] = t
+		p.pending = true
+		p.negMu.Unlock()
+		return nil
+	}
+	err := p.addSubTrackLocked(t)
+	p.negMu.Unlock()
+	if err == nil {
+		p.requestNegotiation()
+	}
+	return err
+}
+
+// addSubTrackLocked expects negMu to be held.
+func (p *Peer) addSubTrackLocked(t *PublishedTrack) error {
+	if p.closed.Load() {
+		return nil
+	}
 	p.trackMu.Lock()
 	if _, exists := p.subTracks[t.id]; exists {
 		p.trackMu.Unlock()
@@ -591,6 +652,7 @@ func (p *Peer) addSubTrack(t *PublishedTrack) error {
 	p.trackMu.Lock()
 	p.subTracks[t.id] = sender
 	p.subTrackRefs[t.id] = t
+	delete(p.pendingAdds, t.id)
 	p.trackMu.Unlock()
 	go func() {
 		buf := make([]byte, 1500)
@@ -600,21 +662,34 @@ func (p *Peer) addSubTrack(t *PublishedTrack) error {
 			}
 		}
 	}()
-	p.requestNegotiation()
 	return nil
 }
 
 func (p *Peer) removeSubTrack(id string) {
+	p.negMu.Lock()
+	if p.awaitingAnswer || p.negotiating {
+		delete(p.pendingAdds, id)
+		p.pendingDrop[id] = true
+		p.pending = true
+		p.negMu.Unlock()
+		return
+	}
+	p.removeSubTrackLocked(id)
+	p.negMu.Unlock()
+	p.requestNegotiation()
+}
+
+func (p *Peer) removeSubTrackLocked(id string) {
 	p.trackMu.Lock()
 	t, ok := p.subTracks[id]
 	if ok {
 		delete(p.subTracks, id)
 		delete(p.subTrackRefs, id)
+		delete(p.pendingAdds, id)
 	}
 	p.trackMu.Unlock()
 	if ok {
 		_ = p.sub.RemoveTrack(t)
-		p.requestNegotiation()
 	}
 }
 
