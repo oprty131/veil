@@ -63,7 +63,7 @@ struct WindowEdgeBack: UIViewRepresentable {
         private var startX: CGFloat = 0
         private var tracking = false
         private var failed = false
-        private let edgeZone: CGFloat = 22
+        private let edgeZone: CGFloat = 40
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
