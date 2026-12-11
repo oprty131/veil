@@ -6,9 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -127,6 +129,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -161,7 +164,7 @@ import app.veil.mobile.core.User
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import livekit.org.webrtc.EglBase
-import livekit.org.webrtc.SurfaceViewRenderer
+import livekit.org.webrtc.EglRenderer
 import livekit.org.webrtc.VideoTrack
 
 // Discord's call surface is deliberately neutral: the call is the content and
@@ -2225,6 +2228,89 @@ fun CallSettingsDemoScreen(page: Int) {
     }
 }
 
+/**
+ * Inline TextureView renderer for call video.
+ *
+ * SurfaceViewRenderer is a separate window. Inside the Compose call sheet it
+ * is clipped, scaled by the entrance animation and redrawn by the one-second
+ * call timer; on several devices that combination freezes the preview after
+ * the first frame and leaves a late screen-share track with "No surface".
+ * TextureView is an ordinary view, so clipping and animation cannot detach its
+ * surface. It also makes the late camera -> screen track swap safe.
+ */
+private class CallVideoRenderer(
+    context: Context,
+    private val eglContext: EglBase.Context,
+    mirror: Boolean,
+) : TextureView(context), TextureView.SurfaceTextureListener {
+    private var renderer: EglRenderer? = null
+    private var track: VideoTrack? = null
+    private var surfaceReady = false
+    private var mirrored = mirror
+
+    init {
+        surfaceTextureListener = this
+    }
+
+    fun setTrack(value: VideoTrack?) {
+        if (track === value) return
+        val sink = renderer
+        if (sink != null) track?.let { runCatching { it.removeSink(sink) } }
+        track = value
+        if (surfaceReady && sink != null) {
+            value?.let { runCatching { it.addSink(sink) } }
+        }
+    }
+
+    fun setMirror(value: Boolean) {
+        if (mirrored == value) return
+        mirrored = value
+        renderer?.let { runCatching { it.setMirror(value) } }
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        val created = EglRenderer("VeilCallVideo")
+        runCatching {
+            created.init(eglContext, null, null)
+            created.setMirror(mirrored)
+            created.setLayoutAspectRatio(width.toFloat() / height.coerceAtLeast(1))
+            created.createEglSurface(surface)
+        }.onFailure {
+            runCatching { created.release() }
+            return
+        }
+        renderer = created
+        surfaceReady = true
+        track?.let { runCatching { it.addSink(created) } }
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        renderer?.let {
+            runCatching { it.setLayoutAspectRatio(width.toFloat() / height.coerceAtLeast(1)) }
+        }
+    }
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        val sink = renderer
+        if (sink != null) track?.let { runCatching { it.removeSink(sink) } }
+        surfaceReady = false
+        renderer = null
+        sink?.let { runCatching { it.release() } }
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+
+    fun release() {
+        val sink = renderer
+        if (sink != null) track?.let { runCatching { it.removeSink(sink) } }
+        track = null
+        surfaceReady = false
+        renderer = null
+        sink?.let { runCatching { it.release() } }
+    }
+}
+
 @Composable
 fun CallVideo(
     track: VideoTrack?,
@@ -2234,31 +2320,25 @@ fun CallVideo(
     mirror: Boolean = false,
 ) {
     val context = LocalContext.current
-    // One renderer per EGL context/call site. Keep the SurfaceView alive when
-    // the track changes (camera -> screen); the sink is swapped in place.
     val renderer = remember(eglContext) {
         eglContext?.let { ctx ->
-            runCatching {
-                SurfaceViewRenderer(context).apply {
-                    init(ctx, null)
-                    setMirror(mirror)
-                    setEnableHardwareScaler(true)
-                }
-            }.getOrNull()
+            runCatching { CallVideoRenderer(context, ctx, mirror) }.getOrNull()
         }
     }
     if (renderer == null) {
         Box(modifier.background(VeilPanel))
         return
     }
-    AndroidView(factory = { renderer }, modifier = modifier)
-    DisposableEffect(renderer, track) {
-        if (track != null) runCatching { track.addSink(renderer) }
-        onDispose {
-            if (track != null) runCatching { track.removeSink(renderer) }
-            runCatching { renderer.release() }
-        }
+    // The surface and the track have independent lifecycles. Never release
+    // the renderer on a track change; only detach the old sink.
+    SideEffect {
+        renderer.setMirror(mirror)
+        renderer.setTrack(track)
     }
+    DisposableEffect(renderer) {
+        onDispose { renderer.release() }
+    }
+    AndroidView(factory = { renderer }, modifier = modifier)
 }
 
 
