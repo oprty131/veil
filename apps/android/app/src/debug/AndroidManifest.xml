@@ -5,5 +5,10 @@
             android:name=".DebugCallActivity"
             android:exported="true"
             android:theme="@style/Theme.Veil" />
+        <activity
+            android:name=".SyntheticVideoActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Veil" />
     </application>
 </manifest>
