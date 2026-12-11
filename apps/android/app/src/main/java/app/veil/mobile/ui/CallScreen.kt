@@ -284,6 +284,7 @@ private fun CallStage(
         ?.takeIf { model.isRemoteScreenSharing() }
     LaunchedEffect(fullscreenTrack) {
         if (fullscreenTrack == null) screenFullscreen = false
+        else screenFullscreen = true
     }
     BackHandler(enabled = screenFullscreen) { screenFullscreen = false }
     // The user may have opened another DM after minimizing; the call UI must
@@ -462,6 +463,11 @@ private fun CallStageLayout(
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
     val audio = remember { CallAudioState(context.getSharedPreferences("veil-call", Context.MODE_PRIVATE)) }
+    android.util.Log.d(
+        "VeilCallStage",
+        "local=" + localTrack?.id() + " cam=" + cameraEnabled +
+            " remote=" + remoteTracks.joinToString { it.track.id() + (if (it.screen) ":screen" else "") },
+    )
     val scaffoldState = rememberBottomSheetScaffoldState(
         bottomSheetState = rememberStandardBottomSheetState(
             initialValue = if (initialExpanded) SheetValue.Expanded else SheetValue.PartiallyExpanded,
@@ -900,7 +906,7 @@ private fun CallStageLayout(
                                 ParticipantTile(
                                     name = peer?.displayName ?: title,
                                     avatarUrl = peer?.avatarUrl,
-                                    videoTrack = remoteCamera?.track,
+                                    videoTrack = screen?.track ?: remoteCamera?.track,
                                     eglContext = eglContext,
                                     revision = revision,
                                     joined = remoteJoined,
