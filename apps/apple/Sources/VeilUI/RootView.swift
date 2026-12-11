@@ -17,7 +17,10 @@ public struct RootView: View {
         }
         .environmentObject(model)
         .preferredColorScheme(.dark)
-        .onAppear { model.setAppActive(scenePhase == .active) }
+        .onAppear {
+            model.setAppActive(scenePhase == .active)
+            InteractionSounds.prepare()
+        }
         .onChange(of: scenePhase) { phase in
             let wasInactive = !model.isAppActive
             model.setAppActive(phase == .active)

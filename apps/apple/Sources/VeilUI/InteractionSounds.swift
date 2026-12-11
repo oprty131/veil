@@ -25,6 +25,14 @@ private final class InteractionSoundBundleToken {}
 /// Ordinary message sending is completely silent.
 enum InteractionSounds {
     private static var players: [String: AVAudioPlayer] = [:]
+    private static var sessionPrepared = false
+
+    /// Warm the tiny WAVs before the first gesture so threshold activation
+    /// never stalls while AVAudioPlayer reads from the bundle.
+    static func prepare() {
+        _ = player(named: "reply-tick")
+        _ = player(named: "call-join")
+    }
 
     static func joined() {
         play("call-join", volume: 0.50)
@@ -34,28 +42,31 @@ enum InteractionSounds {
         play("reply-tick", volume: 0.52)
     }
 
+    private static func player(named name: String) -> AVAudioPlayer? {
+        if let cached = players[name] { return cached }
+        guard let url = resourceURL(name), let created = try? AVAudioPlayer(contentsOf: url) else { return nil }
+        created.prepareToPlay()
+        players[name] = created
+        return created
+    }
+
     private static func play(_ name: String, volume: Float) {
-        // A default iOS audio session obeys the ring/silent switch, which made
-        // the reply tick appear completely broken on silenced phones. Use a
-        // short playback session that mixes with whatever the user is already
-        // listening to; AVFoundation restores the call session when a call
-        // starts or ends.
+        // The default iOS audio session obeys the ring/silent switch, which
+        // made the reply tick appear broken on silenced phones. Configure a
+        // mixing playback session once, not on every cue. A call switches the
+        // category to `.playAndRecord`; the next cue rebuilds the playback
+        // session after the call ends.
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        if session.category != .playAndRecord {
+        if session.category == .playAndRecord {
+            sessionPrepared = false
+        } else if !sessionPrepared || session.category != .playback {
             try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try? session.setActive(true)
+            sessionPrepared = true
         }
         #endif
-        let player: AVAudioPlayer
-        if let cached = players[name] {
-            player = cached
-        } else {
-            guard let url = resourceURL(name), let created = try? AVAudioPlayer(contentsOf: url) else { return }
-            created.prepareToPlay()
-            players[name] = created
-            player = created
-        }
+        guard let player = player(named: name) else { return }
         player.volume = volume
         player.currentTime = 0
         player.play()

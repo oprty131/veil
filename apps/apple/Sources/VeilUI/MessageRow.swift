@@ -110,7 +110,10 @@ struct MessageRow: View {
         )
         .contentShape(Rectangle())
         .modifier(ReplySwipeModifier(
-            enabled: message.type != "call",
+            // The waveform uses horizontal drag to seek; do not fight it.
+            // Deleted and call-log rows have no reply target.
+            enabled: !deleted && message.type != "call" &&
+                !message.attachments.contains(where: { $0.isAudio }),
             swipeRight: !mine
         ) {
             model.reply(to: message)
@@ -508,11 +511,24 @@ struct ReplySwipeModifier: ViewModifier {
                         }
                         .onEnded { value in
                             // Activation is decided by the same state the user
-                            // saw while dragging, not by a separate projection.
-                            let shouldReply = axis == 1 && armed
+                            // saw while dragging. A very fast flick can land
+                            // entirely in onEnded without a threshold-crossing
+                            // onChanged event, so accept the final translation
+                            // as a fallback and play the cue once here.
+                            let finalDx = value.translation.width * sign
+                            let crossed = finalDx >= activation
+                            let shouldReply = axis == 1 && (armed || crossed)
+                            if shouldReply, !cuePlayed {
+                                cuePlayed = true
+                                InteractionSounds.replyActivated()
+                                #if os(iOS)
+                                InteractionHaptics.replyActivated()
+                                #endif
+                            }
                             axis = nil
                             cuePlayed = false
                             if shouldReply {
+                                armed = true
                                 withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
                                     drag = 58
                                 }

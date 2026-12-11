@@ -12,6 +12,7 @@ struct ChatShellView: View {
     @State private var backOffset: CGFloat = 0
     @State private var closingConversation = false
     @State private var screenWidth: CGFloat = 0
+    @State private var conversationOverlayActive = false
 
     var body: some View {
         Group {
@@ -33,17 +34,24 @@ struct ChatShellView: View {
                     .allowsHitTesting(model.selectedConversation == nil)
 
                     if let conversation = model.selectedConversation {
-                        ConversationView(conversation: conversation)
+                        ConversationView(
+                            conversation: conversation,
+                            onBlockingOverlayChanged: { conversationOverlayActive = $0 }
+                        )
                             .id(conversation.id)
+                            // The normal shell is intentionally translucent,
+                            // but while the card slides it must be opaque or
+                            // the sidebar shows through the message list.
+                            .background(VeilTheme.background.opacity(backOffset > 0 ? 1 : 0))
                             .offset(x: backOffset)
                             .transition(.move(edge: .trailing))
                     }
-                }
-                .onAppear { screenWidth = width }
-                .onChange(of: proxy.size) { size in screenWidth = max(1, size.width) }
-                .background {
-                    if model.selectedConversation != nil {
-                        WindowEdgeBack(
+
+                    if model.selectedConversation != nil,
+                       model.callStatus == "idle",
+                       !showSearch, !showSettings,
+                       !conversationOverlayActive {
+                        EdgeBackPan(
                             onChanged: { dx in
                                 guard !closingConversation else { return }
                                 backOffset = min(max(0, dx), max(1, screenWidth))
@@ -52,8 +60,14 @@ struct ChatShellView: View {
                                 finishSwipe(distance: dx, velocity: velocity, cancelled: cancelled)
                             }
                         )
+                        .frame(width: 20)
+                        .frame(maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .zIndex(2)
                     }
                 }
+                .onAppear { screenWidth = width }
+                .onChange(of: proxy.size) { size in screenWidth = max(1, size.width) }
             }
             .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.selectedId)
             #else
@@ -95,11 +109,11 @@ struct ChatShellView: View {
             model.browserURL = nil
             #endif
         }
-        .onChange(of: model.selectedId) { id in
-            if id == nil {
-                backOffset = 0
-                closingConversation = false
-            }
+        .onChange(of: model.selectedId) { _ in
+            // Switching DMs from search, a notification or an in-app banner
+            // must not leave the next conversation half-swiped.
+            backOffset = 0
+            closingConversation = false
         }
     }
 

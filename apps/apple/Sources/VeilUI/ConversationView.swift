@@ -7,6 +7,9 @@ import UIKit
 struct ConversationView: View {
     @EnvironmentObject private var model: AppModel
     let conversation: Conversation
+    /// Lets the shell disable its edge-back strip while a modal prompt or
+    /// sheet is in front of the conversation.
+    var onBlockingOverlayChanged: ((Bool) -> Void)? = nil
 
     private var peer: User? { conversation.peer(me: model.me) }
     private var peerOnline: Bool { peer.map { model.onlineUserIds.contains($0.id) } ?? false }
@@ -76,6 +79,11 @@ struct ConversationView: View {
         .onChange(of: model.ongoingCalls[conversation.id]?.id) { id in
             if id != nil { confirmCallMode = nil }
         }
+        .onChange(of: blockingOverlay) { active in
+            onBlockingOverlayChanged?(active)
+        }
+        .onAppear { onBlockingOverlayChanged?(blockingOverlay) }
+        .onDisappear { onBlockingOverlayChanged?(false) }
         .task(id: messages.count) {
             // Warm both ends of the loaded page: the newest photos for opening,
             // and the oldest photos for scrolling up. Previously only the last
@@ -98,6 +106,10 @@ struct ConversationView: View {
             // resizes when it first becomes visible.
             VideoSizeCache.prefetch(videoURLs, limit: 60)
         }
+    }
+
+    private var blockingOverlay: Bool {
+        showSearch || confirmCallMode != nil || deleteTarget != nil
     }
 
     private var header: some View {
