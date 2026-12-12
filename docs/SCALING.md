@@ -1,8 +1,8 @@
 # Veil capacity and free-tier limits
 
-This is the measured status after the December 2026 call/media fixes. It is
-deliberately pessimistic: it assumes the current SFU-relayed call path, not the
-future P2P path.
+This is the measured status after the December 2026 call/media fixes. Release
+1.12 adds direct P2P for 1:1 calls (Android 3.2.36 / Apple 3.3.22); the SFU is
+now the fallback for group calls and older clients, not the primary 1:1 path.
 
 ## What is actually stored where
 
@@ -34,8 +34,9 @@ WebSocket fan-out.
 
 ## Call and screen-share capacity
 
-All call media is still relayed by the Oracle SFU. Oracle gives 10 TB/month of
-free egress. Relay cost at the current capped bitrates:
+Direct 1:1 calls now use WebRTC P2P. Oracle carries no call media unless the
+call falls back to the SFU or is a group call. Oracle still gives 10 TB/month of
+free egress for fallback/group media. Relay cost at the current capped bitrates:
 
 | Media | Bitrate | Per hour | 10 TB/month |
 |---|---:|---:|---:|
